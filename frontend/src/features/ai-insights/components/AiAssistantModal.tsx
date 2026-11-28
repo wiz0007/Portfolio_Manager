@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Sparkles,
   X,
@@ -10,6 +10,8 @@ import {
   Info,
   RefreshCw,
   Cpu,
+  Calendar,
+  ShieldCheck,
 } from 'lucide-react';
 import { useAiExplain, useAiStatus } from '../api/aiApi';
 import { AIExplainResponse } from '../types';
@@ -21,6 +23,7 @@ interface AiAssistantModalProps {
   portfolioName?: string;
   investmentId?: string;
   investmentName?: string;
+  as_of_date?: string;
 }
 
 const SUGGESTED_PROMPTS = [
@@ -44,13 +47,21 @@ export const AiAssistantModal: React.FC<AiAssistantModalProps> = ({
   portfolioName,
   investmentId,
   investmentName,
+  as_of_date,
 }) => {
   const [question, setQuestion] = useState<string>('');
   const [focusArea, setFocusArea] = useState<string>('');
   const [result, setResult] = useState<AIExplainResponse | null>(null);
 
-  const { data: statusData } = useAiStatus();
+  // Gated status fetch: only queries when modal is opened
+  const { data: statusData } = useAiStatus(isOpen);
   const explainMutation = useAiExplain();
+
+  // Reset results when portfolio or historical date boundary changes
+  useEffect(() => {
+    setResult(null);
+    explainMutation.reset();
+  }, [portfolioId, as_of_date]);
 
   if (!isOpen) return null;
 
@@ -64,6 +75,7 @@ export const AiAssistantModal: React.FC<AiAssistantModalProps> = ({
         investment_id: investmentId,
         question: q.trim(),
         focus_area: focusArea || undefined,
+        as_of_date: as_of_date || undefined,
       },
       {
         onSuccess: (data) => {
@@ -78,7 +90,6 @@ export const AiAssistantModal: React.FC<AiAssistantModalProps> = ({
   const renderFormattedText = (text: string) => {
     const paragraphs = text.split('\n\n');
     return paragraphs.map((para, idx) => {
-      // Check if bullet list
       if (para.startsWith('- ') || para.startsWith('* ')) {
         const items = para.split('\n').filter((l) => l.trim().length > 0);
         return (
@@ -114,12 +125,22 @@ export const AiAssistantModal: React.FC<AiAssistantModalProps> = ({
                     {statusData.model}
                   </span>
                 )}
+                <span className="hidden sm:inline-flex items-center gap-1 text-[10px] text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-2 py-0.5 rounded-full font-medium">
+                  <ShieldCheck className="h-3 w-3" /> Zero Retention
+                </span>
               </div>
-              <p className="text-xs text-theme-text-muted">
-                {investmentName
-                  ? `Holding: ${investmentName}`
-                  : `Portfolio: ${portfolioName || 'Current Portfolio'}`}
-              </p>
+              <div className="flex items-center gap-2 mt-0.5 text-xs text-theme-text-muted">
+                <span>
+                  {investmentName
+                    ? `Holding: ${investmentName}`
+                    : `Portfolio: ${portfolioName || 'Current Portfolio'}`}
+                </span>
+                {as_of_date && (
+                  <span className="inline-flex items-center gap-1 text-[11px] font-mono text-purple-600 dark:text-purple-400">
+                    <Calendar className="h-3 w-3" /> as of {as_of_date}
+                  </span>
+                )}
+              </div>
             </div>
           </div>
           <button
@@ -155,8 +176,13 @@ export const AiAssistantModal: React.FC<AiAssistantModalProps> = ({
                     <Sparkles className="h-3.5 w-3.5" /> Analytical Explanation
                   </span>
                   {result.usage && (
-                    <span className="text-[10px] text-theme-text-muted flex items-center gap-1">
-                      <Cpu className="h-3 w-3" /> {result.usage.latency_seconds}s • {result.usage.total_tokens} tokens
+                    <span className="text-[10px] text-theme-text-muted flex items-center gap-2">
+                      {result.usage.daily_quota_remaining !== undefined && (
+                        <span>Quota left: {result.usage.daily_quota_remaining}</span>
+                      )}
+                      <span>
+                        <Cpu className="h-3 w-3 inline mr-0.5" /> {result.usage.latency_seconds}s • {result.usage.total_tokens} tokens
+                      </span>
                     </span>
                   )}
                 </div>
@@ -228,7 +254,7 @@ export const AiAssistantModal: React.FC<AiAssistantModalProps> = ({
                 Analyzing verified portfolio transactions and performance metrics...
               </p>
               <p className="text-[11px] text-theme-text-muted">
-                Synthesizing context-grounded explanation via OpenAI Responses API.
+                Synthesizing context-grounded explanation via OpenAI Responses API (store=false).
               </p>
             </div>
           )}

@@ -13,6 +13,8 @@ export interface AIUsage {
   completion_tokens: number;
   total_tokens: number;
   is_configured: boolean;
+  daily_quota_remaining?: number;
+  store?: boolean;
 }
 
 export interface AIExplainResponse {
@@ -31,4 +33,5 @@ export interface AIExplainPayload {
 export interface AIStatusResponse {
   is_configured: boolean;
   model: string;
+  daily_quota: number;
 }

@@ -1,4 +1,4 @@
-﻿import logging
+import logging
 from datetime import date
 from typing import Any, Dict, List, Optional
 
@@ -43,14 +43,24 @@ class AIContextBuilder:
             end_date=as_of_date,
         )
 
-        # 2. Fetch canonical allocation
-        alloc = AllocationAnalyticsService.get_allocation(user=user, portfolio=portfolio)
+        # 2. Fetch canonical allocation (date-consistent)
+        alloc = AllocationAnalyticsService.get_allocation(
+            user=user,
+            portfolio=portfolio,
+            as_of_date=as_of_date,
+        )
 
-        # 3. Assemble bounded holdings summary
+        # 3. Assemble bounded holdings summary without N+1 queries
+        top_holdings_raw = perf.holdings_summary[:MAX_HOLDINGS_IN_CONTEXT]
+        inv_ids = [h['investment_id'] for h in top_holdings_raw]
+        inv_map = {
+            str(inv.id): inv
+            for inv in Investment.objects.filter(id__in=inv_ids).only('id', 'display_name', 'category', 'asset_type')
+        }
+
         bounded_holdings: List[Dict[str, Any]] = []
-        for h in perf.holdings_summary[:MAX_HOLDINGS_IN_CONTEXT]:
-            # Look up holding display name safely
-            inv_obj = Investment.objects.filter(id=h['investment_id']).only('display_name', 'category', 'asset_type').first()
+        for h in top_holdings_raw:
+            inv_obj = inv_map.get(str(h['investment_id']))
             bounded_holdings.append({
                 'investment_id': str(h['investment_id']),
                 'name': inv_obj.display_name if inv_obj else 'Holding',
@@ -145,6 +155,14 @@ class AIContextBuilder:
             'allocation_breakdown': alloc_breakdown,
             'top_holdings': bounded_holdings,
             'selected_holding': specific_holding_data,
+            'provenance': {
+                'source': 'canonical_domain_services',
+                'is_point_in_time': as_of_date is not None,
+                'target_date': as_of_date.isoformat() if as_of_date else date.today().isoformat(),
+                'allocation_market_value': str(alloc.total_market_value),
+                'performance_market_value': str(perf.current_value),
+                'reconciliation_delta': str(abs(alloc.total_market_value - perf.current_value)),
+            },
         }
 
         return context_snapshot

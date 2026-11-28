@@ -1,4 +1,4 @@
-﻿import logging
+import logging
 import re
 from typing import Any, Dict, List, Set
 
@@ -34,13 +34,11 @@ ALLOWED_METRIC_KEYS: Set[str] = {
     'unvalued_holdings',
 }
 
-HTML_TAG_PATTERN = re.compile(r'<[^>]*>')
-
 
 class AIResponseValidator:
     """
     Validates, post-processes, and sanitizes model output.
-    Ensures safe markup, verifies cited metrics against known keys,
+    Ensures safe markup, verifies cited metrics against known keys and context presence,
     guarantees regulatory disclaimers, and surfaces data completeness warnings.
     """
 
@@ -52,7 +50,12 @@ class AIResponseValidator:
         if not text:
             return ""
         # Strip raw script/object/iframe tags if any
-        cleaned = re.sub(r'<\s*(script|iframe|object|embed|form|link|style)[^>]*>.*?<\s*/\s*\1\s*>', '', text, flags=re.IGNORECASE | re.DOTALL)
+        cleaned = re.sub(
+            r'<\s*(script|iframe|object|embed|form|link|style)[^>]*>.*?<\s*/\s*\1\s*>',
+            '',
+            text,
+            flags=re.IGNORECASE | re.DOTALL,
+        )
         # Strip stray event handlers
         cleaned = re.sub(r'\bon\w+\s*=', '', cleaned, flags=re.IGNORECASE)
         return cleaned.strip()
@@ -64,7 +67,8 @@ class AIResponseValidator:
         portfolio_context: Dict[str, Any],
     ) -> AIExplanationSchema:
         """
-        Validates schema fields, normalizes cited metrics, and attaches mandatory disclaimers.
+        Validates schema fields, normalizes cited metrics against available context facts,
+        and attaches mandatory disclaimers and limitations.
         """
         # 1. Sanitize main answer text
         sanitized_answer = cls.sanitize_text(schema.answer)
@@ -79,8 +83,10 @@ class AIResponseValidator:
                 sanitized_points.append(cleaned_point)
 
         # 3. Sanitize and augment limitations
-        sanitized_limits: List[str] = [cls.sanitize_text(lim) for lim in schema.limitations if cls.sanitize_text(lim)]
-        
+        sanitized_limits: List[str] = [
+            cls.sanitize_text(lim) for lim in schema.limitations if cls.sanitize_text(lim)
+        ]
+
         # Cross-reference with context completeness warnings
         data_comp = portfolio_context.get('data_completeness', {})
         context_warnings = data_comp.get('warnings', [])
@@ -88,11 +94,24 @@ class AIResponseValidator:
             if warning not in sanitized_limits:
                 sanitized_limits.append(warning)
 
-        # 4. Filter referenced metrics
+        # Point in time notice if as_of_date was in the past
+        provenance = portfolio_context.get('provenance', {})
+        if provenance.get('is_point_in_time'):
+            target_date = provenance.get('target_date', '')
+            pit_note = f"Analysis is evaluated as of historical date {target_date}."
+            if pit_note not in sanitized_limits:
+                sanitized_limits.append(pit_note)
+
+        # 4. Filter and verify referenced metrics against context
+        summary_metrics = portfolio_context.get('summary_metrics', {})
         normalized_metrics: List[str] = []
         for m in schema.referenced_metrics:
             m_clean = m.strip().lower().replace(" ", "_")
             if m_clean in ALLOWED_METRIC_KEYS and m_clean not in normalized_metrics:
+                # If metric is in summary_metrics, verify it is not null
+                if m_clean in summary_metrics and summary_metrics[m_clean] is None:
+                    # Metric is not available in context; omit from verified metrics
+                    continue
                 normalized_metrics.append(m_clean)
 
         # 5. Ensure disclaimer is populated

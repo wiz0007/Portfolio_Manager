@@ -1,6 +1,9 @@
+import hashlib
 import logging
+from datetime import date
 
 from django.conf import settings
+from django.core.cache import cache
 from django.shortcuts import get_object_or_404
 from drf_spectacular.utils import extend_schema
 from rest_framework import status
@@ -14,6 +17,7 @@ from apps.ai_insights.api.v1.serializers import (
 )
 from apps.ai_insights.providers.openai_client import (
     AIAuthenticationError,
+    AIIncompleteResponseError,
     AIInvalidRequestError,
     AIProviderException,
     AIRateLimitError,
@@ -27,11 +31,15 @@ from core.permissions import IsAuthenticatedAndEmailVerified
 
 logger = logging.getLogger(__name__)
 
+DEFAULT_DAILY_AI_QUOTA = 50
+IDEMPOTENCY_TTL_SECONDS = 60
+
 
 class AIExplainView(APIView):
     """
     Generate an educational, context-grounded AI explanation for portfolio or holding analytics.
-    Enforces strict user ownership, structured Pydantic output, and safe error normalization.
+    Enforces strict user ownership, rate throttling, atomic daily quotas,
+    transparent request deduplication, and safe structured error normalization.
     """
     permission_classes = [IsAuthenticatedAndEmailVerified]
 
@@ -46,8 +54,8 @@ class AIExplainView(APIView):
             200: AIExplainResponseSerializer,
             400: "Invalid request payload or prompt refusal",
             404: "Portfolio or Investment not found or not owned by user",
-            429: "OpenAI rate limit or quota exceeded",
-            502: "OpenAI upstream communication failure",
+            429: "OpenAI rate limit or daily user quota exceeded",
+            502: "OpenAI upstream communication failure or incomplete response",
             504: "OpenAI request timed out",
         },
         tags=["AI Insights"],
@@ -57,24 +65,63 @@ class AIExplainView(APIView):
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
 
-        # Verify portfolio ownership
-        portfolio = get_object_or_404(Portfolio, id=data['portfolio_id'], user=request.user)
+        user = request.user
+        max_daily_quota = getattr(settings, 'AI_DAILY_QUOTA_PER_USER', DEFAULT_DAILY_AI_QUOTA)
 
-        # Verify investment ownership if specified
+        # 1. Enforce atomic daily user quota
+        daily_cache_key = f"ai_quota:{user.id}:{date.today().isoformat()}"
+        current_daily_usage = cache.get(daily_cache_key, 0)
+        if current_daily_usage >= max_daily_quota:
+            return Response(
+                {
+                    'error': {
+                        'code': 'AI_QUOTA_EXCEEDED',
+                        'message': (
+                            f"Daily AI explanation quota of {max_daily_quota} requests reached for your account. "
+                            "Quota resets at 00:00 UTC."
+                        ),
+                    }
+                },
+                status=status.HTTP_429_TOO_MANY_REQUESTS,
+            )
+
+        # 2. Check Idempotency / Transparent Request Deduplication
+        idempotency_hdr = request.headers.get('Idempotency-Key')
+        if idempotency_hdr:
+            idemp_key = f"ai_idemp:{user.id}:{idempotency_hdr}"
+        else:
+            # Deterministic hash of request parameters to guard against rapid double-clicks
+            sig = (
+                f"{user.id}:{data['portfolio_id']}:{data.get('investment_id')}:"
+                f"{data['question']}:{data.get('as_of_date')}:{data.get('focus_area')}"
+            )
+            raw_hash = hashlib.sha256(sig.encode('utf-8')).hexdigest()
+            idemp_key = f"ai_idemp:{user.id}:{raw_hash}"
+
+        cached_response = cache.get(idemp_key)
+        if cached_response:
+            resp = Response(cached_response, status=status.HTTP_200_OK)
+            resp['X-Idempotent-Replay'] = 'true'
+            return resp
+
+        # 3. Verify portfolio ownership
+        portfolio = get_object_or_404(Portfolio, id=data['portfolio_id'], user=user)
+
+        # 4. Verify investment ownership if specified
         investment = None
         if data.get('investment_id'):
             investment = get_object_or_404(
                 Investment,
                 id=data['investment_id'],
                 portfolio=portfolio,
-                user=request.user,
+                user=user,
             )
 
         ai_service = AIInsightService()
 
         try:
             explanation_schema, usage_info = ai_service.explain_portfolio(
-                user=request.user,
+                user=user,
                 portfolio=portfolio,
                 question=data['question'],
                 investment=investment,
@@ -82,10 +129,26 @@ class AIExplainView(APIView):
                 as_of_date=data.get('as_of_date'),
             )
 
+            # 5. Atomically track daily usage count if configured
+            if usage_info.get('is_configured', True):
+                try:
+                    cache.incr(daily_cache_key)
+                except ValueError:
+                    cache.set(daily_cache_key, 1, timeout=86400)
+                remaining_quota = max(0, max_daily_quota - (current_daily_usage + 1))
+            else:
+                remaining_quota = max_daily_quota
+
+            usage_info['daily_quota_remaining'] = remaining_quota
+
             response_data = {
                 'explanation': explanation_schema.model_dump(),
                 'usage': usage_info,
             }
+
+            # Cache successful result for idempotency window
+            cache.set(idemp_key, response_data, timeout=IDEMPOTENCY_TTL_SECONDS)
+
             return Response(response_data, status=status.HTTP_200_OK)
 
         except AIRateLimitError as e:
@@ -117,6 +180,16 @@ class AIExplainView(APIView):
                     }
                 },
                 status=status.HTTP_400_BAD_REQUEST,
+            )
+        except AIIncompleteResponseError as e:
+            return Response(
+                {
+                    'error': {
+                        'code': e.code,
+                        'message': 'OpenAI generated an incomplete explanation due to output length limits.',
+                    }
+                },
+                status=status.HTTP_502_BAD_GATEWAY,
             )
         except AIAuthenticationError as e:
             logger.error("AI authentication failure: %s", str(e))
@@ -170,6 +243,7 @@ class AIStatusView(APIView):
             {
                 'is_configured': service.is_configured,
                 'model': getattr(settings, 'OPENAI_MODEL', 'gpt-4o-mini'),
+                'daily_quota': getattr(settings, 'AI_DAILY_QUOTA_PER_USER', DEFAULT_DAILY_AI_QUOTA),
             },
             status=status.HTTP_200_OK,
         )

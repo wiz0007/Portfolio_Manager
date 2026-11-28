@@ -22,12 +22,13 @@ const renderWithProviders = (ui: React.ReactElement) => {
 };
 
 describe('AiAssistantModal', () => {
-  it('does not render when isOpen is false', () => {
+  it('does not render when isOpen is false and gates status query', () => {
     (aiApi.useAiStatus as any).mockReturnValue({
-      data: { is_configured: true, model: 'gpt-4o-mini' },
+      data: { is_configured: true, model: 'gpt-4o-mini', daily_quota: 50 },
     });
     (aiApi.useAiExplain as any).mockReturnValue({
       mutate: vi.fn(),
+      reset: vi.fn(),
       isPending: false,
       isError: false,
     });
@@ -42,14 +43,16 @@ describe('AiAssistantModal', () => {
     );
 
     expect(screen.queryByText('AI Financial Insights')).not.toBeInTheDocument();
+    expect(aiApi.useAiStatus).toHaveBeenCalledWith(false);
   });
 
-  it('renders modal and unconfigured warning when OpenAI is disabled', () => {
+  it('renders modal, point-in-time date badge, and unconfigured warning when OpenAI is disabled', () => {
     (aiApi.useAiStatus as any).mockReturnValue({
-      data: { is_configured: false, model: 'gpt-4o-mini' },
+      data: { is_configured: false, model: 'gpt-4o-mini', daily_quota: 50 },
     });
     (aiApi.useAiExplain as any).mockReturnValue({
       mutate: vi.fn(),
+      reset: vi.fn(),
       isPending: false,
       isError: false,
     });
@@ -60,21 +63,25 @@ describe('AiAssistantModal', () => {
         onClose={vi.fn()}
         portfolioId="p-123"
         portfolioName="My Wealth"
+        as_of_date="2025-06-01"
       />
     );
 
     expect(screen.getByText('AI Financial Insights')).toBeInTheDocument();
     expect(screen.getByText('AI Explanations Inactive')).toBeInTheDocument();
     expect(screen.getByText(/Portfolio: My Wealth/i)).toBeInTheDocument();
+    expect(screen.getByText(/as of 2025-06-01/i)).toBeInTheDocument();
+    expect(aiApi.useAiStatus).toHaveBeenCalledWith(true);
   });
 
-  it('allows clicking a suggested prompt and triggers mutation', () => {
+  it('allows clicking a suggested prompt and triggers mutation with as_of_date and focus_area', () => {
     const mockMutate = vi.fn();
     (aiApi.useAiStatus as any).mockReturnValue({
-      data: { is_configured: true, model: 'gpt-4o-mini' },
+      data: { is_configured: true, model: 'gpt-4o-mini', daily_quota: 50 },
     });
     (aiApi.useAiExplain as any).mockReturnValue({
       mutate: mockMutate,
+      reset: vi.fn(),
       isPending: false,
       isError: false,
     });
@@ -85,9 +92,15 @@ describe('AiAssistantModal', () => {
         onClose={vi.fn()}
         portfolioId="p-123"
         portfolioName="My Wealth"
+        as_of_date="2025-06-01"
       />
     );
 
+    // Select focus area
+    const perfChip = screen.getByText('Performance');
+    fireEvent.click(perfChip);
+
+    // Click suggested prompt
     const promptBtn = screen.getByText('Explain my return breakdown and overall portfolio growth.');
     fireEvent.click(promptBtn);
 
@@ -95,6 +108,8 @@ describe('AiAssistantModal', () => {
       expect.objectContaining({
         portfolio_id: 'p-123',
         question: 'Explain my return breakdown and overall portfolio growth.',
+        as_of_date: '2025-06-01',
+        focus_area: 'performance',
       }),
       expect.anything()
     );

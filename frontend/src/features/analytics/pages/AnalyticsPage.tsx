@@ -147,6 +147,7 @@ export const AnalyticsPage: React.FC = () => {
         onClose={() => setIsAiModalOpen(false)}
         portfolioId={activePortfolioId}
         portfolioName={portfolios.find((p) => p.id === activePortfolioId)?.name}
+        as_of_date={endDate}
       />
 
       {/* Primary KPI Metrics Summary */}

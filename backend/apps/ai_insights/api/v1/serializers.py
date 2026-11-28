@@ -1,4 +1,8 @@
+from datetime import date
+
 from rest_framework import serializers
+
+ALLOWED_FOCUS_AREAS = {'', 'overview', 'performance', 'allocation', 'risk', 'holdings'}
 
 
 class AIExplainRequestSerializer(serializers.Serializer):
@@ -23,7 +27,7 @@ class AIExplainRequestSerializer(serializers.Serializer):
         allow_blank=True,
         max_length=100,
         default="",
-        help_text="Optional focus area (e.g. 'performance', 'allocation', 'risk', 'holdings')."
+        help_text="Optional focus area ('overview', 'performance', 'allocation', 'risk', 'holdings')."
     )
     as_of_date = serializers.DateField(
         required=False,
@@ -31,6 +35,21 @@ class AIExplainRequestSerializer(serializers.Serializer):
         default=None,
         help_text="Optional historical date (YYYY-MM-DD) for point-in-time explanation."
     )
+
+    def validate_as_of_date(self, value):
+        if value and value > date.today():
+            raise serializers.ValidationError("Historical as_of_date cannot be in the future.")
+        return value
+
+    def validate_focus_area(self, value):
+        if not value:
+            return ""
+        clean_val = value.strip().lower()
+        if clean_val not in ALLOWED_FOCUS_AREAS:
+            raise serializers.ValidationError(
+                f"Invalid focus_area '{value}'. Allowed areas: {', '.join(sorted(ALLOWED_FOCUS_AREAS - {''}))}."
+            )
+        return clean_val
 
 
 class AIExplanationOutputSerializer(serializers.Serializer):
@@ -61,6 +80,10 @@ class AIUsageSerializer(serializers.Serializer):
     completion_tokens = serializers.IntegerField(help_text="Tokens generated in explanation.")
     total_tokens = serializers.IntegerField(help_text="Total tokens consumed.")
     is_configured = serializers.BooleanField(help_text="Whether OpenAI provider is active.")
+    daily_quota_remaining = serializers.IntegerField(
+        required=False,
+        help_text="Remaining AI requests available for the current user today."
+    )
 
 
 class AIExplainResponseSerializer(serializers.Serializer):
@@ -74,4 +97,7 @@ class AIStatusResponseSerializer(serializers.Serializer):
     )
     model = serializers.CharField(
         help_text="Configured OpenAI model identifier."
+    )
+    daily_quota = serializers.IntegerField(
+        help_text="Maximum allowed AI explanation requests per user per day."
     )

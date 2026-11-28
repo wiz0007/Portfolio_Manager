@@ -1,6 +1,7 @@
-from .openai_client import (
+from apps.ai_insights.providers.openai_client import (
     AIAuthenticationError,
     AIConnectionError,
+    AIIncompleteResponseError,
     AIInvalidRequestError,
     AINotConfiguredError,
     AIProviderException,
@@ -13,6 +14,7 @@ from .openai_client import (
 __all__ = [
     'AIAuthenticationError',
     'AIConnectionError',
+    'AIIncompleteResponseError',
     'AIInvalidRequestError',
     'AINotConfiguredError',
     'AIProviderException',

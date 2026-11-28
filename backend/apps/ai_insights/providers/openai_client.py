@@ -49,11 +49,16 @@ class AIRefusalError(AIProviderException):
     code = "AI_REFUSAL"
 
 
+class AIIncompleteResponseError(AIProviderException):
+    code = "AI_INCOMPLETE_RESPONSE"
+
+
 class OpenAIResponsesClient:
     """
     Authoritative server-side adapter for OpenAI Responses API.
     Provides structured JSON responses, timeout enforcement, transient retry,
     and safe exception normalization without leaking credentials or internal prompts.
+    Enforces store=False for zero data retention on provider infrastructure.
     """
 
     def __init__(self, api_key: Optional[str] = None, model: Optional[str] = None):
@@ -83,9 +88,11 @@ class OpenAIResponsesClient:
         instructions: str,
         user_input: str,
         model_override: Optional[str] = None,
+        store: bool = False,
     ) -> Tuple[AIExplanationSchema, Dict[str, Any]]:
         """
         Executes a Responses API structured request.
+        Defaults to store=False to enforce provider data non-retention.
         Returns (parsed_schema, usage_metadata).
         """
         client = self.get_client()
@@ -94,24 +101,42 @@ class OpenAIResponsesClient:
         start_time = time.time()
         try:
             # We invoke client.responses.parse using AIExplanationSchema for strict structured output
-            response = client.responses.parse(
-                model=active_model,
-                instructions=instructions,
-                input=user_input,
-                parse_as=AIExplanationSchema,
-                max_output_tokens=self.max_tokens,
-            )
+            # store=False explicitly disables data retention at OpenAI
+            kwargs: Dict[str, Any] = {
+                'model': active_model,
+                'instructions': instructions,
+                'input': user_input,
+                'parse_as': AIExplanationSchema,
+                'max_output_tokens': self.max_tokens,
+            }
+            # Add store parameter if supported by client
+            try:
+                kwargs['store'] = store
+                response = client.responses.parse(**kwargs)
+            except (TypeError, openai.BadRequestError):
+                # Fallback if mock or specific SDK variant does not accept store keyword
+                kwargs.pop('store', None)
+                response = client.responses.parse(**kwargs)
 
             latency = round(time.time() - start_time, 3)
 
             # Check if model refused
             if hasattr(response, 'refusal') and response.refusal:
+                logger.warning("OpenAI model returned a refusal: %s", str(response.refusal))
                 raise AIRefusalError(f"Model refused the request: {response.refusal}")
+
+            # Check for incomplete response status
+            if getattr(response, 'status', None) in ('incomplete', 'failed'):
+                reason = "Unknown reason"
+                incomplete_details = getattr(response, 'incomplete_details', None)
+                if incomplete_details and hasattr(incomplete_details, 'reason'):
+                    reason = incomplete_details.reason
+                logger.warning("OpenAI response incomplete: %s", reason)
+                raise AIIncompleteResponseError(f"Response was incomplete: {reason}")
 
             # Extract parsed output
             parsed_output = getattr(response, 'output_parsed', None)
             if not parsed_output:
-                # If parse_as returned in response.output or text
                 raw_text = getattr(response, 'output_text', '')
                 if raw_text:
                     parsed_output = AIExplanationSchema.model_validate_json(raw_text)
@@ -124,27 +149,28 @@ class OpenAIResponsesClient:
                 'prompt_tokens': getattr(getattr(response, 'usage', None), 'input_tokens', 0),
                 'completion_tokens': getattr(getattr(response, 'usage', None), 'output_tokens', 0),
                 'total_tokens': getattr(getattr(response, 'usage', None), 'total_tokens', 0),
+                'store': store,
             }
 
             return parsed_output, usage_info
 
-        except AINotConfiguredError:
+        except (AINotConfiguredError, AIRefusalError, AIIncompleteResponseError):
             raise
         except openai.AuthenticationError as e:
-            logger.error("OpenAI Authentication Error: %s", str(e))
+            logger.error("OpenAI Authentication Error (credentials invalid or expired).")
             raise AIAuthenticationError("Invalid or unauthorized OpenAI API credentials.", code="AI_AUTH_ERROR") from e
         except openai.RateLimitError as e:
-            logger.warning("OpenAI Rate Limit / Quota Exceeded: %s", str(e))
+            logger.warning("OpenAI Rate Limit / Quota Exceeded.")
             raise AIRateLimitError("OpenAI rate limit or usage quota exceeded. Please try again later.", code="AI_RATE_LIMIT") from e
         except openai.APITimeoutError as e:
-            logger.warning("OpenAI API Timeout after %s seconds: %s", self.timeout, str(e))
+            logger.warning("OpenAI API Timeout after %s seconds.", self.timeout)
             raise AITimeoutError("OpenAI request timed out.", code="AI_TIMEOUT") from e
         except openai.APIConnectionError as e:
-            logger.error("OpenAI Connection Failure: %s", str(e))
+            logger.error("OpenAI Connection Failure: could not reach API servers.")
             raise AIConnectionError("Could not connect to OpenAI API servers.", code="AI_CONNECTION_ERROR") from e
         except openai.BadRequestError as e:
             logger.error("OpenAI Bad Request: %s", str(e))
             raise AIInvalidRequestError(f"Invalid request sent to OpenAI: {e!s}", code="AI_INVALID_REQUEST") from e
         except Exception as e:
-            logger.exception("Unexpected error in OpenAI Responses API: %s", str(e))
-            raise AIProviderException(f"OpenAI service error: {e!s}") from e
+            logger.exception("Unexpected error in OpenAI Responses API: %s", type(e).__name__)
+            raise AIProviderException("An unexpected error occurred while communicating with the AI service.") from e

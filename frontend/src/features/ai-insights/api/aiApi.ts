@@ -11,12 +11,13 @@ export const aiKeys = {
   status: () => [...aiKeys.all, 'status'] as const,
 };
 
-export const useAiStatus = () => {
+export const useAiStatus = (enabled: boolean = true) => {
   return useQuery<AIStatusResponse>({
     queryKey: aiKeys.status(),
     queryFn: async () => {
       return apiClient.get<AIStatusResponse>('/ai/status/');
     },
+    enabled,
     staleTime: 5 * 60 * 1000,
   });
 };
