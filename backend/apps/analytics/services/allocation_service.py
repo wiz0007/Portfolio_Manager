@@ -36,6 +36,7 @@ class AllocationAnalyticsService:
         user,
         portfolio: Optional[Portfolio] = None,
         currency: Optional[str] = None,
+        as_of_date: Optional[date] = None,
     ) -> AllocationResult:
         qs = Investment.objects.filter(user=user, is_active=True).select_related(
             'instrument', 'portfolio'
@@ -50,16 +51,27 @@ class AllocationAnalyticsService:
 
         cat_map: Dict[str, Dict[str, Any]] = {}
         inst_map: Dict[str, Dict[str, Any]] = {}
-        today = date.today()
+        effective_date = as_of_date or date.today()
 
         for inv in investments:
-            c_val = to_decimal(inv.current_value)
+            if as_of_date and as_of_date < date.today():
+                from apps.analytics.services.investment_performance_service import (
+                    InvestmentPerformanceService,
+                )
+                inv_perf = InvestmentPerformanceService.get_investment_performance(
+                    investment=inv,
+                    end_date=as_of_date,
+                )
+                c_val = to_decimal(inv_perf.current_market_value or Decimal('0.00'))
+            else:
+                c_val = to_decimal(inv.current_value)
+
             if c_val <= Decimal('0'):
                 continue
 
             inv_curr = getattr(inv, 'currency', reporting_curr)
             if inv_curr != reporting_curr:
-                c_val, _, _ = FXConversionService.convert_amount(c_val, inv_curr, reporting_curr, today)
+                c_val, _, _ = FXConversionService.convert_amount(c_val, inv_curr, reporting_curr, effective_date)
 
             total_val += c_val
 
