@@ -86,7 +86,7 @@ class TestHistoricalDataTrustAndIntegrity:
 
     def test_trust_class_separation_no_synthetic_mixing(self, sample_equity, django_user_model):
         operator = django_user_model.objects.create_user(email='op1@pm.local', password='password123')
-        today = date.today()
+        today = date.today() - timedelta(days=1)
 
         # 1. Create verified observations
         for i in range(5):

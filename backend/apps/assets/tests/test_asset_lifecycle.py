@@ -1,3 +1,4 @@
+from datetime import date
 from decimal import Decimal
 
 import pytest
@@ -384,7 +385,12 @@ class TestAssetLifecycleAndSchemas:
             display_name="Empty To Delete",
             currency="INR",
         )
-        CashAccountDetail.objects.create(investment=empty_inv, bank_name="PNB", current_balance=0)
+        CashAccountDetail.objects.create(
+            investment=empty_inv,
+            bank_name="PNB",
+            current_balance=0,
+            balance_date=date.today(),
+        )
         hard_del = client.delete(f'/api/v1/portfolios/{portfolio.id}/investments/{empty_inv.id}/')
         assert hard_del.status_code == status.HTTP_204_NO_CONTENT
         assert not Investment.objects.filter(id=empty_inv.id).exists()
