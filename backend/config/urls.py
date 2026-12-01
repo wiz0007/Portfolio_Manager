@@ -40,6 +40,9 @@ urlpatterns = [
     # Analytics & Performance API v1
     path('api/v1/analytics/', include('apps.analytics.api.v1.urls')),
 
+    # Notifications API v1
+    path('api/v1/notifications/', include('apps.notifications.api.v1.urls')),
+
     # AI Insights & Explanations API v1
     path('api/v1/ai/', include('apps.ai_insights.api.v1.urls')),
 

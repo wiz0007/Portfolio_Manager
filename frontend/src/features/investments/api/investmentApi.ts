@@ -40,7 +40,49 @@ export const investmentApi = {
     );
   },
 
-  async deleteInvestment(portfolioId: string, id: string): Promise<void> {
-    return apiClient.delete<void>(`/portfolios/${portfolioId}/investments/${id}/`);
+  async deleteInvestment(portfolioId: string, id: string, archive?: boolean): Promise<void> {
+    const query = archive ? '?archive=true' : '';
+    return apiClient.delete<void>(`/portfolios/${portfolioId}/investments/${id}/${query}`);
+  },
+
+  async archiveInvestment(portfolioId: string, id: string): Promise<any> {
+    return apiClient.delete<any>(`/portfolios/${portfolioId}/investments/${id}/?archive=true`);
+  },
+
+  async getTransactions(investmentId: string): Promise<any[]> {
+    return apiClient.get<any[]>(`/investments/${investmentId}/transactions/`);
+  },
+
+  async recordTransaction(
+    investmentId: string,
+    payload: {
+      transaction_type: string;
+      transaction_date: string;
+      units?: number | string;
+      price_per_unit?: number | string;
+      amount: number | string;
+      gross_amount?: number | string;
+      fees?: number | string;
+      taxes?: number | string;
+      notes?: string;
+    },
+    idempotencyKey?: string
+  ): Promise<any> {
+    const headers = idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined;
+    return apiClient.post<any>(`/investments/${investmentId}/transactions/`, payload, { headers });
+  },
+
+  async reverseTransaction(
+    investmentId: string,
+    transactionId: string,
+    reason: string,
+    idempotencyKey?: string
+  ): Promise<any> {
+    const headers = idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined;
+    return apiClient.post<any>(
+      `/investments/${investmentId}/transactions/${transactionId}/reverse/`,
+      { reason },
+      { headers }
+    );
   },
 };

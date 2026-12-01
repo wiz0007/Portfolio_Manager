@@ -27,6 +27,9 @@ export interface InvestmentTransactionItem {
   net_cash_flow?: string | number;
   currency: string;
   notes?: string;
+  reversal_of?: string | null;
+  reversed_by?: string | null;
+  is_reversal?: boolean;
   created_at: string;
 }
 

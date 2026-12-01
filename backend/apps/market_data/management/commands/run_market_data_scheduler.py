@@ -8,6 +8,8 @@ import time
 from django.core.management.base import BaseCommand
 
 from apps.market_data.services.scheduler_service import MarketDataSchedulerService
+from apps.market_data.services.sync_service import InstrumentIdentitySyncService
+from apps.valuation.services.refresh_service import ValuationRefreshService
 
 
 class Command(BaseCommand):
@@ -60,9 +62,24 @@ class Command(BaseCommand):
             self.stdout.write(self.style.SUCCESS(f"Job completed: {result}"))
             return
 
+        def process_outboxes():
+            if dry_run:
+                return
+            try:
+                sync = InstrumentIdentitySyncService.process_pending_sync_events(limit=100)
+                valuation = ValuationRefreshService.process_pending_publication_events(limit=100)
+                if sync.get('processed') or valuation.get('processed'):
+                    self.stdout.write(
+                        f"[Outbox] Synced: {sync.get('processed', 0)} instruments, "
+                        f"Published: {valuation.get('processed', 0)} valuations."
+                    )
+            except Exception as e:
+                self.stderr.write(self.style.WARNING(f"[Outbox] Processing warning: {e}"))
+
         if once:
             self.stdout.write(self.style.NOTICE("Running all due market data jobs once..."))
             results = MarketDataSchedulerService.run_all_due_jobs(dry_run=dry_run)
+            process_outboxes()
             has_failures = any(res.get('status') == 'FAILED' for res in results.values())
             self.stdout.write(self.style.SUCCESS(f"Scheduler run finished: {results}"))
             if has_failures:
@@ -79,6 +96,7 @@ class Command(BaseCommand):
                 for job_name, res in results.items():
                     if res.get('status') not in ('SKIPPED', 'LOCKED'):
                         self.stdout.write(f"[{job_name}] Result: {res}")
+                process_outboxes()
                 time.sleep(poll_interval)
         except KeyboardInterrupt:
             self.stdout.write(self.style.WARNING("\nScheduler stopped by operator."))

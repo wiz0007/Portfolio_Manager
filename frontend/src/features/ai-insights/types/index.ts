@@ -31,6 +31,10 @@ export interface AIExplainPayload {
 }
 
 export interface AIStatusResponse {
+  enabled?: boolean;
+  status?: string;
+  code?: string;
+  message?: string;
   is_configured: boolean;
   model: string;
   daily_quota: number;

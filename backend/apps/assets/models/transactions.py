@@ -164,3 +164,42 @@ class InvestmentTransaction(models.Model):
 
     def __str__(self) -> str:
         return f"{self.transaction_type} {self.currency} {self.amount} for {self.investment.display_name}"
+
+
+class TransactionIdempotencyKey(models.Model):
+    """
+    Durable database-backed idempotency record for financial transaction mutations.
+    Prevents duplicate ledger creation under concurrent retries by hashing canonical payloads.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name='transaction_idempotency_records',
+        db_index=True,
+    )
+    investment = models.ForeignKey(
+        Investment,
+        on_delete=models.CASCADE,
+        related_name='transaction_idempotency_records',
+        db_index=True,
+    )
+    key = models.CharField(max_length=255, db_index=True)
+    request_hash = models.CharField(max_length=64, help_text="SHA-256 hash of canonical request body")
+    response_body = models.JSONField(help_text="Serialized transaction payload returned on original call")
+    response_status = models.PositiveIntegerField(default=201)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        db_table = 'transaction_idempotency_records'
+        ordering = ['-created_at']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['user', 'key'],
+                name='uniq_user_tx_idempotency_key',
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"Idempotency({self.user.email} -> {self.key})"

@@ -41,14 +41,12 @@ INSTALLED_APPS = [
     'apps.dashboard',
     'apps.portfolios',
     'apps.assets',
-    'apps.transactions',
     'apps.market_data',
     'apps.valuation',
     'apps.analytics',
     'apps.ai_insights',
     'apps.watchlists',
     'apps.notifications',
-    'apps.audit',
 ]
 
 MIDDLEWARE = [
@@ -237,7 +235,25 @@ MARKET_DATA_CACHE_TIMEOUT = int(os.getenv('MARKET_DATA_CACHE_TIMEOUT', '900'))  
 # CoinGecko cryptocurrency provider
 COINGECKO_API_KEY = os.getenv('COINGECKO_API_KEY', '')
 COINGECKO_BASE_URL = os.getenv('COINGECKO_BASE_URL', 'https://api.coingecko.com/api/v3').rstrip('/')
+# Caching Configuration (Redis support for distributed locking and job state)
+REDIS_URL = os.getenv('REDIS_URL', '').strip()
+if REDIS_URL:
+    CACHES = {
+        'default': {
+            'BACKEND': 'django.core.cache.backends.redis.RedisCache',
+            'LOCATION': REDIS_URL,
+        }
+    }
+else:
+    CACHES = {
+        'default': {
+            'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
+            'LOCATION': 'portfolio-manager-default-cache',
+        }
+    }
+
 COINGECKO_ENABLED = os.getenv('COINGECKO_ENABLED', 'True').lower() in ('true', '1', 't')
+
 COINGECKO_REQUEST_TIMEOUT = int(os.getenv('COINGECKO_REQUEST_TIMEOUT', '20'))
 COINGECKO_PRICE_SYNC_INTERVAL_MINUTES = int(os.getenv('COINGECKO_PRICE_SYNC_INTERVAL_MINUTES', '15'))
 COINGECKO_HISTORY_SYNC_ENABLED = os.getenv('COINGECKO_HISTORY_SYNC_ENABLED', 'True').lower() in ('true', '1', 't')
@@ -251,7 +267,8 @@ MF_NAV_SYNC_ENABLED = os.getenv('MF_NAV_SYNC_ENABLED', 'True').lower() in ('true
 MF_NAV_SYNC_INTERVAL_HOURS = int(os.getenv('MF_NAV_SYNC_INTERVAL_HOURS', '24'))
 MF_NAV_DEFAULT_CURRENCY = os.getenv('MF_NAV_DEFAULT_CURRENCY', 'INR').upper()
 
-# OpenAI & AI Insights Configuration (Sprint 9)
+# OpenAI & AI Insights Configuration (Sprint 9 & 10 Suspension)
+AI_INSIGHTS_ENABLED = os.getenv('AI_INSIGHTS_ENABLED', 'False').lower() in ('true', '1', 't')
 OPENAI_API_KEY = os.getenv('OPENAI_API_KEY', '')
 OPENAI_MODEL = os.getenv('OPENAI_MODEL', 'gpt-4o-mini')
 OPENAI_REQUEST_TIMEOUT = int(os.getenv('OPENAI_REQUEST_TIMEOUT', '30'))

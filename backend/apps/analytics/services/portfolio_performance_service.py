@@ -33,6 +33,12 @@ class PortfolioTimeSeriesPoint:
     total_pnl: Decimal
     net_cash_flow_on_date: Decimal
     twr_cumulative_pct: Optional[Decimal] = None
+    is_complete: bool = True
+    expected_holdings_count: int = 0
+    valued_holdings_count: int = 0
+    missing_holdings_count: int = 0
+    stale_holdings_count: int = 0
+    missing_fx_count: int = 0
 
 
 @dataclass
@@ -131,26 +137,37 @@ class PortfolioPerformanceService:
             c_inv_capital = raw_inv_capital
 
             if hr.currency != portfolio.base_currency:
-                c_val, _, status_val = FXConversionService.convert_amount(
+                conv_val, _, s_val = FXConversionService.convert_amount(
                     raw_curr_val, hr.currency, portfolio.base_currency, resolved_end
                 )
-                c_cost, _, _ = FXConversionService.convert_amount(
+                conv_cost, _, s_cost = FXConversionService.convert_amount(
                     raw_cost_basis, hr.currency, portfolio.base_currency, resolved_end
                 )
-                c_realized, _, _ = FXConversionService.convert_amount(
+                conv_realized, _, s_realized = FXConversionService.convert_amount(
                     raw_realized, hr.currency, portfolio.base_currency, resolved_end
                 )
-                c_unrealized, _, _ = FXConversionService.convert_amount(
+                conv_unrealized, _, s_unrealized = FXConversionService.convert_amount(
                     raw_unrealized, hr.currency, portfolio.base_currency, resolved_end
                 )
-                c_total_pnl, _, _ = FXConversionService.convert_amount(
+                conv_total_pnl, _, s_total = FXConversionService.convert_amount(
                     raw_total_pnl, hr.currency, portfolio.base_currency, resolved_end
                 )
-                c_inv_capital, _, _ = FXConversionService.convert_amount(
+                conv_inv_capital, _, s_inv = FXConversionService.convert_amount(
                     raw_inv_capital, hr.currency, portfolio.base_currency, resolved_end
                 )
-                if status_val == 'MISSING':
+
+                if any(s == 'MISSING' or v is None for s, v in [
+                    (s_val, conv_val), (s_cost, conv_cost), (s_realized, conv_realized),
+                    (s_unrealized, conv_unrealized), (s_total, conv_total_pnl), (s_inv, conv_inv_capital)
+                ]):
                     fx_warnings.append(f"Missing FX rate for {hr.currency} -> {portfolio.base_currency} as of {resolved_end}")
+
+                c_val = conv_val if conv_val is not None else Decimal('0.00')
+                c_cost = conv_cost if conv_cost is not None else Decimal('0.00')
+                c_realized = conv_realized if conv_realized is not None else Decimal('0.00')
+                c_unrealized = conv_unrealized if conv_unrealized is not None else Decimal('0.00')
+                c_total_pnl = conv_total_pnl if conv_total_pnl is not None else Decimal('0.00')
+                c_inv_capital = conv_inv_capital if conv_inv_capital is not None else Decimal('0.00')
 
             total_curr_val += c_val
             total_inv_capital += c_inv_capital
@@ -167,9 +184,13 @@ class PortfolioPerformanceService:
                         earliest_start = flow_d
                     net_cf = Decimal(entry['net_cash_flow'])
                     if hr.currency != portfolio.base_currency:
-                        net_cf, _, _ = FXConversionService.convert_amount(
+                        conv_cf, _, _ = FXConversionService.convert_amount(
                             net_cf, hr.currency, portfolio.base_currency, flow_d
                         )
+                        if conv_cf is not None:
+                            net_cf = conv_cf
+                        else:
+                            fx_warnings.append(f"Missing FX rate for {hr.currency} -> {portfolio.base_currency} on flow {flow_d}")
                     portfolio_cash_flows.append(CashFlow(flow_d, net_cf))
 
             holdings_summary.append({
@@ -191,13 +212,20 @@ class PortfolioPerformanceService:
         if total_curr_val > Decimal('0') or active_count > 0:
             portfolio_cash_flows.append(CashFlow(resolved_end, total_curr_val))
 
-        _, p_abs_pct = FinancialMathEngine.calculate_absolute_return(
-            current_value=total_curr_val,
-            cost_basis=total_cost_basis if total_cost_basis > 0 else total_inv_capital,
-        )
+        # G05: Absolute return must reflect both realized and unrealized return relative to invested capital
+        p_abs_pct: Optional[Decimal] = None
+        if total_inv_capital > Decimal('0.00'):
+            p_abs_pct = ((total_pnl / total_inv_capital) * Decimal('100.0')).quantize(Decimal('0.01'))
+        elif total_cost_basis > Decimal('0.00'):
+            p_abs_pct = ((total_pnl / total_cost_basis) * Decimal('100.0')).quantize(Decimal('0.01'))
 
+        # G06: Restrict CAGR strictly to single initial contribution portfolios
+        non_terminal_inflows = [
+            cf for cf in portfolio_cash_flows
+            if cf.flow_date != resolved_end and cf.amount < Decimal('0.00')
+        ]
         p_cagr: Optional[Decimal] = None
-        if earliest_start and total_curr_val > Decimal('0'):
+        if len(non_terminal_inflows) == 1 and earliest_start and total_curr_val > Decimal('0.00') and total_inv_capital > Decimal('0.00'):
             p_cagr = FinancialMathEngine.calculate_cagr(
                 start_value=total_inv_capital,
                 end_value=total_curr_val,
@@ -207,8 +235,8 @@ class PortfolioPerformanceService:
 
         p_xirr, p_xirr_status = FinancialMathEngine.calculate_xirr(portfolio_cash_flows)
 
-        # Merge daily time-series from all holdings
-        history_map: Dict[str, Dict[str, Decimal]] = {}
+        # Merge daily time-series from all holdings with G11 completeness metadata
+        history_map: Dict[str, Dict[str, Any]] = {}
         resolved_start = start_date or (earliest_start or (resolved_end - timedelta(days=365)))
         if resolved_start < (resolved_end - timedelta(days=365 * 5)):
             resolved_start = resolved_end - timedelta(days=365 * 5)
@@ -223,19 +251,68 @@ class PortfolioPerformanceService:
                 'unrealized_pnl': Decimal('0.00'),
                 'total_pnl': Decimal('0.00'),
                 'net_cash_flow_on_date': Decimal('0.00'),
+                'expected_holdings': 0,
+                'valued_holdings': 0,
+                'missing_holdings': 0,
+                'stale_holdings': 0,
+                'missing_fx_holdings': 0,
             }
             curr_d += timedelta(days=1)
 
         for hr in holding_results:
+            is_foreign = (hr.currency != portfolio.base_currency)
             for pt in hr.history:
                 if pt.date in history_map:
                     entry = history_map[pt.date]
-                    val = pt.market_value if pt.market_value is not None else pt.cost_basis
-                    entry['market_value'] += val
-                    entry['invested_capital'] += pt.cost_basis
-                    entry['realized_pnl'] += pt.realized_pnl
-                    entry['unrealized_pnl'] += (pt.unrealized_pnl or Decimal('0.00'))
-                    entry['total_pnl'] += (pt.total_pnl or pt.realized_pnl)
+                    pt_d = date.fromisoformat(pt.date)
+                    val = pt.market_value
+                    cost = pt.cost_basis
+                    realized = pt.realized_pnl
+                    unrealized = pt.unrealized_pnl or Decimal('0.00')
+                    tot = pt.total_pnl or pt.realized_pnl
+                    pt_fx_missing = False
+
+                    if is_foreign:
+                        if val is not None:
+                            val, _, s_pt_val = FXConversionService.convert_amount(
+                                val, hr.currency, portfolio.base_currency, pt_d
+                            )
+                            if s_pt_val == 'MISSING' or val is None:
+                                pt_fx_missing = True
+                                val = None
+                        cost_conv, _, s_cost = FXConversionService.convert_amount(
+                            cost, hr.currency, portfolio.base_currency, pt_d
+                        )
+                        cost = cost_conv if cost_conv is not None else cost
+                        realized_conv, _, _ = FXConversionService.convert_amount(
+                            realized, hr.currency, portfolio.base_currency, pt_d
+                        )
+                        realized = realized_conv if realized_conv is not None else realized
+                        if pt.unrealized_pnl is not None:
+                            unrealized_conv, _, _ = FXConversionService.convert_amount(
+                                unrealized, hr.currency, portfolio.base_currency, pt_d
+                            )
+                            unrealized = unrealized_conv if unrealized_conv is not None else unrealized
+                        if pt.total_pnl is not None:
+                            tot_conv, _, _ = FXConversionService.convert_amount(
+                                tot, hr.currency, portfolio.base_currency, pt_d
+                            )
+                            tot = tot_conv if tot_conv is not None else tot
+
+                    entry['expected_holdings'] += 1
+                    if val is not None:
+                        entry['valued_holdings'] += 1
+                        entry['market_value'] += val
+                    else:
+                        entry['missing_holdings'] += 1
+
+                    if pt_fx_missing:
+                        entry['missing_fx_holdings'] += 1
+
+                    entry['invested_capital'] += cost
+                    entry['realized_pnl'] += realized
+                    entry['unrealized_pnl'] += unrealized
+                    entry['total_pnl'] += tot
 
         for cf in portfolio_cash_flows:
             d_str = cf.flow_date.isoformat()
@@ -243,7 +320,6 @@ class PortfolioPerformanceService:
                 history_map[d_str]['net_cash_flow_on_date'] += cf.amount
 
         # Calculate daily TWR return linking across external flows
-        # TWR = Product(1 + R_subperiod) - 1 where R_t = (V_t - Flow_t) / V_{t-1} - 1
         sorted_dates = sorted(history_map.keys())
         cum_twr = Decimal('1.0000')
         prev_val = Decimal('0.00')
@@ -252,18 +328,18 @@ class PortfolioPerformanceService:
         for d_str in sorted_dates:
             v = history_map[d_str]
             curr_val = v['market_value']
-            flow = v['net_cash_flow_on_date']  # Positive inflow (investor withdrawal), negative (deposit)
-            # External cash inflow into portfolio = -flow
+            flow = v['net_cash_flow_on_date']
             ext_deposit = -flow
 
             daily_twr = Decimal('0.0000')
             if prev_val > Decimal('0.00'):
-                # Net return before today's external deposit
                 sub_r = (curr_val - ext_deposit - prev_val) / prev_val
                 cum_twr = cum_twr * (Decimal('1.0') + sub_r)
                 daily_twr = ((cum_twr - Decimal('1.0')) * Decimal('100.0')).quantize(Decimal('0.01'))
 
             prev_val = curr_val
+
+            is_point_complete = (v['missing_holdings'] == 0 and v['missing_fx_holdings'] == 0)
 
             sorted_points.append(
                 PortfolioTimeSeriesPoint(
@@ -275,6 +351,12 @@ class PortfolioPerformanceService:
                     total_pnl=quantize_currency(v['total_pnl']),
                     net_cash_flow_on_date=quantize_currency(v['net_cash_flow_on_date']),
                     twr_cumulative_pct=daily_twr,
+                    is_complete=is_point_complete,
+                    expected_holdings_count=v['expected_holdings'],
+                    valued_holdings_count=v['valued_holdings'],
+                    missing_holdings_count=v['missing_holdings'],
+                    stale_holdings_count=v['stale_holdings'],
+                    missing_fx_count=v['missing_fx_holdings'],
                 )
             )
 

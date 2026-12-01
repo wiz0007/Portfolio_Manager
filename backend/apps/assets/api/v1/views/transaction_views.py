@@ -1,3 +1,6 @@
+import hashlib
+import json
+
 from django.db import transaction
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -9,7 +12,10 @@ from rest_framework.response import Response
 from apps.assets.api.v1.serializers.details import InvestmentTransactionSerializer
 from apps.assets.api.v1.serializers.transaction_entry import RecordTransactionSerializer
 from apps.assets.models.investment import Investment
-from apps.assets.models.transactions import InvestmentTransaction
+from apps.assets.models.transactions import (
+    InvestmentTransaction,
+    TransactionIdempotencyKey,
+)
 from core.permissions import IsAuthenticatedAndEmailVerified
 
 
@@ -44,8 +50,28 @@ class InvestmentTransactionListCreateView(generics.ListCreateAPIView):
     )
     def post(self, request, *args, **kwargs):
         inv_id = self.kwargs.get('investment_id')
+        idem_key = request.headers.get('Idempotency-Key') or request.headers.get('X-Idempotency-Key')
+        canonical_payload = json.dumps(request.data, sort_keys=True, default=str)
+        req_hash = hashlib.sha256(canonical_payload.encode('utf-8')).hexdigest()
+
         with transaction.atomic(using='default'):
             locked_inv = Investment.objects.select_for_update().get(id=inv_id, user=request.user)
+
+            # 1. Concurrency-safe durable idempotency re-check after acquiring row-level lock
+            if idem_key:
+                existing_record = (
+                    TransactionIdempotencyKey.objects.select_for_update()
+                    .filter(user=request.user, key=idem_key)
+                    .first()
+                )
+                if existing_record:
+                    if existing_record.request_hash != req_hash:
+                        return Response(
+                            {"detail": "Idempotency key reused with a materially different request payload."},
+                            status=status.HTTP_409_CONFLICT,
+                        )
+                    return Response(existing_record.response_body, status=existing_record.response_status)
+
             serializer = self.get_serializer(data=request.data, context={'investment': locked_inv})
             serializer.is_valid(raise_exception=True)
 
@@ -67,7 +93,18 @@ class InvestmentTransactionListCreateView(generics.ListCreateAPIView):
                 user=request.user,
                 currency=locked_inv.currency,
             )
-            return Response(InvestmentTransactionSerializer(tx).data, status=status.HTTP_201_CREATED)
+            resp_data = InvestmentTransactionSerializer(tx).data
+
+            if idem_key:
+                TransactionIdempotencyKey.objects.create(
+                    user=request.user,
+                    investment=locked_inv,
+                    key=idem_key,
+                    request_hash=req_hash,
+                    response_body=resp_data,
+                    response_status=status.HTTP_201_CREATED,
+                )
+            return Response(resp_data, status=status.HTTP_201_CREATED)
 
 
 class InvestmentTransactionReverseView(generics.GenericAPIView):
@@ -95,6 +132,27 @@ class InvestmentTransactionReverseView(generics.GenericAPIView):
                 user=request.user,
             )
 
+            # Idempotency check for reversal
+            idempotency_key = request.headers.get('Idempotency-Key') or request.META.get('HTTP_IDEMPOTENCY_KEY')
+            request_payload = {
+                'reversal_of': str(target_tx.id),
+                'reason': request.data.get('reason', ''),
+            }
+            request_hash = hashlib.sha256(json.dumps(request_payload, sort_keys=True).encode()).hexdigest()
+
+            if idempotency_key:
+                existing_key = TransactionIdempotencyKey.objects.select_for_update().filter(
+                    user=request.user,
+                    key=idempotency_key,
+                ).first()
+                if existing_key:
+                    if existing_key.request_hash == request_hash:
+                        return Response(existing_key.response_body, status=existing_key.response_status)
+                    return Response(
+                        {"detail": "Idempotency key reuse with differing payload is prohibited."},
+                        status=status.HTTP_409_CONFLICT,
+                    )
+
             if target_tx.reversal_of_id:
                 return Response(
                     {"detail": "Cannot reverse a transaction that is already a reversal."},
@@ -107,6 +165,28 @@ class InvestmentTransactionReverseView(generics.GenericAPIView):
                     {"detail": "This transaction has already been reversed."},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
+
+            # G03: Validate reversal against actual transaction-lot dependencies under FIFO
+            if target_tx.transaction_type in ('BUY', 'INITIAL_PURCHASE', 'DEPOSIT') and target_tx.units > 0:
+                from apps.analytics.services.investment_performance_service import (
+                    InvestmentPerformanceService,
+                )
+                remaining_lot_units = InvestmentPerformanceService.get_remaining_units_for_lot(
+                    locked_inv, target_tx.id
+                )
+                if remaining_lot_units < target_tx.units:
+                    consumed = target_tx.units - remaining_lot_units
+                    return Response(
+                        {
+                            "error": "LOT_ALREADY_DISPOSED",
+                            "detail": (
+                                f"Cannot reverse acquisition transaction: {consumed} of its {target_tx.units} units "
+                                f"have already been consumed by subsequent disposal(s) under FIFO lot matching rules. "
+                                f"Only {remaining_lot_units} unconsumed units remain in this specific acquisition lot."
+                            ),
+                        },
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
 
             reason = request.data.get('reason', 'User initiated transaction reversal')
             today = timezone.now().date()
@@ -130,4 +210,15 @@ class InvestmentTransactionReverseView(generics.GenericAPIView):
             )
             reversal_tx.save()
 
-            return Response(InvestmentTransactionSerializer(reversal_tx).data, status=status.HTTP_201_CREATED)
+            response_data = InvestmentTransactionSerializer(reversal_tx).data
+            if idempotency_key:
+                TransactionIdempotencyKey.objects.create(
+                    user=request.user,
+                    key=idempotency_key,
+                    request_hash=request_hash,
+                    response_body=response_data,
+                    response_status=status.HTTP_201_CREATED,
+                    investment=locked_inv,
+                )
+
+            return Response(response_data, status=status.HTTP_201_CREATED)

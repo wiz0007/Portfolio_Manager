@@ -60,6 +60,13 @@ export interface PortfolioTimeSeriesPoint {
   unrealized_pnl: string;
   total_pnl: string;
   net_cash_flow_on_date: string;
+  twr_cumulative_pct?: string | null;
+  is_complete?: boolean;
+  expected_holdings_count?: number;
+  valued_holdings_count?: number;
+  missing_holdings_count?: number;
+  stale_holdings_count?: number;
+  missing_fx_count?: number;
 }
 
 export interface HoldingPerformanceSummary {

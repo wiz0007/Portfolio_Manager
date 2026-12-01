@@ -1,3 +1,5 @@
+from datetime import date
+
 from django.shortcuts import get_object_or_404
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import status
@@ -97,7 +99,21 @@ class PortfolioAllocationView(APIView):
     )
     def get(self, request, pk):
         portfolio = get_object_or_404(Portfolio, id=pk, user=request.user)
-        result = AllocationAnalyticsService.get_allocation(user=request.user, portfolio=portfolio)
+        as_of_param = request.query_params.get('as_of_date')
+        as_of_d = None
+        if as_of_param:
+            try:
+                as_of_d = date.fromisoformat(as_of_param)
+            except ValueError:
+                return Response(
+                    {"error": "Invalid as_of_date format. Expected YYYY-MM-DD."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+        result = AllocationAnalyticsService.get_allocation(
+            user=request.user,
+            portfolio=portfolio,
+            as_of_date=as_of_d,
+        )
         serializer = AllocationResponseSerializer(result)
         return Response(serializer.data, status=status.HTTP_200_OK)
 

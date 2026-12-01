@@ -87,21 +87,25 @@ class FXConversionService:
     @classmethod
     def convert_amount(
         cls,
-        amount: Decimal,
+        amount: Optional[Decimal],
         from_currency: str,
         to_currency: str,
         as_of_date: date,
         max_staleness_days: int = MAX_STALENESS_DAYS,
-    ) -> Tuple[Decimal, Optional[Decimal], str]:
+    ) -> Tuple[Optional[Decimal], Optional[Decimal], str]:
         """
         Converts financial amount from `from_currency` to `to_currency` as of `as_of_date`.
         Returns:
             (converted_amount, rate_used, status)
-        If status is 'MISSING', returns (original_amount, None, 'MISSING').
+        If status is 'MISSING', returns (None, None, 'MISSING').
+        Never fabricates a conversion or substitutes unconverted native amounts as base currency.
         """
+        if amount is None:
+            return None, None, 'MISSING'
+
         rate, status = cls.get_rate(from_currency, to_currency, as_of_date, max_staleness_days)
         if rate is None:
-            return amount, None, 'MISSING'
+            return None, None, 'MISSING'
 
         converted = (amount * rate).quantize(FOUR_PLACES, rounding=ROUND_HALF_UP)
         return converted, rate, status

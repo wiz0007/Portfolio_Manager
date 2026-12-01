@@ -92,6 +92,19 @@ class AIExplainResponseSerializer(serializers.Serializer):
 
 
 class AIStatusResponseSerializer(serializers.Serializer):
+    enabled = serializers.BooleanField(
+        default=False,
+        help_text="Whether AI insights feature is currently enabled on the platform."
+    )
+    status = serializers.CharField(
+        help_text="Operational status: 'enabled' or 'disabled'."
+    )
+    code = serializers.CharField(
+        help_text="Status code: 'AI_FEATURE_ENABLED' or 'AI_FEATURE_DISABLED'."
+    )
+    message = serializers.CharField(
+        help_text="Human-readable status summary."
+    )
     is_configured = serializers.BooleanField(
         help_text="Whether the OpenAI API key is properly configured on the server."
     )

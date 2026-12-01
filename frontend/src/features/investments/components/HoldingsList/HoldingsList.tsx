@@ -11,7 +11,8 @@ import {
   AlertCircle,
 } from 'lucide-react';
 import { InvestmentListItem } from '../../types/investmentApiTypes';
-import { useDeleteInvestment } from '../../hooks/useInvestments';
+import { useDeleteInvestment, useArchiveInvestment } from '../../hooks/useInvestments';
+import { usePortfolioPerformance } from '@/features/analytics/api/analyticsApi';
 import { InvestmentDetailModal } from '../InvestmentDetailModal/InvestmentDetailModal';
 import { InvestmentEditModal } from '../InvestmentEditModal/InvestmentEditModal';
 import { Button } from '@/shared/ui/Button';
@@ -42,11 +43,14 @@ export const HoldingsList: React.FC<HoldingsListProps> = ({
 }) => {
   const navigate = useNavigate();
   const deleteMutation = useDeleteInvestment(portfolioId);
+  const archiveMutation = useArchiveInvestment(portfolioId);
+  const { data: portfolioPerf } = usePortfolioPerformance(portfolioId);
 
   const [selectedCategory, setSelectedCategory] = useState('all');
   const [detailInvestmentId, setDetailInvestmentId] = useState<string | null>(null);
   const [editInvestmentId, setEditInvestmentId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<InvestmentListItem | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   // Filtered investments
   const filteredInvestments = useMemo(() => {
@@ -54,11 +58,23 @@ export const HoldingsList: React.FC<HoldingsListProps> = ({
     return investments.filter((inv) => inv.category === selectedCategory);
   }, [investments, selectedCategory]);
 
-  // Aggregate stats
+  // Aggregate stats: Use canonical portfolio performance when available for all-holdings view
   const { totalInitial, totalCurrent, netGain, netGainPct } = useMemo(() => {
+    if (selectedCategory === 'all' && portfolioPerf) {
+      const initial = parseFloat(portfolioPerf.total_invested_capital || '0');
+      const current = parseFloat(portfolioPerf.current_value || '0');
+      const gain = parseFloat(portfolioPerf.total_pnl || portfolioPerf.unrealized_pnl || '0');
+      const pct = initial > 0 ? (gain / initial) * 100 : 0;
+      return {
+        totalInitial: initial,
+        totalCurrent: current,
+        netGain: gain,
+        netGainPct: pct,
+      };
+    }
     let initialSum = 0;
     let currentSum = 0;
-    investments.forEach((inv) => {
+    filteredInvestments.forEach((inv) => {
       initialSum += Number(inv.initial_value || 0);
       currentSum += Number(inv.current_value || 0);
     });
@@ -70,15 +86,33 @@ export const HoldingsList: React.FC<HoldingsListProps> = ({
       netGain: gain,
       netGainPct: pct,
     };
-  }, [investments]);
+  }, [selectedCategory, portfolioPerf, filteredInvestments]);
 
   const handleDeleteConfirm = async () => {
     if (!deleteTarget) return;
     try {
+      setDeleteError(null);
       await deleteMutation.mutateAsync(deleteTarget.id);
       setDeleteTarget(null);
+    } catch (err: any) {
+      const resp = err?.response?.data;
+      if (resp?.can_archive || resp?.error === 'PROTECTED_FINANCIAL_HISTORY') {
+        setDeleteError(resp.detail || 'Cannot delete holding with transaction history. You can archive it instead.');
+      } else {
+        setDeleteError('Failed to delete investment holding. It may contain protected financial history.');
+      }
+    }
+  };
+
+  const handleArchiveConfirm = async () => {
+    if (!deleteTarget) return;
+    try {
+      setDeleteError(null);
+      await archiveMutation.mutateAsync(deleteTarget.id);
+      setDeleteTarget(null);
     } catch (err) {
-      console.error('Failed to delete investment holding:', err);
+      console.error('Failed to archive investment holding:', err);
+      setDeleteError('Failed to archive investment holding.');
     }
   };
 
@@ -126,7 +160,7 @@ export const HoldingsList: React.FC<HoldingsListProps> = ({
 
         <div className="p-5 rounded-xl bg-theme-card border border-theme-border shadow-sm">
           <span className="text-xs font-semibold uppercase tracking-wider text-theme-text-muted">
-            Net Unrealized Return
+            Total Net Return (P&amp;L)
           </span>
           <div
             className={`text-2xl font-bold mt-1 flex items-center gap-1.5 ${
@@ -138,7 +172,7 @@ export const HoldingsList: React.FC<HoldingsListProps> = ({
             {baseCurrency} {Math.abs(netGain).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
           </div>
           <span className="text-[11px] text-theme-text-muted mt-0.5 block">
-            {netGainPct.toFixed(2)}% overall return
+            {netGainPct.toFixed(2)}% absolute return (Realized + Unrealized)
           </span>
         </div>
       </div>
@@ -348,28 +382,49 @@ export const HoldingsList: React.FC<HoldingsListProps> = ({
                 Delete Investment Holding?
               </h3>
             </div>
-            <p className="text-xs text-theme-text-muted leading-relaxed">
-              Are you sure you want to delete{' '}
-              <strong className="text-theme-text">{deleteTarget.display_name}</strong>? This will permanently
-              remove the holding record, its child details, ledger transactions, and historical valuations.
-            </p>
+            {deleteError ? (
+              <div className="p-3 rounded-lg bg-amber-500/10 border border-amber-500/20 text-xs text-amber-300 space-y-1">
+                <div className="font-semibold">Financial History Protected</div>
+                <div>{deleteError}</div>
+              </div>
+            ) : (
+              <p className="text-xs text-theme-text-muted leading-relaxed">
+                Are you sure you want to delete{' '}
+                <strong className="text-theme-text">{deleteTarget.display_name}</strong>? If this holding contains
+                financial transactions or recorded valuations, it cannot be deleted permanently and should be archived.
+              </p>
+            )}
             <div className="flex items-center justify-end gap-3 pt-2">
               <Button
                 variant="outline"
                 size="sm"
-                onClick={() => setDeleteTarget(null)}
-                disabled={deleteMutation.isPending}
+                onClick={() => {
+                  setDeleteTarget(null);
+                  setDeleteError(null);
+                }}
+                disabled={deleteMutation.isPending || archiveMutation.isPending}
               >
                 Cancel
               </Button>
-              <Button
-                variant="danger"
-                size="sm"
-                onClick={handleDeleteConfirm}
-                disabled={deleteMutation.isPending}
-              >
-                {deleteMutation.isPending ? 'Deleting...' : 'Delete Holding'}
-              </Button>
+              {deleteError ? (
+                <Button
+                  variant="primary"
+                  size="sm"
+                  onClick={handleArchiveConfirm}
+                  disabled={archiveMutation.isPending}
+                >
+                  {archiveMutation.isPending ? 'Archiving...' : 'Archive Holding'}
+                </Button>
+              ) : (
+                <Button
+                  variant="danger"
+                  size="sm"
+                  onClick={handleDeleteConfirm}
+                  disabled={deleteMutation.isPending}
+                >
+                  {deleteMutation.isPending ? 'Deleting...' : 'Delete Holding'}
+                </Button>
+              )}
             </div>
           </div>
         </div>
