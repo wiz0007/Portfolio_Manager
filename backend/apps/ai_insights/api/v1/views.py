@@ -61,6 +61,17 @@ class AIExplainView(APIView):
         tags=["AI Insights"],
     )
     def post(self, request):
+        if not getattr(settings, 'AI_INSIGHTS_ENABLED', False):
+            return Response(
+                {
+                    'error': {
+                        'code': 'AI_FEATURE_DISABLED',
+                        'message': 'AI financial explanations are temporarily suspended.',
+                    }
+                },
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
         serializer = AIExplainRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
@@ -238,9 +249,27 @@ class AIStatusView(APIView):
         tags=["AI Insights"],
     )
     def get(self, request):
+        ai_enabled = getattr(settings, 'AI_INSIGHTS_ENABLED', False)
+        if not ai_enabled:
+            return Response(
+                {
+                    'enabled': False,
+                    'status': 'disabled',
+                    'code': 'AI_FEATURE_DISABLED',
+                    'message': 'AI insights are currently suspended.',
+                    'is_configured': False,
+                    'model': getattr(settings, 'OPENAI_MODEL', 'gpt-4o-mini'),
+                    'daily_quota': getattr(settings, 'AI_DAILY_QUOTA_PER_USER', DEFAULT_DAILY_AI_QUOTA),
+                },
+                status=status.HTTP_200_OK,
+            )
         service = AIInsightService()
         return Response(
             {
+                'enabled': True,
+                'status': 'enabled',
+                'code': 'AI_FEATURE_ENABLED',
+                'message': 'AI insights are active.',
                 'is_configured': service.is_configured,
                 'model': getattr(settings, 'OPENAI_MODEL', 'gpt-4o-mini'),
                 'daily_quota': getattr(settings, 'AI_DAILY_QUOTA_PER_USER', DEFAULT_DAILY_AI_QUOTA),

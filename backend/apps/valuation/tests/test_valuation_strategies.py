@@ -55,7 +55,12 @@ class TestAssetValuationStrategies:
         """24K vs 22K purity conversion basis: fine_weight = grams * (purity / 24)."""
         from datetime import datetime, timezone
 
-        from apps.market_data.models import Instrument, MarketDataPoint
+        from apps.market_data.models import Instrument
+        from apps.market_data.models.observation import (
+            ObservationStatus,
+            PriceObservation,
+            TrustClass,
+        )
 
         gold_inst = Instrument.objects.create(
             symbol="GOLD_24K_REF",
@@ -65,13 +70,20 @@ class TestAssetValuationStrategies:
             currency="INR",
             is_active=True,
         )
-        MarketDataPoint.objects.create(
+        now_dt = datetime.now(timezone.utc)
+        PriceObservation.objects.create(
             instrument=gold_inst,
-            price=Decimal("7000.00"),
-            timestamp=datetime.now(timezone.utc),
-            interval="1D",
-            provider="DEMO_SYNTHETIC",
-            is_synthetic=True,
+            price_type="LTP",
+            value=Decimal("7000.00"),
+            currency="INR",
+            unit="GRAMS_24K",
+            effective_at=now_dt,
+            published_at=now_dt,
+            source="MCX_OFFICIAL",
+            status=ObservationStatus.PUBLISHED,
+            trust_class=TrustClass.VERIFIED_OFFICIAL,
+            recorded_by=user,
+            published_by=user,
         )
 
         strategy = GoldValuationStrategy()

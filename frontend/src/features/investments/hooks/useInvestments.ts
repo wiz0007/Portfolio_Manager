@@ -79,3 +79,20 @@ export function useDeleteInvestment(portfolioId: string) {
     },
   });
 }
+
+export function useArchiveInvestment(portfolioId: string) {
+  const queryClient = useQueryClient();
+  const invalidateDashboard = useInvalidateDashboard();
+
+  return useMutation({
+    mutationFn: (id: string) => investmentApi.archiveInvestment(portfolioId, id),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: INVESTMENTS_QUERY_KEY });
+      queryClient.invalidateQueries({
+        queryKey: [...INVESTMENTS_QUERY_KEY, { portfolioId }],
+      });
+      invalidateDashboard();
+      queryClient.invalidateQueries({ queryKey: ['portfolios'] });
+    },
+  });
+}

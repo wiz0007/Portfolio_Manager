@@ -19,8 +19,7 @@ A scalable, multi-asset portfolio management and financial intelligence platform
 Portfolio_manager/
 ├── frontend/             # React + TypeScript + Vite SPA
 ├── backend/              # Django + DRF modular monolith
-├── infrastructure/       # Docker & deployment configs
-├── docs/                 # Architecture, domain models, and sprint roadmaps
+├── docker-compose.yml    # Multi-service Docker Compose setup
 └── .github/              # CI/CD workflows
 ```
 

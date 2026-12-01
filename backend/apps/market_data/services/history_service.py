@@ -15,8 +15,8 @@ from apps.market_data.models.series import MarketDataSeries
 
 MARKET_TZ = ZoneInfo('Asia/Kolkata')
 PERIOD_DAYS_MAP = {
-    '1D': 1, '1W': 14, '1M': 30, '3M': 90,
-    '6M': 180, '1Y': 365, 'ALL': 365 * 5,
+    '1D': 1, '1W': 7, '1M': 30, '3M': 90,
+    '6M': 180, '1Y': 365, '3Y': 365 * 3, '5Y': 365 * 5, 'ALL': 365 * 10,
 }
 
 
@@ -67,6 +67,7 @@ class MarketHistoryService:
         interval: str = '1D',
         price_type: Optional[str] = None,
         series_id: Optional[str] = None,
+        as_of_cutoff: Optional[datetime] = None,
     ) -> HistoryResult:
         period_upper = (period or '1M').upper()
         interval_upper = (interval or '1D').upper()
@@ -94,7 +95,7 @@ class MarketHistoryService:
             resolved_start = start_date or (resolved_end - timedelta(days=PERIOD_DAYS_MAP[period_upper]))
         if resolved_start > resolved_end:
             raise ValidationError('start_date cannot be greater than end_date.')
-        if period_upper != 'ALL' and (resolved_end - resolved_start).days > 365 * 5:
+        if period_upper != 'ALL' and (resolved_end - resolved_start).days > 365 * 5 + 10:
             raise ValidationError('History range cannot exceed five years.')
 
         series_qs = MarketDataSeries.objects.using('market_data').filter(
@@ -108,11 +109,19 @@ class MarketHistoryService:
             except (ValueError, TypeError, AttributeError):
                 raise ValidationError('series_id must be a valid UUID.')
             series_qs = series_qs.filter(pk=series_uuid)
-        series_list = list(series_qs.order_by('id')[:2])
+        from django.db.models import F
+
+        series_list = list(
+            series_qs.order_by(F('last_published_at').desc(nulls_last=True), '-created_at')[:2]
+        )
         if len(series_list) > 1 and not series_id:
             coverage = InstrumentCoverage.objects.using('market_data').filter(instrument_id=instrument.id).first()
             if coverage and coverage.preferred_source:
-                preferred = list(series_qs.filter(source=coverage.preferred_source).order_by('id')[:2])
+                preferred = list(
+                    series_qs.filter(source=coverage.preferred_source).order_by(
+                        F('last_published_at').desc(nulls_last=True), '-created_at'
+                    )[:2]
+                )
                 if len(preferred) == 1:
                     series_list = preferred
         if not series_list:
@@ -131,18 +140,21 @@ class MarketHistoryService:
             status=ObservationStatus.PUBLISHED,
             effective_at__gte=start_dt,
             effective_at__lt=end_dt,
+            series_id=series.id,
+            price_type=series.price_type,
         )
-        if series_id:
-            observations_qs = observations_qs.filter(series_id=series.id, price_type=series.price_type)
-        else:
-            observations_qs = observations_qs.filter(series_id__in=series_qs.values_list('id', flat=True))
+        if as_of_cutoff:
+            observations_qs = observations_qs.filter(published_at__lte=as_of_cutoff)
         if getattr(settings, 'MARKET_DATA_PROVIDER_MODE', 'DEMO') != 'DEMO':
             observations_qs = observations_qs.filter(
                 is_synthetic=False,
                 trust_class__in=['VERIFIED_OFFICIAL', 'VERIFIED_PERMITTED_SECONDARY', 'MANUAL_VERIFIED', 'CORRECTED'],
             )
         observations = list(
-            observations_qs.exclude(corrections__status=ObservationStatus.PUBLISHED)
+            observations_qs.exclude(
+                corrections__status=ObservationStatus.PUBLISHED,
+                corrections__published_at__lte=as_of_cutoff or end_dt,
+            )
             .order_by('effective_at', 'published_at', 'created_at')
         )
 

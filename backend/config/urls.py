@@ -6,13 +6,14 @@ from drf_spectacular.views import (
     SpectacularSwaggerView,
 )
 
-from core.health import HealthCheckView
+from core.health import HealthCheckView, HealthObservabilityView
 
 urlpatterns = [
     path('admin/', admin.site.urls),
 
     # Health Check API v1
     path('api/v1/health/', HealthCheckView.as_view(), name='health-check'),
+    path('api/v1/health/observability/', HealthObservabilityView.as_view(), name='health-observability'),
 
     # Authentication & User Profile API v1
     path('api/v1/auth/', include('apps.users.api.v1.urls')),
@@ -39,6 +40,9 @@ urlpatterns = [
 
     # Analytics & Performance API v1
     path('api/v1/analytics/', include('apps.analytics.api.v1.urls')),
+
+    # Notifications API v1
+    path('api/v1/notifications/', include('apps.notifications.api.v1.urls')),
 
     # AI Insights & Explanations API v1
     path('api/v1/ai/', include('apps.ai_insights.api.v1.urls')),

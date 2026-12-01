@@ -7,6 +7,7 @@ import {
   PlusCircle,
   TrendingUp,
   Layers,
+  Sparkles,
 } from 'lucide-react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useInvestment } from '../../hooks/useInvestments';
@@ -14,7 +15,10 @@ import { investmentValuationApi } from '../../api/investmentValuationApi';
 import { ValuationHistoryModal } from '../ValuationHistoryModal/ValuationHistoryModal';
 import { ManualValuationModal } from '../ManualValuationModal/ManualValuationModal';
 import { ProjectionCalculatorModal } from '../ProjectionCalculatorModal/ProjectionCalculatorModal';
+import { RecordTransactionModal } from '../RecordTransactionModal/RecordTransactionModal';
+import { ReverseTransactionModal } from '../ReverseTransactionModal/ReverseTransactionModal';
 import { HoldingValuationCard } from '../HoldingValuationCard';
+import { AiComingSoonModal } from '@/features/ai-insights';
 import { useInvestmentPerformance } from '@/features/analytics/api/analyticsApi';
 import { TransactionTimelineView } from '@/features/analytics/components/TransactionTimelineView';
 import { Button } from '@/shared/ui/Button';
@@ -38,7 +42,10 @@ export const InvestmentDetailModal: React.FC<InvestmentDetailModalProps> = ({
 
   const [showValuationHistory, setShowValuationHistory] = useState(false);
   const [showManualValuation, setShowManualValuation] = useState(false);
+  const [showRecordTransaction, setShowRecordTransaction] = useState(false);
+  const [reverseTargetTx, setReverseTargetTx] = useState<any | null>(null);
   const [showProjections, setShowProjections] = useState(false);
+  const [isAiModalOpen, setIsAiModalOpen] = useState(false);
 
   const recalculateMutation = useMutation({
     mutationFn: () => investmentValuationApi.calculateValuation(investmentId),
@@ -119,13 +126,24 @@ export const InvestmentDetailModal: React.FC<InvestmentDetailModalProps> = ({
               {investment.display_name}
             </h2>
           </div>
-          <button
-            onClick={onClose}
-            aria-label="Close dialog"
-            className="p-1.5 rounded-lg text-theme-text-muted hover:text-theme-text hover:bg-theme-hover transition-colors"
-          >
-            <X className="h-5 w-5" />
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setIsAiModalOpen(true)}
+              className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg bg-purple-500/10 text-purple-600 dark:text-purple-400 hover:bg-purple-500/20 border border-purple-500/20 transition-colors shadow-sm"
+              title="Explain holding with AI"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              <span>AI Insights</span>
+            </button>
+            <button
+              onClick={onClose}
+              aria-label="Close dialog"
+              className="p-1.5 rounded-lg text-theme-text-muted hover:text-theme-text hover:bg-theme-hover transition-colors"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
         </div>
 
         {/* Content body */}
@@ -210,6 +228,16 @@ export const InvestmentDetailModal: React.FC<InvestmentDetailModalProps> = ({
               <Button
                 variant="outline"
                 size="sm"
+                onClick={() => setShowRecordTransaction(true)}
+                className="flex items-center gap-1.5 text-xs bg-theme-primary/10 text-theme-primary border-theme-primary/30 hover:bg-theme-primary/20"
+              >
+                <PlusCircle className="h-3.5 w-3.5" />
+                <span>Record Transaction</span>
+              </Button>
+
+              <Button
+                variant="outline"
+                size="sm"
                 onClick={() => setShowManualValuation(true)}
                 className="flex items-center gap-1.5 text-xs"
               >
@@ -289,17 +317,30 @@ export const InvestmentDetailModal: React.FC<InvestmentDetailModalProps> = ({
                         </div>
                       )}
                     </div>
-                    <div className="text-right">
-                      <div className="font-semibold text-theme-text">
-                        Net: {tx.currency} {Number(tx.net_cash_flow ?? tx.amount).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                    <div className="flex items-center gap-3">
+                      <div className="text-right">
+                        <div className="font-semibold text-theme-text">
+                          Net: {tx.currency} {Number(tx.net_cash_flow ?? tx.amount).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                        </div>
+                        <div className="text-theme-text-muted text-[11px]">
+                          Gross: {tx.currency} {Number(tx.gross_amount ?? tx.amount).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                          {(Number(tx.fees) > 0 || Number(tx.taxes) > 0) && (
+                            <span> (Fees: {Number(tx.fees || 0).toFixed(2)}, Tax: {Number(tx.taxes || 0).toFixed(2)})</span>
+                          )}
+                        </div>
+                        {tx.notes && <div className="text-theme-text-muted text-[11px]">{tx.notes}</div>}
                       </div>
-                      <div className="text-theme-text-muted text-[11px]">
-                        Gross: {tx.currency} {Number(tx.gross_amount ?? tx.amount).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                        {(Number(tx.fees) > 0 || Number(tx.taxes) > 0) && (
-                          <span> (Fees: {Number(tx.fees || 0).toFixed(2)}, Tax: {Number(tx.taxes || 0).toFixed(2)})</span>
-                        )}
-                      </div>
-                      {tx.notes && <div className="text-theme-text-muted text-[11px]">{tx.notes}</div>}
+
+                      {tx.transaction_type !== 'REVERSAL' && !tx.reversed_by && (
+                        <button
+                          type="button"
+                          onClick={() => setReverseTargetTx(tx)}
+                          className="px-2 py-1 text-[11px] font-semibold rounded bg-rose-500/10 text-rose-400 border border-rose-500/20 hover:bg-rose-500/20 transition-colors"
+                          title="Create compensating reversal"
+                        >
+                          Reverse
+                        </button>
+                      )}
                     </div>
                   </div>
                 ))}
@@ -351,6 +392,34 @@ export const InvestmentDetailModal: React.FC<InvestmentDetailModalProps> = ({
           onClose={() => setShowProjections(false)}
         />
       )}
+
+      {showRecordTransaction && (
+        <RecordTransactionModal
+          portfolioId={portfolioId}
+          investmentId={investmentId}
+          investmentName={investment.display_name}
+          currency={investment.currency}
+          availableUnits={analyticsPerf?.current_quantity}
+          onClose={() => setShowRecordTransaction(false)}
+          onSuccess={() => setShowRecordTransaction(false)}
+        />
+      )}
+
+      {reverseTargetTx && (
+        <ReverseTransactionModal
+          portfolioId={portfolioId}
+          investmentId={investmentId}
+          transaction={reverseTargetTx}
+          onClose={() => setReverseTargetTx(null)}
+          onSuccess={() => setReverseTargetTx(null)}
+        />
+      )}
+
+      <AiComingSoonModal
+        isOpen={isAiModalOpen}
+        onClose={() => setIsAiModalOpen(false)}
+        title={`AI Insights: ${investment.display_name}`}
+      />
     </div>
   );
 };

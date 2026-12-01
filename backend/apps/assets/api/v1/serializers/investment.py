@@ -234,9 +234,6 @@ class InvestmentCreateSerializer(serializers.ModelSerializer):
                 )
             validated_data['display_name'] = display_name
 
-        initial_val = validated_data.get('initial_value')
-        current_val = validated_data.get('current_value')
-
         with transaction.atomic():
             investment = Investment.objects.create(
                 user=user,
@@ -305,10 +302,8 @@ class InvestmentCreateSerializer(serializers.ModelSerializer):
                     tx_date = p_date
                     tx_units = qty
                     tx_price = p_price
-                    if not initial_val:
-                        investment.initial_value = cost
-                    if not current_val:
-                        investment.current_value = cost
+                    investment.initial_value = cost
+                    investment.current_value = cost
                 else:
                     princ = Decimal(str(details_data.get('principal_amount', 0)))
                     s_date = details_data.get('start_date') or timezone.now().date()
@@ -337,10 +332,8 @@ class InvestmentCreateSerializer(serializers.ModelSerializer):
                     tx_gross = princ
                     tx_net = princ
                     tx_date = s_date
-                    if not initial_val:
-                        investment.initial_value = princ
-                    if not current_val:
-                        investment.current_value = princ
+                    investment.initial_value = princ
+                    investment.current_value = princ
 
             elif category == 'equity':
                 qty = Decimal(str(details_data.get('quantity', 0)))
@@ -395,10 +388,8 @@ class InvestmentCreateSerializer(serializers.ModelSerializer):
                 tx_date = p_date
                 tx_units = units
                 tx_price = nav
-                if not initial_val:
-                    investment.initial_value = invested
-                if not current_val:
-                    investment.current_value = invested
+                investment.initial_value = invested
+                investment.current_value = invested
 
             elif category == 'gold':
                 p_price = Decimal(str(details_data.get('purchase_price_per_gram', details_data.get('purchase_price', 0))))
@@ -433,10 +424,8 @@ class InvestmentCreateSerializer(serializers.ModelSerializer):
                 tx_date = p_date
                 tx_units = weight_dec or Decimal('1')
                 tx_price = p_price
-                if not initial_val:
-                    investment.initial_value = total_gold_cost
-                if not current_val:
-                    investment.current_value = base_cost
+                investment.initial_value = total_gold_cost
+                investment.current_value = base_cost
 
             elif category == 'real_estate':
                 units_val = details_data.get('units') or details_data.get('quantity')
@@ -494,15 +483,13 @@ class InvestmentCreateSerializer(serializers.ModelSerializer):
                 tx_fees = ((stamp + reg + other_costs) * pct) / Decimal('100')
                 tx_net = total_outlay
                 tx_date = acq_date
-                if not initial_val:
-                    investment.initial_value = total_outlay
-                if not current_val:
-                    if est_val:
-                        val_amount = (Decimal(str(est_val)) * pct) / Decimal('100')
-                        investment.current_value = val_amount
-                        val_date = details_data.get('last_appraisal_date') or acq_date
-                    else:
-                        investment.current_value = total_outlay
+                investment.initial_value = total_outlay
+                if est_val:
+                    val_amount = (Decimal(str(est_val)) * pct) / Decimal('100')
+                    investment.current_value = val_amount
+                    val_date = details_data.get('last_appraisal_date') or acq_date
+                else:
+                    investment.current_value = total_outlay
 
             elif category == 'crypto':
                 qty = Decimal(str(details_data.get('quantity', 0)))
@@ -530,10 +517,8 @@ class InvestmentCreateSerializer(serializers.ModelSerializer):
                 tx_date = p_date
                 tx_units = qty
                 tx_price = p_price
-                if not initial_val:
-                    investment.initial_value = crypto_cost
-                if not current_val:
-                    investment.current_value = qty * p_price
+                investment.initial_value = crypto_cost
+                investment.current_value = qty * p_price
 
             investment.save(update_fields=['display_name', 'initial_value', 'current_value'])
 

@@ -18,6 +18,7 @@ export const AnalyticsPage: React.FC = () => {
   const [selectedPortfolioId, setSelectedPortfolioId] = useState<string>('');
   const [selectedRange, setSelectedRange] = useState<string>('1Y');
   const [selectedBenchmarkId, setSelectedBenchmarkId] = useState<string>('');
+  const [allocationAsOfDate, setAllocationAsOfDate] = useState<string>('');
   const [isAiModalOpen, setIsAiModalOpen] = useState<boolean>(false);
 
   // Auto-select first portfolio
@@ -57,7 +58,7 @@ export const AnalyticsPage: React.FC = () => {
   }, [selectedRange]);
 
   const { data: performance, isLoading: isPerfLoading } = usePortfolioPerformance(activePortfolioId, startDate, endDate);
-  const { data: allocation } = usePortfolioAllocation(activePortfolioId);
+  const { data: allocation } = usePortfolioAllocation(activePortfolioId, allocationAsOfDate || undefined);
   const { data: benchmarks } = useBenchmarks();
 
   const activeBenchmarkId = selectedBenchmarkId || (benchmarks && benchmarks.length > 0 ? benchmarks[0].id : '');
@@ -215,6 +216,8 @@ export const AnalyticsPage: React.FC = () => {
             categories={allocation.by_asset_category}
             currency={currency}
             totalMarketValue={allocation.total_market_value}
+            asOfDate={allocationAsOfDate}
+            onAsOfDateChange={setAllocationAsOfDate}
           />
         )}
 
@@ -245,7 +248,7 @@ export const AnalyticsPage: React.FC = () => {
             />
           ) : (
             <div className="p-8 text-center text-xs text-theme-text-muted border border-theme-border rounded-xl bg-theme-surface">
-              Select an index benchmark above to inspect normalized Alpha and relative returns.
+              Select an index benchmark above to inspect normalized Excess Return and relative returns.
             </div>
           )}
         </div>

@@ -167,9 +167,11 @@ class MarketDataSchedulerService:
             logger.info("Scheduler: provider %s is disabled. Skipping job %s.", provider, job_name)
             return {'status': 'SKIPPED', 'reason': f'Provider {provider} disabled'}
 
-        # Lock acquisition to prevent overlapping executions
+        # G12/G18: Distributed lock acquisition with unique token ownership verification
+        import uuid
+        lock_token = uuid.uuid4().hex
         lock_key = f"market_data_job_lock_{job_name}"
-        acquired = cache.add(lock_key, "locked", timeout=cls.LOCK_TIMEOUT_SECONDS)
+        acquired = cache.add(lock_key, lock_token, timeout=cls.LOCK_TIMEOUT_SECONDS)
         if not acquired and not dry_run:
             logger.warning("Scheduler: Job %s is currently locked by another worker. Skipping.", job_name)
             return {'status': 'LOCKED', 'reason': 'Another worker is executing this job'}
@@ -188,18 +190,35 @@ class MarketDataSchedulerService:
             result = cls._dispatch_job(job_name, dry_run=dry_run, limit=limit, publisher=publisher)
 
             completed_now = datetime.now(timezone.utc)
-            cls.update_job_state(job_name, {
-                'completed_at': completed_now.isoformat(),
-                'last_successful_at': completed_now.isoformat(),
-                'processed_count': result.get('processed', result.get('total_synced', result.get('synced', 0))),
-                'created_count': result.get('created', 0),
-                'skipped_count': result.get('skipped', 0),
-                'corrected_count': result.get('corrected', 0),
-                'failed_count': len(result.get('errors', [])) if result.get('errors') else 0,
-                'lock_status': 'IDLE',
-                'failure_category': None,
-            })
-            result['status'] = 'SUCCESS'
+            failed_count = len(result.get('errors', [])) if result.get('errors') else 0
+            if failed_count > 0:
+                # G13: Partial failure must not be reported as SUCCESS and must not advance last_successful_at
+                cls.update_job_state(job_name, {
+                    'completed_at': completed_now.isoformat(),
+                    'processed_count': result.get('processed', result.get('total_synced', result.get('synced', 0))),
+                    'created_count': result.get('created', 0),
+                    'skipped_count': result.get('skipped', 0),
+                    'corrected_count': result.get('corrected', 0),
+                    'failed_count': failed_count,
+                    'lock_status': 'IDLE',
+                    'failure_category': 'PARTIAL_FAILURE',
+                    'last_error': '; '.join(result.get('errors', [])[:3]),
+                })
+                result['status'] = 'PARTIAL_SUCCESS'
+            else:
+                cls.update_job_state(job_name, {
+                    'completed_at': completed_now.isoformat(),
+                    'last_successful_at': completed_now.isoformat(),
+                    'processed_count': result.get('processed', result.get('total_synced', result.get('synced', 0))),
+                    'created_count': result.get('created', 0),
+                    'skipped_count': result.get('skipped', 0),
+                    'corrected_count': result.get('corrected', 0),
+                    'failed_count': 0,
+                    'lock_status': 'IDLE',
+                    'failure_category': None,
+                    'last_error': None,
+                })
+                result['status'] = 'SUCCESS'
             return result
 
         except Exception as exc:
@@ -217,7 +236,12 @@ class MarketDataSchedulerService:
             return {'status': 'FAILED', 'error': err_msg, 'failure_category': failure_cat}
 
         finally:
-            cache.delete(lock_key)
+            # G12: Release lock strictly if token matches to avoid releasing other workers' locks
+            try:
+                if cache.get(lock_key) == lock_token:
+                    cache.delete(lock_key)
+            except Exception:
+                pass
 
     @classmethod
     def _dispatch_job(

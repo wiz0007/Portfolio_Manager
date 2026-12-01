@@ -1,7 +1,7 @@
 services:
-  db:
+  db_primary:
     image: postgres:16-alpine
-    container_name: portfolio_manager_db
+    container_name: portfolio_manager_db_primary
     restart: unless-stopped
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-portfolio_db}
@@ -10,9 +10,27 @@ services:
     ports:
       - "5432:5432"
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - postgres_primary_data:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-portfolio_user} -d ${POSTGRES_DB:-portfolio_db}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  db_market_data:
+    image: postgres:16-alpine
+    container_name: portfolio_manager_db_market_data
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${MARKET_DATA_DB:-market_data_db}
+      POSTGRES_USER: ${POSTGRES_USER:-portfolio_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-portfolio_password}
+    ports:
+      - "5433:5432"
+    volumes:
+      - postgres_market_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-portfolio_user} -d ${MARKET_DATA_DB:-market_data_db}"]
       interval: 5s
       timeout: 5s
       retries: 5
@@ -37,21 +55,50 @@ services:
       dockerfile: Dockerfile
     container_name: portfolio_manager_backend
     restart: unless-stopped
-    command: python manage.py runserver 0.0.0.0:8000
+    command: >
+      sh -c "python manage.py migrate --database=default &&
+             python manage.py migrate --database=market_data &&
+             gunicorn config.wsgi:application --bind 0.0.0.0:8000 --workers 3 --timeout 60"
     volumes:
       - ./backend:/app
     ports:
       - "8000:8000"
     environment:
-      - DEBUG=True
-      - DATABASE_URL=postgres://${POSTGRES_USER:-portfolio_user}:${POSTGRES_PASSWORD:-portfolio_password}@db:5432/${POSTGRES_DB:-portfolio_db}
+      - DEBUG=False
+      - DATABASE_URL=postgres://${POSTGRES_USER:-portfolio_user}:${POSTGRES_PASSWORD:-portfolio_password}@db_primary:5432/${POSTGRES_DB:-portfolio_db}
+      - NEON_STORAGE_DATABASE_URL=postgres://${POSTGRES_USER:-portfolio_user}:${POSTGRES_PASSWORD:-portfolio_password}@db_market_data:5432/${MARKET_DATA_DB:-market_data_db}
       - REDIS_URL=redis://redis:6379/0
-      - SECRET_KEY=${DJANGO_SECRET_KEY:-development-secret-key-change-in-production}
+      - SECRET_KEY=${DJANGO_SECRET_KEY:-}
+      - ALLOWED_HOSTS=localhost,127.0.0.1,backend,frontend
+      - CORS_ALLOWED_ORIGINS=http://localhost:5173,http://127.0.0.1:5173
+      - AI_INSIGHTS_ENABLED=False
     depends_on:
-      db:
+      db_primary:
+        condition: service_healthy
+      db_market_data:
         condition: service_healthy
       redis:
         condition: service_healthy
+
+  market_data_worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: portfolio_manager_market_worker
+    restart: unless-stopped
+    command: python manage.py run_market_data_scheduler
+    volumes:
+      - ./backend:/app
+    environment:
+      - DEBUG=False
+      - DATABASE_URL=postgres://${POSTGRES_USER:-portfolio_user}:${POSTGRES_PASSWORD:-portfolio_password}@db_primary:5432/${POSTGRES_DB:-portfolio_db}
+      - NEON_STORAGE_DATABASE_URL=postgres://${POSTGRES_USER:-portfolio_user}:${POSTGRES_PASSWORD:-portfolio_password}@db_market_data:5432/${MARKET_DATA_DB:-market_data_db}
+      - REDIS_URL=redis://redis:6379/0
+      - SECRET_KEY=${DJANGO_SECRET_KEY:-}
+      - AI_INSIGHTS_ENABLED=False
+    depends_on:
+      backend:
+        condition: service_started
 
   frontend:
     build:
@@ -59,17 +106,15 @@ services:
       dockerfile: Dockerfile
     container_name: portfolio_manager_frontend
     restart: unless-stopped
-    volumes:
-      - ./frontend:/app
-      - /app/node_modules
     ports:
-      - "5173:5173"
+      - "5173:80"
+      - "80:80"
     environment:
       - VITE_API_URL=http://localhost:8000/api/v1
     depends_on:
       - backend
 
 volumes:
-  postgres_data:
+  postgres_primary_data:
+  postgres_market_data:
   redis_data:
-

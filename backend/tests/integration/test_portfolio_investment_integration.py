@@ -111,10 +111,13 @@ class TestPortfolioInvestmentIntegration:
         assert dash_data["portfolio_count"] >= 1
         assert "recent_portfolios" in dash_data
 
-        # 7. Delete one holding and confirm portfolio listing shrinks
+        # 7. Archive holding with financial history and confirm active portfolio listing shrinks
         stock_id = stock_res.json()["id"]
-        del_res = client.delete(f'/api/v1/portfolios/{portfolio_id}/investments/{stock_id}/')
-        assert del_res.status_code == status.HTTP_204_NO_CONTENT
+        blocked_del_res = client.delete(f'/api/v1/portfolios/{portfolio_id}/investments/{stock_id}/')
+        assert blocked_del_res.status_code == status.HTTP_400_BAD_REQUEST
+
+        del_res = client.delete(f'/api/v1/portfolios/{portfolio_id}/investments/{stock_id}/?archive=true')
+        assert del_res.status_code == status.HTTP_200_OK
 
         after_del_res = client.get(f'/api/v1/portfolios/{portfolio_id}/investments/')
         assert len(after_del_res.json()) == 2

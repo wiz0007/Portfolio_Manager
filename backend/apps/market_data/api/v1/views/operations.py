@@ -308,12 +308,28 @@ class PriceObservationViewSet(viewsets.ModelViewSet):
             from apps.valuation.services.refresh_service import ValuationRefreshService
             refresh_res = ValuationRefreshService.refresh_holdings_for_instrument(inst)
 
+            # Evaluate watchlist target price alerts on published observation
+            try:
+                from apps.notifications.services import AlertEvaluationService
+                AlertEvaluationService.evaluate_watchlist_price_alerts(
+                    instrument=inst,
+                    current_price=obs.value,
+                    currency=obs.currency or 'INR',
+                )
+            except Exception:
+                # Do not block publication if alert evaluation encounters error
+                pass
+
+        failed = refresh_res.get('failed_count', 0)
+        refresh_status = 'PARTIAL_FAILURE' if failed > 0 else ('COMPLETED' if refresh_res else 'QUEUED')
+
         return Response(
             {
                 'observation': PriceObservationSerializer(obs).data,
                 'valuation_refresh': {
-                    'status': 'COMPLETED' if refresh_res else 'QUEUED',
+                    'status': refresh_status,
                     'refreshed_count': refresh_res.get('refreshed_count', refresh_res.get('refreshed', 0)),
+                    'failed_count': failed,
                 },
             },
             status=status.HTTP_200_OK,

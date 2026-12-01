@@ -53,6 +53,16 @@ class PriceResolver:
         TrustClass.CORRECTED,
     }
 
+    DEFAULT_FRESHNESS_HOURS = {
+        'EQUITY': 24,
+        'MUTUAL_FUND': 48,
+        'CRYPTO': 2,
+        'COMMODITY': 72,
+        'FIXED_INCOME': 72,
+        'INDEX': 24,
+        'CASH_EQUIVALENT': 24,
+    }
+
     @classmethod
     def _resolve_selected(cls, instrument, coverage, series, observation, pending, now, as_of):
         target_type = series.price_type if series else (coverage.price_type if coverage else None)
@@ -101,8 +111,12 @@ class PriceResolver:
 
         reference_dt = as_of or now
         age_seconds = max(0, int((reference_dt - observation.effective_at).total_seconds()))
-        stale = bool(coverage and coverage.freshness_hours and
-                     (reference_dt - observation.effective_at).total_seconds() > coverage.freshness_hours * 3600)
+        asset_class_str = getattr(instrument, 'asset_class', None) or 'EQUITY'
+        freshness_limit_hours = (
+            coverage.freshness_hours if (coverage and coverage.freshness_hours is not None)
+            else cls.DEFAULT_FRESHNESS_HOURS.get(str(asset_class_str), 24)
+        )
+        stale = bool(age_seconds > freshness_limit_hours * 3600)
         return ResolvedPrice(observation.value, ResolutionStatus.STALE if stale else ResolutionStatus.AVAILABLE,
                              observation.source, observation.source_reference or instrument.symbol,
                              observation.effective_at, observation.currency, observation.unit,

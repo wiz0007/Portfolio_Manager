@@ -133,17 +133,24 @@ class FinancialMathEngine:
         cls,
         current_value: Decimal,
         cost_basis: Decimal,
+        realized_pnl: Decimal = Decimal('0.0'),
+        income: Decimal = Decimal('0.0'),
     ) -> Tuple[Decimal, Optional[Decimal]]:
-        """Returns (absolute_pnl, percentage_return).
+        """Returns (total_pnl, percentage_return).
+        total_pnl = (current_value - cost_basis) + realized_pnl + income
+        percentage_return = (total_pnl / cost_basis) * 100
         Returns None for percentage if cost_basis <= 0.
         """
         curr = to_decimal(current_value)
         cost = to_decimal(cost_basis)
-        pnl = curr - cost
+        r_pnl = to_decimal(realized_pnl)
+        inc = to_decimal(income)
+        unrealized = curr - cost
+        total_pnl = unrealized + r_pnl + inc
         if cost > Decimal('0'):
-            pct = ((pnl / cost) * Decimal('100')).quantize(FOUR_PLACES, rounding=ROUND_HALF_UP)
-            return pnl, pct
-        return pnl, None
+            pct = ((total_pnl / cost) * Decimal('100')).quantize(FOUR_PLACES, rounding=ROUND_HALF_UP)
+            return total_pnl, pct
+        return total_pnl, None
 
     @classmethod
     def calculate_cagr(

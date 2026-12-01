@@ -51,6 +51,10 @@ class InvestmentListCreateView(generics.ListCreateAPIView):
         if asset_type:
             qs = qs.filter(asset_type=asset_type)
 
+        include_archived = self.request.query_params.get('include_archived', '').lower() in ('true', '1', 't')
+        if not include_archived:
+            qs = qs.filter(is_active=True)
+
         return qs.select_related('portfolio').order_by('-created_at')
 
     def create(self, request, *args, **kwargs):
@@ -150,16 +154,45 @@ class InvestmentDetailView(generics.RetrieveUpdateDestroyAPIView):
         return Response(detail_serializer.data, status=status.HTTP_200_OK)
 
     @extend_schema(
-        summary="Delete Investment",
-        description="Removes an investment holding and all associated child extensions.",
+        summary="Delete or Archive Investment",
+        description=(
+            "Deactivates (archives) an investment holding if it has financial history, or permanently "
+            "removes an investment holding if no protected transactions/valuations exist. "
+            "Pass ?archive=true to explicitly archive."
+        ),
         responses={
-            204: OpenApiResponse(description="Investment deleted successfully"),
+            200: OpenApiResponse(description="Investment archived successfully"),
+            204: OpenApiResponse(description="Investment permanently deleted successfully"),
+            400: OpenApiResponse(description="Cannot permanently delete holding with financial history"),
             404: OpenApiResponse(description="Investment not found or unauthorized"),
         },
         tags=["Investments"],
     )
     def delete(self, request, *args, **kwargs):
         instance = self.get_object()
-        instance.transactions.all().delete()
-        instance.valuations.all().delete()
+        has_transactions = instance.transactions.exists()
+        has_valuations = instance.valuations.exists()
+        archive_requested = request.query_params.get('archive', '').lower() in ('true', '1', 't')
+
+        if has_transactions or has_valuations:
+            if archive_requested or not instance.is_active:
+                instance.is_active = False
+                instance.save(update_fields=['is_active'])
+                return Response(
+                    {'status': 'archived', 'message': 'Investment holding archived successfully.'},
+                    status=status.HTTP_200_OK,
+                )
+            return Response(
+                {
+                    'error': 'PROTECTED_FINANCIAL_HISTORY',
+                    'detail': (
+                        'Cannot permanently delete an investment holding with existing transaction or valuation history. '
+                        'Please archive the holding instead by confirming archive (?archive=true).'
+                    ),
+                    'can_archive': True,
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        # No financial history: safe to delete child records and holding
         return super().delete(request, *args, **kwargs)

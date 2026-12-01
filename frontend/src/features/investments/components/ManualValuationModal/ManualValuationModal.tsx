@@ -48,6 +48,9 @@ export const ManualValuationModal: React.FC<ManualValuationModalProps> = ({
       queryClient.invalidateQueries({ queryKey: ['dashboard'] });
       queryClient.invalidateQueries({ queryKey: ['holdings'] });
       queryClient.invalidateQueries({ queryKey: ['portfolios'] });
+      queryClient.invalidateQueries({ queryKey: ['portfolio-performance'] });
+      queryClient.invalidateQueries({ queryKey: ['investment-performance'] });
+      queryClient.invalidateQueries({ queryKey: ['portfolio-allocation'] });
       onSuccess();
     },
     onError: (err: any) => {

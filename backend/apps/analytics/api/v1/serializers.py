@@ -71,6 +71,12 @@ class PortfolioTimeSeriesPointSerializer(serializers.Serializer):
     total_pnl = serializers.DecimalField(max_digits=18, decimal_places=2)
     net_cash_flow_on_date = serializers.DecimalField(max_digits=18, decimal_places=2)
     twr_cumulative_pct = serializers.DecimalField(max_digits=10, decimal_places=4, allow_null=True)
+    is_complete = serializers.BooleanField(default=True)
+    expected_holdings_count = serializers.IntegerField(default=0)
+    valued_holdings_count = serializers.IntegerField(default=0)
+    missing_holdings_count = serializers.IntegerField(default=0)
+    stale_holdings_count = serializers.IntegerField(default=0)
+    missing_fx_count = serializers.IntegerField(default=0)
 
 
 class PortfolioPerformanceResponseSerializer(serializers.Serializer):

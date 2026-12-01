@@ -18,6 +18,7 @@ import { useCurrentUser, useLogout } from '@/features/authentication/hooks/useAu
 import { useHealthCheck } from '@/shared/hooks/useHealth';
 import { Button } from '@/shared/ui/Button';
 import { ThemeSwitcher } from '@/design-system';
+import { NotificationBell } from '@/features/notifications';
 
 export const AuthenticatedLayout: React.FC = () => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -293,6 +294,9 @@ export const AuthenticatedLayout: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-2.5 sm:gap-3">
+            {/* Notification Bell */}
+            <NotificationBell />
+
             {/* Theme Selector Component in Header Top-Right Area */}
             <ThemeSwitcher />
 

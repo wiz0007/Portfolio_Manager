@@ -10,6 +10,11 @@ from apps.portfolios.models import Portfolio
 from apps.users.models import User
 
 
+@pytest.fixture(autouse=True)
+def enable_ai_insights_for_ai_tests(settings):
+    settings.AI_INSIGHTS_ENABLED = True
+
+
 @pytest.fixture
 def auth_user():
     return User.objects.create_user(

@@ -12,8 +12,8 @@ export const analyticsKeys = {
   all: ['analytics'] as const,
   portfolioPerformance: (portfolioId: string, startDate?: string, endDate?: string) =>
     [...analyticsKeys.all, 'portfolio', portfolioId, 'performance', { startDate, endDate }] as const,
-  portfolioAllocation: (portfolioId: string) =>
-    [...analyticsKeys.all, 'portfolio', portfolioId, 'allocation'] as const,
+  portfolioAllocation: (portfolioId: string, asOfDate?: string) =>
+    [...analyticsKeys.all, 'portfolio', portfolioId, 'allocation', { asOfDate }] as const,
   investmentPerformance: (investmentId: string, startDate?: string, endDate?: string) =>
     [...analyticsKeys.all, 'investment', investmentId, 'performance', { startDate, endDate }] as const,
   benchmarks: () => [...analyticsKeys.all, 'benchmarks'] as const,
@@ -42,12 +42,13 @@ export const usePortfolioPerformance = (
   });
 };
 
-export const usePortfolioAllocation = (portfolioId?: string) => {
+export const usePortfolioAllocation = (portfolioId?: string, asOfDate?: string) => {
   return useQuery<PortfolioAllocation>({
-    queryKey: analyticsKeys.portfolioAllocation(portfolioId || ''),
+    queryKey: analyticsKeys.portfolioAllocation(portfolioId || '', asOfDate),
     queryFn: async () => {
+      const queryStr = asOfDate ? `?as_of_date=${asOfDate}` : '';
       return apiClient.get<PortfolioAllocation>(
-        `/analytics/portfolios/${portfolioId}/allocation/`
+        `/analytics/portfolios/${portfolioId}/allocation/${queryStr}`
       );
     },
     enabled: Boolean(portfolioId),

@@ -6,6 +6,8 @@ interface AllocationBreakdownCardProps {
   currency?: string;
   totalMarketValue: string;
   className?: string;
+  asOfDate?: string;
+  onAsOfDateChange?: (date: string) => void;
 }
 
 const CATEGORY_COLORS = [
@@ -23,6 +25,8 @@ export const AllocationBreakdownCard: React.FC<AllocationBreakdownCardProps> = (
   currency = 'INR',
   totalMarketValue,
   className = '',
+  asOfDate,
+  onAsOfDateChange,
 }) => {
   return (
     <div className={`p-5 rounded-2xl border border-theme-border bg-theme-surface flex flex-col ${className}`}>
@@ -35,6 +39,17 @@ export const AllocationBreakdownCard: React.FC<AllocationBreakdownCardProps> = (
             {currency} {parseFloat(totalMarketValue).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
           </div>
         </div>
+        {onAsOfDateChange && (
+          <div className="flex items-center gap-1.5 text-xs text-theme-text-muted">
+            <span className="text-[11px]">As of:</span>
+            <input
+              type="date"
+              value={asOfDate || ''}
+              onChange={(e) => onAsOfDateChange(e.target.value)}
+              className="text-xs rounded-lg border border-theme-border bg-theme-bg text-theme-text px-2 py-1 outline-none"
+            />
+          </div>
+        )}
       </div>
 
       {/* Stacked Progress Bar */}

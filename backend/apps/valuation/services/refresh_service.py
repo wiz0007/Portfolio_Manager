@@ -136,6 +136,21 @@ class ValuationRefreshService:
                             + '; '.join(stats.get('errors', [])[:5])
                         )
 
+                    # G20: Evaluate watchlist price alerts for the published observation price
+                    try:
+                        from apps.notifications.services import AlertEvaluationService
+                        latest_event = events[-1]
+                        AlertEvaluationService.evaluate_watchlist_price_alerts(
+                            instrument=instrument,
+                            current_price=latest_event.value,
+                            currency=latest_event.currency,
+                        )
+                    except Exception as alert_err:
+                        logger.warning(
+                            "Watchlist alert evaluation for instrument %s failed: %s",
+                            instrument_id, alert_err,
+                        )
+
                     MarketDataPublicationEvent.objects.using('market_data').filter(
                         id__in=event_ids,
                         status__in=[PublicationEventStatus.PENDING, PublicationEventStatus.FAILED],

@@ -99,8 +99,19 @@ class DashboardService:
             return ('unsupported', f"Price status is {res.status}.")
         else:
             # Non-instrument holdings (Bank deposit, cash, real estate, etc.)
-            has_snapshot = bool(inv.valuations.all())
-            if to_decimal(inv.current_value) > Decimal('0') or has_snapshot:
+            valuations = list(inv.valuations.all())
+            latest_val = max(valuations, key=lambda v: v.valuation_date) if valuations else None
+            if latest_val:
+                val_date = latest_val.valuation_date
+                now_date = datetime.now(timezone.utc).date()
+                max_age_days = 365 if getattr(inv, 'asset_category', None) == AssetCategory.REAL_ESTATE else 90
+                if (now_date - val_date).days > max_age_days:
+                    return (
+                        'stale',
+                        f"Valuation snapshot from {val_date} exceeds freshness policy ({max_age_days} days).",
+                    )
+                return ('valued', '')
+            elif to_decimal(inv.current_value) > Decimal('0'):
                 return ('valued', '')
             elif to_decimal(inv.initial_value) > Decimal('0'):
                 return (
@@ -144,7 +155,7 @@ class DashboardService:
             'portfolio', 'instrument', 'instrument__reference_data',
             'equity_detail', 'mutual_fund_detail', 'bond_detail', 'deposit_detail',
             'real_estate_detail', 'gold_detail', 'crypto_detail', 'cash_detail',
-        ).prefetch_related('valuations')
+        ).prefetch_related('valuations', 'transactions')
 
         if selected_portfolio:
             inv_qs = inv_qs.filter(portfolio=selected_portfolio)
@@ -161,6 +172,7 @@ class DashboardService:
                     'currency': curr,
                     'total_current_value': Decimal('0.00'),
                     'total_invested_capital': Decimal('0.00'),
+                    'total_realized_pnl': Decimal('0.00'),
                     'valued_investment_count': 0,
                     'unvalued_investment_count': 0,
                     'total_investment_count': 0,
@@ -172,8 +184,15 @@ class DashboardService:
             c_val = to_decimal(inv.current_value)
             i_val = to_decimal(inv.initial_value)
 
+            # Track realized gains from transactions
+            realized_gain = Decimal('0.00')
+            for tx in inv.transactions.all():
+                if tx.transaction_type == 'SELL' and tx.realized_pnl:
+                    realized_gain += to_decimal(tx.realized_pnl)
+
             group['total_current_value'] += c_val
             group['total_invested_capital'] += i_val
+            group['total_realized_pnl'] += realized_gain
 
             # Valued check: has a positive current value or valid valuation record
             has_snapshot = bool(inv.valuations.all())
@@ -187,18 +206,23 @@ class DashboardService:
         for curr, data in totals_by_currency.items():
             tot_curr = quantize_currency(data['total_current_value'])
             tot_inv = quantize_currency(data['total_invested_capital'])
-            abs_gl = quantize_currency(tot_curr - tot_inv)
+            tot_realized = quantize_currency(data['total_realized_pnl'])
+            tot_unrealized = quantize_currency(tot_curr - tot_inv)
+            tot_pnl = quantize_currency(tot_realized + tot_unrealized)
 
             gl_pct: Optional[str] = None
             if tot_inv > Decimal('0'):
-                pct = ((tot_curr - tot_inv) / tot_inv) * Decimal('100')
+                pct = (tot_pnl / tot_inv) * Decimal('100')
                 gl_pct = str(quantize_currency(pct))
 
             formatted_totals[curr] = {
                 'currency': curr,
                 'total_current_value': str(tot_curr),
                 'total_invested_capital': str(tot_inv),
-                'absolute_gain_loss': str(abs_gl),
+                'realized_gain_loss': str(tot_realized),
+                'unrealized_gain_loss': str(tot_unrealized),
+                'total_gain_loss': str(tot_pnl),
+                'absolute_gain_loss': str(tot_pnl),
                 'gain_loss_percentage': gl_pct,
                 'valued_investment_count': data['valued_investment_count'],
                 'unvalued_investment_count': data['unvalued_investment_count'],
