@@ -8,7 +8,7 @@ from rest_framework.test import APIClient
 
 from apps.assets.models.investment import Investment
 from apps.market_data.models.instrument import Instrument
-from apps.market_data.models.market_data_point import MarketDataPoint
+from apps.market_data.models.observation import ObservationStatus, PriceObservation, TrustClass
 from apps.portfolios.models.portfolio import Portfolio
 from apps.users.models.user import User
 from apps.valuation.services.asset_valuation.cash import CashValuationStrategy
@@ -107,14 +107,21 @@ def equity_investment(db, test_user, test_portfolio):
         currency="INR",
         is_active=True,
     )
-    # Persist a recent quote
-    MarketDataPoint.objects.create(
+    # Persist a canonical published market price observation
+    now_dt = datetime.now(timezone.utc)
+    PriceObservation.objects.create(
         instrument=instrument,
-        price=Decimal("1650.00"),
-        timestamp=datetime.now(timezone.utc),
-        interval="1D",
-        provider="DEMO_SYNTHETIC",
-        is_synthetic=True,
+        price_type="LTP",
+        value=Decimal("1650.00"),
+        currency="INR",
+        unit="UNITS",
+        effective_at=now_dt,
+        published_at=now_dt,
+        source="NSE_OFFICIAL",
+        status=ObservationStatus.PUBLISHED,
+        trust_class=TrustClass.VERIFIED_OFFICIAL,
+        recorded_by=test_user,
+        published_by=test_user,
     )
     inv = Investment.objects.create(
         user=test_user,

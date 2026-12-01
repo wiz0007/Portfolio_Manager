@@ -346,14 +346,14 @@ class TestAssetLifecycleAndSchemas:
         assert inv.display_name == "New Primed Bank"
         assert inv.cash_detail.account_nickname == "New Primed Bank"
 
-    def test_delete_investment_cascades_cleanly(self, client, portfolio):
-        """INV-005: Deleting investment removes child details, transactions, and valuations."""
+    def test_delete_investment_cascades_cleanly(self, client, owner, portfolio):
+        """INV-005: Protects financial history via archive, and cascades delete when no ledger exists."""
         create_res = client.post(
             f'/api/v1/portfolios/{portfolio.id}/investments/',
             {
                 "category": "cash",
                 "asset_type": "savings_account",
-                "display_name": "To Delete",
+                "display_name": "To Archive",
                 "details": {"bank_name": "PNB", "current_balance": 5000},
             },
             format='json',
@@ -365,14 +365,30 @@ class TestAssetLifecycleAndSchemas:
         assert CashAccountDetail.objects.filter(investment_id=inv_id).exists()
         assert InvestmentTransaction.objects.filter(investment_id=inv_id).exists()
 
-        # Delete
+        # Unarchived delete is rejected to protect financial history
         del_res = client.delete(f'/api/v1/portfolios/{portfolio.id}/investments/{inv_id}/')
-        assert del_res.status_code == status.HTTP_204_NO_CONTENT
+        assert del_res.status_code == status.HTTP_400_BAD_REQUEST
 
-        # Confirm cascading cleanup
-        assert not Investment.objects.filter(id=inv_id).exists()
-        assert not CashAccountDetail.objects.filter(investment_id=inv_id).exists()
-        assert not InvestmentTransaction.objects.filter(investment_id=inv_id).exists()
+        # Archive succeeds and preserves ledger history
+        arch_res = client.delete(f'/api/v1/portfolios/{portfolio.id}/investments/{inv_id}/?archive=true')
+        assert arch_res.status_code == status.HTTP_200_OK
+        assert Investment.objects.get(id=inv_id).is_active is False
+        assert InvestmentTransaction.objects.filter(investment_id=inv_id).exists()
+
+        # Holding without financial history cascades delete cleanly
+        empty_inv = Investment.objects.create(
+            user=owner,
+            portfolio=portfolio,
+            category="cash",
+            asset_type="savings_account",
+            display_name="Empty To Delete",
+            currency="INR",
+        )
+        CashAccountDetail.objects.create(investment=empty_inv, bank_name="PNB", current_balance=0)
+        hard_del = client.delete(f'/api/v1/portfolios/{portfolio.id}/investments/{empty_inv.id}/')
+        assert hard_del.status_code == status.HTTP_204_NO_CONTENT
+        assert not Investment.objects.filter(id=empty_inv.id).exists()
+        assert not CashAccountDetail.objects.filter(investment_id=empty_inv.id).exists()
 
     def test_atomic_rollback_on_failure(self, client, portfolio):
         """INV-ATOM: Failure during creation leaves zero orphaned records."""

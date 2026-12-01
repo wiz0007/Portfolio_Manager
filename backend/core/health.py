@@ -40,7 +40,45 @@ class HealthCheckView(APIView):
                     )
                 connections[alias].ensure_connection()
 
-            # G30: Expose operational observability (outbox queue depths and scheduler state)
+            return Response(
+                {"status": "healthy", "database": "connected"},
+                status=status.HTTP_200_OK,
+            )
+        except Exception:
+            logger.exception("Health check database probe failed")
+            return Response(
+                {"status": "unhealthy", "database": "unavailable"},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+
+
+class HealthObservabilityView(APIView):
+    """
+    Staff-only operational observability endpoint exposing dual database status,
+    outbox queue depths, and market data scheduler state (G30).
+    """
+
+    permission_classes = [permissions.IsAdminUser]
+
+    @extend_schema(
+        summary="System Operational Observability",
+        description="Staff-only diagnostics reporting dual DB connectivity, outbox backlog, and scheduler job states.",
+        responses={
+            200: OpenApiResponse(description="Observability snapshot"),
+            503: OpenApiResponse(description="Database unavailable"),
+        },
+        tags=["System"],
+    )
+    def get(self, request):
+        try:
+            for alias in ('default', 'market_data'):
+                if alias not in connections:
+                    return Response(
+                        {"status": "unhealthy", "database": "unavailable"},
+                        status=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    )
+                connections[alias].ensure_connection()
+
             outbox_stats = {}
             scheduler_stats = {}
             try:
@@ -71,7 +109,6 @@ class HealthCheckView(APIView):
             return Response(
                 {
                     "status": "healthy",
-                    "database": "connected",
                     "databases": {
                         "default": "connected",
                         "market_data": "connected",
@@ -82,7 +119,7 @@ class HealthCheckView(APIView):
                 status=status.HTTP_200_OK,
             )
         except Exception:
-            logger.exception("Health check database probe failed")
+            logger.exception("Observability database probe failed")
             return Response(
                 {"status": "unhealthy", "database": "unavailable"},
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,

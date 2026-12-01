@@ -286,7 +286,8 @@ class TestInvestmentAPI:
         assert patch_res.json()["display_name"] == "ICICI Salary Account"
         assert patch_res.json()["notes"] == "Primary payroll account"
 
-    def test_delete_investment(self, client_a, portfolio_a):
+    def test_delete_investment(self, client_a, user_a, portfolio_a):
+        # 1. Investment with auto-created transaction history is protected from hard delete
         create_res = client_a.post(
             f'/api/v1/portfolios/{portfolio_a.id}/investments/',
             {
@@ -299,9 +300,23 @@ class TestInvestmentAPI:
         inv_id = create_res.json()["id"]
 
         del_res = client_a.delete(f'/api/v1/portfolios/{portfolio_a.id}/investments/{inv_id}/')
-        assert del_res.status_code == status.HTTP_204_NO_CONTENT
+        assert del_res.status_code == status.HTTP_400_BAD_REQUEST
+        assert del_res.json()["error"] == "PROTECTED_FINANCIAL_HISTORY"
 
-        # Confirm 404 now
-        get_res = client_a.get(f'/api/v1/portfolios/{portfolio_a.id}/investments/{inv_id}/')
-        assert get_res.status_code == status.HTTP_404_NOT_FOUND
-        assert not Investment.objects.filter(id=inv_id).exists()
+        # Archiving preserves history while removing it from active holdings list
+        arch_res = client_a.delete(f'/api/v1/portfolios/{portfolio_a.id}/investments/{inv_id}/?archive=true')
+        assert arch_res.status_code == status.HTTP_200_OK
+        assert Investment.objects.get(id=inv_id).is_active is False
+
+        # 2. Investment with no transaction or valuation history can be permanently deleted
+        empty_inv = Investment.objects.create(
+            user=user_a,
+            portfolio=portfolio_a,
+            category="cash",
+            asset_type="savings_account",
+            display_name="Draft Holding",
+            currency="INR",
+        )
+        hard_del_res = client_a.delete(f'/api/v1/portfolios/{portfolio_a.id}/investments/{empty_inv.id}/')
+        assert hard_del_res.status_code == status.HTTP_204_NO_CONTENT
+        assert not Investment.objects.filter(id=empty_inv.id).exists()

@@ -86,7 +86,7 @@ class TestHistoricalDataTrustAndIntegrity:
 
     def test_trust_class_separation_no_synthetic_mixing(self, sample_equity, django_user_model):
         operator = django_user_model.objects.create_user(email='op1@pm.local', password='password123')
-        today = date(2026, 11, 19)
+        today = date.today()
 
         # 1. Create verified observations
         for i in range(5):
@@ -128,7 +128,7 @@ class TestHistoricalDataTrustAndIntegrity:
 
     def test_historical_deduplication_one_point_per_date(self, sample_equity, django_user_model):
         operator = django_user_model.objects.create_user(email='op2@pm.local', password='password123')
-        trading_day = date(2026, 11, 18)
+        trading_day = date.today() - timedelta(days=2)
 
         # Two observations on the same trading day (e.g. initial and revised close)
         dt1 = datetime.combine(trading_day, datetime.min.time().replace(hour=10), tzinfo=timezone.utc)
@@ -158,9 +158,9 @@ class TestHistoricalDataTrustAndIntegrity:
         )
 
         res = MarketHistoryService.get_history(sample_equity, period='1W')
-        # Exactly 1 point for 2026-11-18, latest value wins
+        # Exactly 1 point for trading_day, latest value wins
         dates = [p.date for p in res.points]
-        assert dates.count('2026-11-18') == 1
+        assert dates.count(trading_day.isoformat()) == 1
         assert res.points[-1].price == Decimal('1515.0000')
 
 
