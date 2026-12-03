@@ -570,3 +570,27 @@ class TestDashboardWatchlistPreviewAPI:
         assert len(results) == 1
         assert results[0]['instrument']['symbol'] == 'INFY'
         assert Decimal(results[0]['market_data']['price']) == Decimal('1850.50')
+
+
+@pytest.mark.django_db
+class TestDashboardEmailVerificationPermission:
+    def test_unverified_user_denied_when_verification_required(self, api_client, settings):
+        settings.REQUIRE_VERIFIED_EMAIL_FOR_API = True
+        unverified_user = User.objects.create_user(
+            email="unverified_dash@example.com",
+            password="ValidPassword123!",
+            full_name="Unverified Dashboard User",
+        )
+        api_client.force_authenticate(user=unverified_user)
+
+        route_names = [
+            'dashboard_api_v1:dashboard-overview',
+            'dashboard_api_v1:dashboard-allocation',
+            'dashboard_api_v1:dashboard-holdings',
+            'dashboard_api_v1:dashboard-recent-activity',
+            'dashboard_api_v1:dashboard-data-quality',
+            'dashboard_api_v1:dashboard-watchlist-preview',
+        ]
+        for route_name in route_names:
+            res = api_client.get(reverse(route_name))
+            assert res.status_code == status.HTTP_403_FORBIDDEN, f"Expected 403 on {route_name}"
