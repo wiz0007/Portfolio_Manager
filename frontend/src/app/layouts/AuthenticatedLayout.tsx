@@ -17,7 +17,7 @@ import {
 import { useCurrentUser, useLogout } from '@/features/authentication/hooks/useAuth';
 import { useHealthCheck } from '@/shared/hooks/useHealth';
 import { Button } from '@/shared/ui/Button';
-import { ThemeSwitcher } from '@/design-system';
+import { ThemeToggle } from '@/design-system';
 import { NotificationBell } from '@/features/notifications';
 
 export const AuthenticatedLayout: React.FC = () => {
@@ -297,9 +297,6 @@ export const AuthenticatedLayout: React.FC = () => {
             {/* Notification Bell */}
             <NotificationBell />
 
-            {/* Theme Selector Component in Header Top-Right Area */}
-            <ThemeSwitcher />
-
             <div className="hidden sm:flex items-center gap-2 rounded-full border border-theme-border bg-theme-card px-3 py-1 text-xs text-theme-text-secondary">
               <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
               <span>Session Authenticated</span>
@@ -319,6 +316,11 @@ export const AuthenticatedLayout: React.FC = () => {
                 </span>
               </NavLink>
             </div>
+          </div>
+
+          {/* Hanging Lamp Theme Switcher suspended below the navbar under the profile icon */}
+          <div className="absolute top-full right-4 sm:right-8 z-30">
+            <ThemeToggle />
           </div>
         </header>
 

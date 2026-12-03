@@ -59,8 +59,8 @@ export const RegisterPage: React.FC = () => {
 
   return (
     <div className="relative min-h-screen flex flex-col justify-center bg-theme-bg text-theme-text px-4 py-12 sm:px-6 lg:px-8 transition-colors duration-200">
-      {/* Top Right Floating Theme Switcher */}
-      <div className="absolute top-4 right-4 sm:top-6 sm:right-6 z-10">
+      {/* Top Right Hanging Lamp Theme Switcher */}
+      <div className="absolute top-0 right-4 sm:right-8 z-20">
         <ThemeToggle />
       </div>
 

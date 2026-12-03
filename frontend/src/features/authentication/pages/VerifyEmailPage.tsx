@@ -73,8 +73,8 @@ export const VerifyEmailPage: React.FC = () => {
 
   return (
     <div className="relative min-h-screen bg-theme-bg text-theme-text flex flex-col justify-center items-center p-4 transition-colors duration-200">
-      {/* Top Right Floating Theme Switcher */}
-      <div className="absolute top-4 right-4 sm:top-6 sm:right-6 z-10">
+      {/* Top Right Hanging Lamp Theme Switcher */}
+      <div className="absolute top-0 right-4 sm:right-8 z-20">
         <ThemeToggle />
       </div>
 

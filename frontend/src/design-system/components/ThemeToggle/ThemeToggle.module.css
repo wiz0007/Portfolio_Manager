@@ -1,71 +1,176 @@
-.segmentedGroup {
+.pullCordButton {
+  position: relative;
   display: inline-flex;
+  flex-direction: column;
   align-items: center;
-  background-color: var(--color-surface-base);
-  border: 1px solid var(--color-border-base);
-  border-radius: var(--radius-lg);
-  padding: var(--space-0-5);
-  box-shadow: var(--shadow-xs);
-  backdrop-filter: blur(4px);
-}
-
-.optionButton {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  border-radius: var(--radius-md);
-  padding: var(--space-1) var(--space-2-5);
-  font-family: var(--font-family-sans);
-  font-size: var(--font-size-xs);
-  font-weight: var(--font-weight-medium);
+  justify-content: flex-start;
+  width: 44px;
+  padding: 0;
+  margin: 0;
+  border: none;
   background: transparent;
-  border: 1px solid transparent;
-  cursor: pointer;
-  transition: var(--transition-colors), var(--transition-shadow);
-  color: var(--color-text-muted);
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+  outline: none;
+  transform-origin: top center;
 }
 
-.optionButton:hover {
-  color: var(--color-text-primary);
-  background-color: var(--color-surface-hover);
+.pullCordButton:active {
+  cursor: grabbing;
 }
 
-.optionButton:focus-visible {
-  outline: 2px solid var(--color-focus-ring);
-  outline-offset: 1px;
+.pullCordButton:focus-visible {
+  outline: none;
 }
 
-.activeLight {
-  background-color: var(--color-surface-card);
-  color: var(--color-text-primary);
-  font-weight: var(--font-weight-semibold);
-  border-color: var(--color-border-subtle);
-  box-shadow: var(--shadow-xs);
+.pullCordButton:focus-visible .lampAssembly {
+  filter: drop-shadow(0 0 6px var(--color-focus-ring));
 }
 
-.activeDark {
-  background-color: var(--color-surface-card);
-  color: var(--color-brand-primary);
-  font-weight: var(--font-weight-semibold);
-  border-color: var(--color-border-subtle);
-  box-shadow: var(--shadow-xs);
+.lampSvg {
+  display: block;
+  overflow: visible;
+  width: 44px;
+  height: 62px;
 }
 
-.sunIcon {
-  width: 0.875rem;
-  height: 0.875rem;
-  color: #D97706; /* Amber */
+.ceilingCap {
+  fill: var(--color-border-strong);
+  transition: fill var(--motion-duration-normal) var(--motion-ease-standard);
 }
 
-.moonIcon {
-  width: 0.875rem;
-  height: 0.875rem;
-  color: var(--color-brand-primary);
+.cordLine {
+  stroke: var(--color-border-strong);
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  transition: stroke var(--motion-duration-normal) var(--motion-ease-standard);
 }
 
-.mutedIcon {
-  width: 0.875rem;
-  height: 0.875rem;
-  color: var(--color-text-muted);
+.lampAssembly {
+  transform-origin: 22px 0px;
+  transition: transform 320ms cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
+.lampAssemblyDragging {
+  transition: none;
+}
+
+.pullKnobGroup {
+  transition: transform 320ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.pullKnobGroupDragging {
+  transition: none;
+}
+
+/* Hover feedback: subtle downward readiness & sway */
+.pullCordButton:hover .cordLine {
+  stroke: var(--color-brand-accent);
+}
+
+.pullCordButton:hover .lampAssembly:not(.lampAssemblyDragging):not(.pulling) {
+  animation: gentleSway 1.6s ease-in-out infinite;
+}
+
+/* Click pull-downward recoil animation */
+.pulling {
+  animation: cordPullDown 420ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.pullingKnob {
+  animation: knobStretchDown 420ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Shade & Bulb Appearance by Theme */
+.shadeDark {
+  fill: #143946;
+  stroke: #2B6B80;
+  stroke-width: 1.25;
+}
+
+.shadeLight {
+  fill: #0F243A;
+  stroke: #C59B27;
+  stroke-width: 1.25;
+}
+
+.bulbDark {
+  fill: #1E4959;
+  stroke: #38BDF8;
+  stroke-opacity: 0.5;
+  stroke-width: 1;
+  transition: fill 200ms ease, filter 200ms ease;
+}
+
+.bulbLight {
+  fill: #FDE047;
+  stroke: #D97706;
+  stroke-width: 1;
+  filter: drop-shadow(0 2px 8px rgba(245, 158, 11, 0.75));
+  transition: fill 200ms ease, filter 200ms ease;
+}
+
+.lightHalo {
+  opacity: 0.9;
+  pointer-events: none;
+  transition: opacity 250ms ease;
+}
+
+.lightHaloHidden {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 200ms ease;
+}
+
+.pullBeadDark {
+  fill: var(--color-brand-primary);
+  stroke: #E0F2FE;
+  stroke-width: 1;
+}
+
+.pullBeadLight {
+  fill: #C59B27;
+  stroke: #FEF3C7;
+  stroke-width: 1;
+}
+
+@keyframes cordPullDown {
+  0% {
+    transform: translateY(0) rotate(0deg);
+  }
+  38% {
+    transform: translateY(11px) rotate(-1.5deg);
+  }
+  72% {
+    transform: translateY(-2px) rotate(1.2deg);
+  }
+  100% {
+    transform: translateY(0) rotate(0deg);
+  }
+}
+
+@keyframes knobStretchDown {
+  0% {
+    transform: translateY(0);
+  }
+  38% {
+    transform: translateY(7px);
+  }
+  72% {
+    transform: translateY(-1px);
+  }
+  100% {
+    transform: translateY(0);
+  }
+}
+
+@keyframes gentleSway {
+  0%,
+  100% {
+    transform: rotate(0deg) translateY(0);
+  }
+  50% {
+    transform: rotate(1.8deg) translateY(1.5px);
+  }
+}
