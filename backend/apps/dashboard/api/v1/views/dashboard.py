@@ -13,7 +13,7 @@ from apps.dashboard.api.v1.serializers.dashboard import (
 )
 from apps.dashboard.services.dashboard_service import DashboardService
 from apps.watchlists.api.v1.serializers import WatchlistItemResponseSerializer
-from core.permissions import IsAuthenticatedAndEmailVerified as IsAuthenticated
+from core.permissions import IsAuthenticatedAndEmailVerified
 
 
 class DashboardOverviewView(APIView):
@@ -21,7 +21,7 @@ class DashboardOverviewView(APIView):
     Retrieve personalized dashboard overview for the authenticated user.
     Supports optional portfolio scoping via ?portfolio_id=<uuid>.
     """
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticatedAndEmailVerified]
 
     @extend_schema(
         summary="Dashboard Overview",
@@ -61,7 +61,7 @@ class AssetAllocationView(APIView):
     Retrieve asset allocation breakdown by asset class, portfolio, and top holdings.
     Calculates allocation percentages from authoritative current eligible valuations.
     """
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticatedAndEmailVerified]
 
     @extend_schema(
         summary="Asset Allocation Breakdown",
@@ -112,7 +112,7 @@ class HoldingsOverviewView(APIView):
     """
     Retrieve concise holdings overview with filtering, sorting, pagination, and data freshness.
     """
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticatedAndEmailVerified]
 
     @extend_schema(
         summary="Holdings Overview",
@@ -211,7 +211,7 @@ class RecentActivityView(APIView):
     """
     Retrieve recent persisted investment transactions.
     """
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticatedAndEmailVerified]
 
     @extend_schema(
         summary="Recent Investment Activity",
@@ -266,7 +266,7 @@ class DataQualityView(APIView):
     """
     Retrieve data reliability diagnostics and valuation status counts.
     """
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticatedAndEmailVerified]
 
     @extend_schema(
         summary="Valuation Data Quality Diagnostics",
@@ -306,7 +306,7 @@ class WatchlistPreviewView(APIView):
     Retrieve top user watchlist items for dashboard preview.
     Reuses existing central WatchlistService and MarketPriceResolver.
     """
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticatedAndEmailVerified]
 
     @extend_schema(
         summary="Watchlist Preview",

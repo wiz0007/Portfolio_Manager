@@ -90,7 +90,7 @@ class EmailVerificationService:
         """
         token = cls.generate_token(user)
         base_url = getattr(settings, "FRONTEND_BASE_URL", "http://localhost:5173").rstrip("/")
-        verification_link = f"{base_url}/verify-email?token={token}"
+        verification_link = f"{base_url}/verify-email#token={token}"
         timeout_minutes = getattr(settings, "EMAIL_VERIFICATION_TIMEOUT", 1800) // 60
 
         subject = "Verify your Portfolio Manager email address"
@@ -119,15 +119,25 @@ class EmailVerificationService:
     @classmethod
     def check_resend_rate_limit(cls, user_id: str) -> bool:
         """
-        Enforces a maximum of 3 resend attempts per user per hour.
+        Enforces a maximum of 3 resend attempts per user per hour using atomic cache operations.
+        Works with both RedisCache and LocMemCache; multi-process deployments must configure
+        a shared cache backend (e.g. Redis via REDIS_URL) for cross-worker rate limiting.
         Returns True if allowed, False if rate limited.
         """
         cache_key = f"email_verify_resend_{user_id}"
-        attempts = cache.get(cache_key, 0)
-        if attempts >= RATE_LIMIT_MAX_REQUESTS:
-            return False
-        cache.set(cache_key, attempts + 1, timeout=RATE_LIMIT_WINDOW_SECONDS)
-        return True
+
+        for _ in range(2):
+            # Atomically initialize the counter if absent so concurrent first requests cannot collide.
+            if cache.add(cache_key, 1, timeout=RATE_LIMIT_WINDOW_SECONDS):
+                return True
+            try:
+                attempts = cache.incr(cache_key)
+                return attempts <= RATE_LIMIT_MAX_REQUESTS
+            except ValueError:
+                # Key expired between add() and incr(); retry initialization cleanly.
+                continue
+
+        return False
 
     @classmethod
     def resend_verification_email(cls, email: str) -> tuple[bool, str]:

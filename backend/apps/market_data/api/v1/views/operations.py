@@ -61,7 +61,7 @@ class InstrumentRequestViewSet(viewsets.ModelViewSet):
             qs = qs.filter(status=status_param.upper())
         return qs
 
-    @action(detail=True, methods=['post'], permission_classes=[IsMarketDataPublisher])
+    @action(detail=True, methods=['post'], permission_classes=[IsAuthenticatedAndEmailVerified, IsMarketDataPublisher])
     def match(self, request, pk=None):
         req_obj = self.get_object()
         serializer = InstrumentRequestMatchSerializer(data=request.data)
@@ -81,7 +81,7 @@ class InstrumentRequestViewSet(viewsets.ModelViewSet):
 
         return Response(InstrumentRequestSerializer(req_obj).data)
 
-    @action(detail=True, methods=['post'], permission_classes=[IsMarketDataPublisher])
+    @action(detail=True, methods=['post'], permission_classes=[IsAuthenticatedAndEmailVerified, IsMarketDataPublisher])
     @transaction.atomic
     def approve(self, request, pk=None):
         req_obj = self.get_object()
@@ -130,7 +130,7 @@ class InstrumentRequestViewSet(viewsets.ModelViewSet):
             status=status.HTTP_201_CREATED,
         )
 
-    @action(detail=True, methods=['post'], permission_classes=[IsMarketDataPublisher])
+    @action(detail=True, methods=['post'], permission_classes=[IsAuthenticatedAndEmailVerified, IsMarketDataPublisher])
     def reject(self, request, pk=None):
         req_obj = self.get_object()
         serializer = InstrumentRequestRejectSerializer(data=request.data)
@@ -144,7 +144,7 @@ class InstrumentRequestViewSet(viewsets.ModelViewSet):
 
         return Response(InstrumentRequestSerializer(req_obj).data)
 
-    @action(detail=True, methods=['post'], permission_classes=[IsMarketDataPublisher])
+    @action(detail=True, methods=['post'], permission_classes=[IsAuthenticatedAndEmailVerified, IsMarketDataPublisher])
     def duplicate(self, request, pk=None):
         req_obj = self.get_object()
         req_obj.status = InstrumentRequestStatus.DUPLICATE
@@ -275,7 +275,7 @@ class PriceObservationViewSet(viewsets.ModelViewSet):
             raise permissions.PermissionDenied("Only market data operators can delete draft observations.")
         return super().destroy(request, *args, **kwargs)
 
-    @action(detail=True, methods=['post'], permission_classes=[IsMarketDataOperator], url_path='submit-for-review')
+    @action(detail=True, methods=['post'], permission_classes=[IsAuthenticatedAndEmailVerified, IsMarketDataOperator], url_path='submit-for-review')
     def submit_for_review(self, request, pk=None):
         with transaction.atomic(using='market_data'):
             obs = PriceObservation.objects.using('market_data').select_for_update().get(pk=pk)
@@ -287,7 +287,7 @@ class PriceObservationViewSet(viewsets.ModelViewSet):
             obs.submit_for_review()
         return Response(PriceObservationSerializer(obs).data, status=status.HTTP_200_OK)
 
-    @action(detail=True, methods=['post'], permission_classes=[IsMarketDataPublisher])
+    @action(detail=True, methods=['post'], permission_classes=[IsAuthenticatedAndEmailVerified, IsMarketDataPublisher])
     def publish(self, request, pk=None):
         with transaction.atomic(using='market_data'):
             obs = PriceObservation.objects.using('market_data').select_for_update().get(pk=pk)
@@ -335,7 +335,7 @@ class PriceObservationViewSet(viewsets.ModelViewSet):
             status=status.HTTP_200_OK,
         )
 
-    @action(detail=True, methods=['post'], permission_classes=[IsMarketDataPublisher])
+    @action(detail=True, methods=['post'], permission_classes=[IsAuthenticatedAndEmailVerified, IsMarketDataPublisher])
     def reject(self, request, pk=None):
         reason = request.data.get('reason', '').strip()
         if not reason:
@@ -347,7 +347,7 @@ class PriceObservationViewSet(viewsets.ModelViewSet):
             obs.reject(request.user, reason)
         return Response(PriceObservationSerializer(obs).data, status=status.HTTP_200_OK)
 
-    @action(detail=True, methods=['post'], permission_classes=[IsMarketDataPublisher])
+    @action(detail=True, methods=['post'], permission_classes=[IsAuthenticatedAndEmailVerified, IsMarketDataPublisher])
     def correct(self, request, pk=None):
         with transaction.atomic(using='market_data'):
             original_obs = PriceObservation.objects.using('market_data').select_for_update().get(pk=pk)

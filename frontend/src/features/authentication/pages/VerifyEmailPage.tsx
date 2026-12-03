@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { useSearchParams, Link, useNavigate } from 'react-router-dom';
+import React, { useEffect, useRef, useState } from 'react';
+import { useLocation, Link, useNavigate } from 'react-router-dom';
 import { CheckCircle2, AlertCircle, Clock, Loader2, ArrowRight, TrendingUp } from 'lucide-react';
 import { useVerifyEmail, useResendVerification, useCurrentUser } from '../hooks/useAuth';
 import { Button } from '@/shared/ui/Button';
@@ -7,10 +7,19 @@ import { Input } from '@/shared/ui/Input';
 import { Card, CardTitle, CardDescription } from '@/shared/ui/Card';
 import { ThemeToggle } from '@/design-system';
 
+function extractTokenFromHash(hash: string): string | null {
+  if (!hash) return null;
+  const raw = hash.startsWith('#') ? hash.slice(1) : hash;
+  if (!raw) return null;
+  const token = new URLSearchParams(raw).get('token');
+  return token && token.trim() ? token : null;
+}
+
 export const VerifyEmailPage: React.FC = () => {
-  const [searchParams] = useSearchParams();
-  const token = searchParams.get('token');
+  const location = useLocation();
   const navigate = useNavigate();
+  const [token] = useState<string | null>(() => extractTokenFromHash(location.hash));
+  const verifiedTokenRef = useRef<string | null>(null);
   const { data: currentUser } = useCurrentUser();
 
   const { mutate: verifyEmail, isPending: isVerifying } = useVerifyEmail();
@@ -28,6 +37,16 @@ export const VerifyEmailPage: React.FC = () => {
       setState('invalid');
       return;
     }
+
+    // Strip the verification token from the visible URL immediately after extraction.
+    if (location.hash || location.search) {
+      navigate(location.pathname, { replace: true });
+    }
+
+    if (verifiedTokenRef.current === token) {
+      return;
+    }
+    verifiedTokenRef.current = token;
 
     verifyEmail(
       { token },
@@ -49,7 +68,7 @@ export const VerifyEmailPage: React.FC = () => {
         },
       }
     );
-  }, [token, verifyEmail]);
+  }, [token, location.hash, location.search, location.pathname, navigate, verifyEmail]);
 
   const handleResend = (e: React.FormEvent) => {
     e.preventDefault();

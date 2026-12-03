@@ -66,11 +66,12 @@ class TestEmailVerification:
         assert user.email_verified_at is None
         assert user.is_email_verified is False
 
-        # Email was sent
+        # Email was sent with fragment token (never query string)
         assert len(mail.outbox) == 1
         assert "reguser@example.com" in mail.outbox[0].to
         assert "Verify your Portfolio Manager email address" in mail.outbox[0].subject
-        assert "/verify-email?token=" in mail.outbox[0].body
+        assert "/verify-email#token=" in mail.outbox[0].body
+        assert "/verify-email?token=" not in mail.outbox[0].body
 
     def test_verify_with_valid_token(self, api_client, unverified_user):
         """Submitting a valid token verifies the user account."""
@@ -149,3 +150,14 @@ class TestEmailVerification:
         res = api_client.post('/api/v1/auth/resend-verification/', {"email": unverified_user.email}, format='json')
         assert res.status_code == status.HTTP_429_TOO_MANY_REQUESTS
         assert res.json()["code"] == "rate_limited"
+
+    def test_resend_rate_limit_is_atomic_under_concurrency(self, unverified_user):
+        """Concurrent rate-limit checks must allow at most 3 attempts without get/set race."""
+        from concurrent.futures import ThreadPoolExecutor
+
+        user_id = str(unverified_user.id)
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            results = list(pool.map(lambda _: EmailVerificationService.check_resend_rate_limit(user_id), range(8)))
+
+        assert results.count(True) == 3
+        assert results.count(False) == 5

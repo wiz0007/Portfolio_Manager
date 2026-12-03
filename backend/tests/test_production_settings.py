@@ -55,3 +55,19 @@ def test_production_settings_succeeds_with_valid_postgres_url():
         assert mod.DEBUG is False
         assert mod.DATABASES["default"]["NAME"] == "testdb"
         assert mod.DATABASES["market_data"]["NAME"] == "storagedb"
+
+
+def test_asgi_defaults_to_production_and_respects_explicit_settings_module():
+    """Verify ASGI entrypoint defaults to production settings and respects explicit env override."""
+    env_without_settings = {k: v for k, v in os.environ.items() if k != "DJANGO_SETTINGS_MODULE"}
+    with mock.patch("django.core.asgi.get_asgi_application", return_value=mock.sentinel.asgi_app):
+        with mock.patch.dict(os.environ, env_without_settings, clear=True):
+            sys.modules.pop("config.asgi", None)
+            importlib.import_module("config.asgi")
+            assert os.environ["DJANGO_SETTINGS_MODULE"] == "config.settings.production"
+
+        with mock.patch.dict(os.environ, {"DJANGO_SETTINGS_MODULE": "config.settings.development"}, clear=False):
+            sys.modules.pop("config.asgi", None)
+            importlib.import_module("config.asgi")
+            assert os.environ["DJANGO_SETTINGS_MODULE"] == "config.settings.development"
+    sys.modules.pop("config.asgi", None)

@@ -78,6 +78,9 @@ class TestAssetLifecycleAndSchemas:
         assert data["display_name"] == "Business Current A/C"
         assert float(data["current_value"]) == 350000.00
         assert data["details"]["overdraft_limit"] == "500000.0000"
+        assert "masked_account_number" not in data["details"]
+        assert "id" not in data["details"]
+        assert "investment" not in data["details"]
 
         # Verify DB
         inv = Investment.objects.get(id=data["id"])
@@ -114,6 +117,8 @@ class TestAssetLifecycleAndSchemas:
         assert data["display_name"] == "3-Year Tax Saver FD"
         assert data["details"]["is_tax_saver"] is True
         assert float(data["details"]["maturity_amount"]) == 123500.00
+        assert "deposit_number" not in data["details"]
+        assert "id" not in data["details"]
 
         inv = Investment.objects.get(id=data["id"])
         assert inv.deposit_detail.institution_name == "State Bank of India"
@@ -200,6 +205,8 @@ class TestAssetLifecycleAndSchemas:
         expected_cost = Decimal("1500.250") * Decimal("65.40")
         assert abs(Decimal(str(data["initial_value"])) - expected_cost) < Decimal("0.01")
         assert data["details"]["plan"] == "DIRECT"
+        assert "folio_number" not in data["details"]
+        assert "id" not in data["details"]
 
     def test_gold_physical_and_sgb_lifecycle(self, client, portfolio):
         """INV-001-GOLD: Physical gold and Sovereign Gold Bond series."""
@@ -272,6 +279,8 @@ class TestAssetLifecycleAndSchemas:
         data = res.json()
         assert float(data["initial_value"]) == 626200.00  # (2.5 * 250000) + 1200
         assert data["details"]["symbol"] == "ETH"
+        assert "transaction_hash" not in data["details"]
+        assert "id" not in data["details"]
 
     def test_real_estate_agricultural_land_lifecycle(self, client, portfolio):
         """INV-001-LAND: Real Estate Agricultural land with Khasra & circle rate."""
