@@ -5,6 +5,8 @@ from apps.users.api.v1.views import (
     CurrentUserView,
     LoginView,
     LogoutView,
+    PasswordResetConfirmView,
+    PasswordResetRequestView,
     RegisterView,
     ResendVerificationView,
     VerifyEmailView,
@@ -20,4 +22,6 @@ urlpatterns = [
     path('me/', CurrentUserView.as_view(), name='auth-me'),
     path('verify-email/', VerifyEmailView.as_view(), name='auth-verify-email'),
     path('resend-verification/', ResendVerificationView.as_view(), name='auth-resend-verification'),
+    path('password-reset/', PasswordResetRequestView.as_view(), name='auth-password-reset'),
+    path('password-reset/confirm/', PasswordResetConfirmView.as_view(), name='auth-password-reset-confirm'),
 ]

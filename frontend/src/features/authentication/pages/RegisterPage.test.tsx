@@ -56,5 +56,19 @@ describe('RegisterPage', () => {
       expect(screen.getByText(/passwords do not match/i)).toBeInTheDocument();
     });
   });
+
+  it('updates password strength indicator dynamically as user types', () => {
+    renderWithProviders(<RegisterPage />);
+    const passwordInput = screen.getByPlaceholderText(/minimum 8 characters/i);
+
+    fireEvent.change(passwordInput, { target: { value: 'longlowercase123456' } });
+    expect(screen.getByTestId('password-strength-label')).toHaveTextContent(/weak/i);
+
+    fireEvent.change(passwordInput, { target: { value: 'Pass123!' } });
+    expect(screen.getByTestId('password-strength-label')).toHaveTextContent(/meets policy/i);
+
+    fireEvent.change(passwordInput, { target: { value: 'VeryStrongPortfolio#2026' } });
+    expect(screen.getByTestId('password-strength-label')).toHaveTextContent(/strong/i);
+  });
 });
 

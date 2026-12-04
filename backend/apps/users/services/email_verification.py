@@ -1,12 +1,12 @@
 import logging
 
 from django.conf import settings
-from django.core.cache import cache
 from django.core.mail import send_mail
 from django.core.signing import BadSignature, SignatureExpired, TimestampSigner
 from django.utils import timezone
 
 from apps.users.models import User
+from apps.users.services.rate_limit import check_atomic_rate_limit
 
 logger = logging.getLogger(__name__)
 
@@ -120,24 +120,13 @@ class EmailVerificationService:
     def check_resend_rate_limit(cls, user_id: str) -> bool:
         """
         Enforces a maximum of 3 resend attempts per user per hour using atomic cache operations.
-        Works with both RedisCache and LocMemCache; multi-process deployments must configure
-        a shared cache backend (e.g. Redis via REDIS_URL) for cross-worker rate limiting.
         Returns True if allowed, False if rate limited.
         """
-        cache_key = f"email_verify_resend_{user_id}"
-
-        for _ in range(2):
-            # Atomically initialize the counter if absent so concurrent first requests cannot collide.
-            if cache.add(cache_key, 1, timeout=RATE_LIMIT_WINDOW_SECONDS):
-                return True
-            try:
-                attempts = cache.incr(cache_key)
-                return attempts <= RATE_LIMIT_MAX_REQUESTS
-            except ValueError:
-                # Key expired between add() and incr(); retry initialization cleanly.
-                continue
-
-        return False
+        return check_atomic_rate_limit(
+            f"email_verify_resend_{user_id}",
+            max_requests=RATE_LIMIT_MAX_REQUESTS,
+            window_seconds=RATE_LIMIT_WINDOW_SECONDS,
+        )
 
     @classmethod
     def resend_verification_email(cls, email: str) -> tuple[bool, str]:

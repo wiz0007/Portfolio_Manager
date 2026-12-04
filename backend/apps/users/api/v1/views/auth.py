@@ -11,6 +11,8 @@ from rest_framework.views import APIView
 
 from apps.users.api.v1.serializers import (
     LoginSerializer,
+    PasswordResetConfirmSerializer,
+    PasswordResetRequestSerializer,
     RegisterSerializer,
     ResendVerificationSerializer,
     UserProfileUpdateSerializer,
@@ -19,6 +21,7 @@ from apps.users.api.v1.serializers import (
 )
 from apps.users.services.auth_service import AuthService
 from apps.users.services.email_verification import EmailVerificationService
+from apps.users.services.password_reset import PasswordResetService
 from apps.users.services.user_service import UserService
 
 
@@ -236,6 +239,94 @@ class ResendVerificationView(APIView):
 
         return Response(
             {"message": "If an unverified account exists with this email, a verification link has been sent."},
+            status=status.HTTP_200_OK,
+        )
+
+
+class PasswordResetRequestView(APIView):
+    """
+    Initiates a password reset flow for a registered email address without revealing account existence.
+    """
+
+    permission_classes = [AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'auth'
+
+    @extend_schema(
+        summary="Request Password Reset",
+        description="Validates email format and sends password reset instructions if an eligible account exists.",
+        request=PasswordResetRequestSerializer,
+        responses={
+            200: OpenApiResponse(description="Generic confirmation response"),
+            400: OpenApiResponse(description="Invalid email format"),
+            429: OpenApiResponse(description="Too many requests"),
+        },
+        tags=["Authentication"],
+    )
+    def post(self, request):
+        serializer = PasswordResetRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        allowed, code = PasswordResetService.request_password_reset(serializer.validated_data['email'])
+        if not allowed and code == 'rate_limited':
+            return Response(
+                {"detail": "Too many password reset requests. Please try again later.", "code": "rate_limited"},
+                status=status.HTTP_429_TOO_MANY_REQUESTS,
+            )
+
+        return Response(
+            {"detail": "If an account exists with this email, password reset instructions have been sent."},
+            status=status.HTTP_200_OK,
+        )
+
+
+class PasswordResetConfirmView(APIView):
+    """
+    Validates reset credentials, enforces the centralized password policy, updates the password,
+    and invalidates active sessions.
+    """
+
+    permission_classes = [AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'auth'
+
+    @extend_schema(
+        summary="Confirm Password Reset",
+        description="Validates UID and reset token, enforces password policy, updates password, and invalidates sessions.",
+        request=PasswordResetConfirmSerializer,
+        responses={
+            200: OpenApiResponse(description="Password reset successful"),
+            400: OpenApiResponse(description="Invalid/expired token or password validation failure"),
+        },
+        tags=["Authentication"],
+    )
+    def post(self, request):
+        uid = request.data.get('uid', '')
+        token = request.data.get('token', '')
+        if isinstance(uid, str) and isinstance(token, str) and uid and token:
+            reset_user = PasswordResetService.validate_reset_token(uid, token)
+            if reset_user is None:
+                return Response(
+                    {
+                        "detail": "Password reset link is invalid or has expired.",
+                        "code": "invalid_or_expired_token",
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+        else:
+            reset_user = None
+
+        serializer = PasswordResetConfirmSerializer(data=request.data, context={'reset_user': reset_user})
+        serializer.is_valid(raise_exception=True)
+
+        PasswordResetService.confirm_password_reset(
+            user=serializer.validated_data['user'],
+            new_password=serializer.validated_data['new_password'],
+            request=request,
+        )
+
+        return Response(
+            {"detail": "Password has been reset successfully."},
             status=status.HTTP_200_OK,
         )
 
