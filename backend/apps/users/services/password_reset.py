@@ -1,0 +1,151 @@
+import hashlib
+import logging
+
+from django.conf import settings
+from django.contrib.auth.tokens import default_token_generator
+from django.core.exceptions import ValidationError
+from django.core.mail import send_mail
+from django.http import HttpRequest
+from django.utils.encoding import force_bytes, force_str
+from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
+
+from apps.users.models import User
+from apps.users.services.auth_service import AuthService
+from apps.users.services.rate_limit import check_atomic_rate_limit
+
+logger = logging.getLogger(__name__)
+
+RESET_RATE_LIMIT_MAX_REQUESTS = 3
+RESET_RATE_LIMIT_WINDOW_SECONDS = 3600  # 1 hour
+
+
+class PasswordResetService:
+    """
+    Secure password reset token generation, delivery, validation, and session invalidation
+    using Django's built-in PasswordResetTokenGenerator and session auth hash mechanism.
+    """
+
+    @staticmethod
+    def _rate_limit_cache_key(normalized_email: str) -> str:
+        email_digest = hashlib.sha256(normalized_email.encode('utf-8')).hexdigest()
+        return f"pw_reset_req_{email_digest}"
+
+    @classmethod
+    def check_request_rate_limit(cls, email: str) -> bool:
+        """
+        Enforces a maximum of 3 password reset requests per email address per hour.
+        Uses a SHA-256 key digest so raw emails, tokens, or passwords are not stored.
+        """
+        normalized_email = email.strip().lower()
+        return check_atomic_rate_limit(
+            cls._rate_limit_cache_key(normalized_email),
+            max_requests=RESET_RATE_LIMIT_MAX_REQUESTS,
+            window_seconds=RESET_RATE_LIMIT_WINDOW_SECONDS,
+        )
+
+    @staticmethod
+    def encode_uid(user: User) -> str:
+        return urlsafe_base64_encode(force_bytes(str(user.pk)))
+
+    @staticmethod
+    def decode_uid(uid: str) -> User | None:
+        if not uid or not isinstance(uid, str):
+            return None
+        try:
+            user_id = force_str(urlsafe_base64_decode(uid))
+            return User.objects.get(pk=user_id)
+        except (TypeError, ValueError, OverflowError, ValidationError, User.DoesNotExist):
+            return None
+
+    @classmethod
+    def generate_reset_credentials(cls, user: User) -> tuple[str, str]:
+        uid = cls.encode_uid(user)
+        token = default_token_generator.make_token(user)
+        return uid, token
+
+    @classmethod
+    def send_reset_email(cls, user: User) -> bool:
+        """
+        Sends password reset email with uid & token in the URL fragment (/reset-password#uid=...&token=...).
+        """
+        uid, token = cls.generate_reset_credentials(user)
+        base_url = getattr(settings, "FRONTEND_BASE_URL", "http://localhost:5173").rstrip("/")
+        reset_link = f"{base_url}/reset-password#uid={uid}&token={token}"
+        timeout_minutes = max(1, getattr(settings, "PASSWORD_RESET_TIMEOUT", 1800) // 60)
+
+        subject = "Reset your Portfolio Manager password"
+        message = (
+            f"Hello {user.full_name},\n\n"
+            f"We received a request to reset the password for your Portfolio Manager account.\n\n"
+            f"You can set a new password using the link below:\n"
+            f"{reset_link}\n\n"
+            f"This link will expire in {timeout_minutes} minutes.\n\n"
+            f"If you did not request a password reset, please ignore this email; your password will remain unchanged."
+        )
+
+        try:
+            send_mail(
+                subject=subject,
+                message=message,
+                from_email=settings.DEFAULT_FROM_EMAIL,
+                recipient_list=[user.email],
+                fail_silently=False,
+            )
+            return True
+        except Exception:
+            logger.exception("Failed to send password reset email for user_id=%s", user.id)
+            return False
+
+    @classmethod
+    def request_password_reset(cls, email: str) -> tuple[bool, str]:
+        """
+        Handles password reset requests with atomic rate limiting evaluated before
+        account lookup so responses never reveal whether an email address exists.
+        """
+        normalized_email = email.strip().lower()
+        if not cls.check_request_rate_limit(normalized_email):
+            return False, "rate_limited"
+
+        try:
+            user = User.objects.get(email__iexact=normalized_email)
+        except User.DoesNotExist:
+            return True, "sent"
+
+        if not user.is_active or not user.has_usable_password():
+            return True, "sent"
+
+        cls.send_reset_email(user)
+        return True, "sent"
+
+    @classmethod
+    def validate_reset_token(cls, uid: str, token: str) -> User | None:
+        if not uid or not token or not isinstance(token, str):
+            return None
+
+        user = cls.decode_uid(uid)
+        if user is None or not user.is_active or not user.has_usable_password():
+            return None
+
+        if not default_token_generator.check_token(user, token):
+            return None
+
+        return user
+
+    @classmethod
+    def confirm_password_reset(
+        cls,
+        user: User,
+        new_password: str,
+        request: HttpRequest | None = None,
+    ) -> None:
+        """
+        Updates the user's password via Django's hashing mechanism.
+        Changing user.password updates user.get_session_auth_hash(), which invalidates
+        both the reset token and all existing authenticated sessions for this user.
+        """
+        user.set_password(new_password)
+        user.save(update_fields=['password', 'updated_at'])
+
+        # Also flush any active session attached to the current request immediately.
+        if request is not None and hasattr(request, 'session'):
+            AuthService.logout_user(request)

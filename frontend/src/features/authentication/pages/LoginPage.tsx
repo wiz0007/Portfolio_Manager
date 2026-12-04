@@ -109,6 +109,12 @@ export const LoginPage: React.FC = () => {
                 <Label htmlFor="password" required className="text-theme-text-secondary">
                   Password
                 </Label>
+                <Link
+                  to="/forgot-password"
+                  className="text-xs font-medium text-theme-primary hover:underline transition-colors"
+                >
+                  Forgot password?
+                </Link>
               </div>
               <div className="relative">
                 <Input

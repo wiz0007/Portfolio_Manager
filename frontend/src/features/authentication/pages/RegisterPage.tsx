@@ -6,6 +6,7 @@ import { Eye, EyeOff, Lock, Mail, User, TrendingUp } from 'lucide-react';
 
 import { registerSchema, RegisterFormData } from '../schemas/authSchemas';
 import { useRegister } from '../hooks/useAuth';
+import { PasswordStrengthIndicator } from '../components/PasswordStrengthIndicator';
 import { Button } from '@/shared/ui/Button';
 import { Input } from '@/shared/ui/Input';
 import { Label } from '@/shared/ui/Label';
@@ -24,9 +25,12 @@ export const RegisterPage: React.FC = () => {
   const {
     register,
     handleSubmit,
+    watch,
+    setError,
     formState: { errors },
   } = useForm<RegisterFormData>({
     resolver: zodResolver(registerSchema),
+    mode: 'onChange',
     defaultValues: {
       full_name: '',
       email: '',
@@ -34,6 +38,8 @@ export const RegisterPage: React.FC = () => {
       password_confirmation: '',
     },
   });
+
+  const passwordValue = watch('password') || '';
 
   const onSubmit = (data: RegisterFormData) => {
     setServerError(null);
@@ -44,11 +50,25 @@ export const RegisterPage: React.FC = () => {
       onError: (err: any) => {
         if (err.data && typeof err.data === 'object') {
           if (err.data.email) {
-            setServerError(Array.isArray(err.data.email) ? err.data.email.join(' ') : String(err.data.email));
+            setError('email', {
+              type: 'server',
+              message: Array.isArray(err.data.email) ? err.data.email.join(' ') : String(err.data.email),
+            });
             return;
           }
           if (err.data.password) {
-            setServerError(Array.isArray(err.data.password) ? err.data.password.join(' ') : String(err.data.password));
+            const msg = Array.isArray(err.data.password) ? err.data.password.join(' ') : String(err.data.password);
+            setError('password', { type: 'server', message: msg });
+            setServerError(msg);
+            return;
+          }
+          if (err.data.password_confirmation) {
+            setError('password_confirmation', {
+              type: 'server',
+              message: Array.isArray(err.data.password_confirmation)
+                ? err.data.password_confirmation.join(' ')
+                : String(err.data.password_confirmation),
+            });
             return;
           }
         }
@@ -157,6 +177,7 @@ export const RegisterPage: React.FC = () => {
                   {showPassword ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
                 </button>
               </div>
+              <PasswordStrengthIndicator password={passwordValue} />
             </div>
 
             <div>

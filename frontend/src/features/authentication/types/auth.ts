@@ -25,12 +25,26 @@ export interface AuthResponse {
   user: User;
 }
 
+export interface PasswordResetRequestPayload {
+  email: string;
+}
+
+export interface PasswordResetConfirmPayload {
+  uid: string;
+  token: string;
+  new_password: string;
+  confirm_password: string;
+}
+
 export interface ApiErrorResponse {
   detail?: string | string[];
   email?: string[];
   password?: string[];
   password_confirmation?: string[];
+  new_password?: string[];
+  confirm_password?: string[];
   full_name?: string[];
+  code?: string;
   [key: string]: unknown;
 }
 

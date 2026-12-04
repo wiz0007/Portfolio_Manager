@@ -23,6 +23,7 @@ describe('LoginPage', () => {
     expect(screen.getByPlaceholderText(/name@example.com/i)).toBeInTheDocument();
     expect(screen.getByPlaceholderText(/••••••••/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /sign in/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /forgot password/i })).toHaveAttribute('href', '/forgot-password');
     expect(screen.getByRole('link', { name: /create an account/i })).toBeInTheDocument();
   });
 

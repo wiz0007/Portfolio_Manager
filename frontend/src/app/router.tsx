@@ -2,6 +2,8 @@ import React from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
 import { LoginPage } from '@/features/authentication/pages/LoginPage';
 import { RegisterPage } from '@/features/authentication/pages/RegisterPage';
+import { ForgotPasswordPage } from '@/features/authentication/pages/ForgotPasswordPage';
+import { ResetPasswordPage } from '@/features/authentication/pages/ResetPasswordPage';
 import { VerifyEmailPage } from '@/features/authentication/pages/VerifyEmailPage';
 import { DashboardPage } from '@/features/dashboard/pages/DashboardPage';
 import { PortfoliosPage } from '@/features/portfolios/pages/PortfoliosPage';
@@ -26,10 +28,12 @@ export const AppRouter: React.FC = () => {
       <Route element={<PublicOnlyRoute />}>
         <Route path="/login" element={<LoginPage />} />
         <Route path="/register" element={<RegisterPage />} />
+        <Route path="/forgot-password" element={<ForgotPasswordPage />} />
       </Route>
 
       {/* Universal routes (accessible whether logged in or out) */}
       <Route path="/verify-email" element={<VerifyEmailPage />} />
+      <Route path="/reset-password" element={<ResetPasswordPage />} />
 
       {/* Protected routes (redirect to /login if unauthenticated) */}
       <Route element={<ProtectedRoute />}>

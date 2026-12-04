@@ -1,6 +1,12 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { authService } from '../services/authService';
-import { LoginRequest, RegisterRequest, User } from '../types/auth';
+import {
+  LoginRequest,
+  PasswordResetConfirmPayload,
+  PasswordResetRequestPayload,
+  RegisterRequest,
+  User,
+} from '../types/auth';
 import { ApiClientError } from '@/services/api/client';
 
 export const AUTH_USER_QUERY_KEY = ['currentUser'];
@@ -84,6 +90,24 @@ export function useVerifyEmail() {
 export function useResendVerification() {
   return useMutation({
     mutationFn: (payload?: { email?: string }) => authService.resendVerification(payload),
+  });
+}
+
+export function useRequestPasswordReset() {
+  return useMutation({
+    mutationFn: (payload: PasswordResetRequestPayload) => authService.requestPasswordReset(payload),
+  });
+}
+
+export function useConfirmPasswordReset() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (payload: PasswordResetConfirmPayload) => authService.confirmPasswordReset(payload),
+    onSuccess: () => {
+      queryClient.clear();
+      queryClient.setQueryData(AUTH_USER_QUERY_KEY, null);
+    },
   });
 }
 

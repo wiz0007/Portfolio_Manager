@@ -4,6 +4,8 @@ import {
   RegisterRequest,
   LoginRequest,
   AuthResponse,
+  PasswordResetRequestPayload,
+  PasswordResetConfirmPayload,
 } from '../types/auth';
 
 export const authService = {
@@ -33,6 +35,14 @@ export const authService = {
 
   async resendVerification(payload?: { email?: string }): Promise<{ message: string }> {
     return apiClient.post<{ message: string }>('/auth/resend-verification/', payload || {});
+  },
+
+  async requestPasswordReset(payload: PasswordResetRequestPayload): Promise<{ detail: string }> {
+    return apiClient.post<{ detail: string }>('/auth/password-reset/', payload);
+  },
+
+  async confirmPasswordReset(payload: PasswordResetConfirmPayload): Promise<{ detail: string }> {
+    return apiClient.post<{ detail: string }>('/auth/password-reset/confirm/', payload);
   },
 };
 
