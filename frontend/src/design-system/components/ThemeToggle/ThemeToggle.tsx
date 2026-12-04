@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
-import { useTheme } from '@/app/providers';
+import { ThemeTransitionOrigin, useTheme } from '@/app/providers';
 import { ThemeToggleProps } from './ThemeToggle.types';
 import styles from './ThemeToggle.module.css';
 
@@ -24,6 +24,18 @@ export const ThemeToggle: React.FC<ThemeToggleProps> = ({
   const isDraggingRef = useRef(false);
   const didDragToggleRef = useRef(false);
   const pullTimerRef = useRef<number | null>(null);
+  const buttonRef = useRef<HTMLButtonElement | null>(null);
+  const bulbRef = useRef<SVGCircleElement | null>(null);
+
+  const getLampOrigin = (): ThemeTransitionOrigin | undefined => {
+    const targetEl = bulbRef.current ?? buttonRef.current;
+    if (!targetEl) return undefined;
+    const rect = targetEl.getBoundingClientRect();
+    return {
+      x: rect.left + rect.width / 2,
+      y: rect.top + rect.height / 2,
+    };
+  };
 
   useEffect(() => {
     return () => {
@@ -83,11 +95,12 @@ export const ThemeToggle: React.FC<ThemeToggleProps> = ({
         ? Math.max(0, Math.min(MAX_PULL_DISTANCE_PX, e.clientY - dragStartYRef.current))
         : 0;
     const finalOffset = Math.max(dragOffsetRef.current, deltaFromEvent);
+    const origin = finalOffset >= PULL_TRIGGER_THRESHOLD_PX ? getLampOrigin() : undefined;
     resetDragState(e);
 
     if (finalOffset >= PULL_TRIGGER_THRESHOLD_PX) {
       didDragToggleRef.current = true;
-      toggleTheme();
+      toggleTheme(origin);
     }
   };
 
@@ -103,7 +116,7 @@ export const ThemeToggle: React.FC<ThemeToggleProps> = ({
       return;
     }
     triggerPullAnimation();
-    toggleTheme();
+    toggleTheme(getLampOrigin());
   };
 
   const actionLabel = isDark ? 'Switch to light mode' : 'Switch to dark mode';
@@ -120,6 +133,7 @@ export const ThemeToggle: React.FC<ThemeToggleProps> = ({
 
   return (
     <button
+      ref={buttonRef}
       type="button"
       onClick={handleClick}
       onPointerDown={handlePointerDown}
@@ -171,6 +185,7 @@ export const ThemeToggle: React.FC<ThemeToggleProps> = ({
 
             {/* Glowing / unlit bulb beneath shade */}
             <circle
+              ref={bulbRef}
               cx="22"
               cy="27"
               r="3.8"
