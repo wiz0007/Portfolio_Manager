@@ -15,6 +15,7 @@ from django.core.cache import cache
 from apps.market_data.providers.coingecko.client import CoinGeckoClient
 from apps.market_data.providers.mfapi.client import MFAPIClient
 from apps.market_data.services.crypto_service import CryptoMarketDataService
+from apps.market_data.services.equity_service import EquityMarketDataService
 from apps.market_data.services.mutual_fund_service import MutualFundMarketDataService
 from apps.market_data.services.system_publisher import SystemPublisher
 
@@ -58,6 +59,13 @@ class MarketDataSchedulerService:
             'scope': 'CATALOGUE_SYNC',
             'default_interval_minutes': 1440 * 7,  # weekly
             'business_day_only': False,
+        },
+        'equity_prices': {
+            'provider': 'EQUITY_FEED',
+            'asset_class': 'EQUITY',
+            'scope': 'PRICE_SYNC',
+            'default_interval_minutes': getattr(settings, 'EQUITY_PRICE_SYNC_INTERVAL_MINUTES', 15),
+            'business_day_only': True,
         },
         'health_check': {
             'provider': 'ALL',
@@ -115,6 +123,8 @@ class MarketDataSchedulerService:
             return getattr(settings, 'COINGECKO_ENABLED', True)
         if provider == 'MFAPI':
             return getattr(settings, 'MFAPI_ENABLED', True)
+        if provider == 'EQUITY_FEED':
+            return getattr(settings, 'EQUITY_FEED_ENABLED', True)
         if provider == 'ALL':
             return True
         return False
@@ -260,7 +270,7 @@ class MarketDataSchedulerService:
                 if limit:
                     coins = coins[:limit]
                 return {'total_synced': len(coins), 'created': 0, 'updated': 0, 'dry_run': True}
-            return CryptoMarketDataService.sync_catalogue(from_provider=True)
+            return CryptoMarketDataService.sync_catalogue()
 
         if job_name == 'mf_nav':
             if dry_run:
@@ -274,6 +284,13 @@ class MarketDataSchedulerService:
                     schemes = schemes[:limit]
                 return {'total_synced': len(schemes), 'created': 0, 'updated': 0, 'dry_run': True}
             return MutualFundMarketDataService.sync_catalogue()
+
+        if job_name == 'equity_prices':
+            if dry_run:
+                from apps.market_data.models.instrument import AssetClass, Instrument
+                qs = Instrument.objects.using('default').filter(asset_class=AssetClass.EQUITY, is_active=True)
+                return {'synced': qs.count(), 'dry_run': True}
+            return EquityMarketDataService.sync_prices(publisher=publisher)
 
         if job_name == 'health_check':
             health: Dict[str, Any] = {}

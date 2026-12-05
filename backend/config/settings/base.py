@@ -282,5 +282,8 @@ OPENAI_MODEL = os.getenv('OPENAI_MODEL', 'gpt-4o-mini')
 OPENAI_REQUEST_TIMEOUT = int(os.getenv('OPENAI_REQUEST_TIMEOUT', '30'))
 OPENAI_MAX_OUTPUT_TOKENS = int(os.getenv('OPENAI_MAX_OUTPUT_TOKENS', '1000'))
 
+# Controlled Demo Portfolio Dataset Seeding (Section 10 Safety Guard)
+DEMO_SEED_ENABLED = os.getenv('DEMO_SEED_ENABLED', 'False').lower() in ('true', '1', 't')
+
 
 

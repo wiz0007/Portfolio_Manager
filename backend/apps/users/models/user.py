@@ -5,6 +5,7 @@ from django.contrib.auth.models import (
     BaseUserManager,
     PermissionsMixin,
 )
+from django.core.exceptions import ValidationError
 from django.db import models
 from django.utils import timezone
 
@@ -15,6 +16,9 @@ class UserManager(BaseUserManager):
     def create_user(self, email: str, password: str | None = None, full_name: str = "", **extra_fields):
         if not email:
             raise ValueError("The Email field must be set")
+        is_demo = bool(extra_fields.get('is_demo', False))
+        if is_demo and (extra_fields.get('is_staff') or extra_fields.get('is_superuser')):
+            raise ValueError("Demo accounts cannot have staff or superuser privileges.")
         email = self.normalize_email(email)
         user = self.model(email=email, full_name=full_name, **extra_fields)
         if password:
@@ -25,6 +29,8 @@ class UserManager(BaseUserManager):
         return user
 
     def create_superuser(self, email: str, password: str | None = None, full_name: str = "", **extra_fields):
+        if extra_fields.get('is_demo'):
+            raise ValueError("Demo accounts cannot be superusers.")
         extra_fields.setdefault('is_staff', True)
         extra_fields.setdefault('is_superuser', True)
         extra_fields.setdefault('is_active', True)
@@ -46,6 +52,7 @@ class User(AbstractBaseUser, PermissionsMixin):
     full_name = models.CharField(max_length=255, verbose_name="full name")
     is_active = models.BooleanField(default=True)
     is_staff = models.BooleanField(default=False)
+    is_demo = models.BooleanField(default=False, db_index=True)
     email_verified_at = models.DateTimeField(null=True, blank=True, verbose_name="email verified at")
     date_joined = models.DateTimeField(default=timezone.now)
     updated_at = models.DateTimeField(auto_now=True)
@@ -72,3 +79,10 @@ class User(AbstractBaseUser, PermissionsMixin):
         super().clean()
         if self.email:
             self.email = self.__class__.objects.normalize_email(self.email)
+        if self.is_demo and (self.is_staff or self.is_superuser):
+            raise ValidationError("Demo accounts cannot hold staff or superuser privileges.")
+
+    def save(self, *args, **kwargs):
+        if self.is_demo and (self.is_staff or self.is_superuser):
+            raise ValidationError("Demo accounts cannot hold staff or superuser privileges.")
+        super().save(*args, **kwargs)

@@ -76,6 +76,10 @@ class EmailVerificationService:
         if user.email.lower() != email_str.lower():
             return False, "invalid", None
 
+        if getattr(user, "is_demo", False):
+            # Safe generic response; never send email to demo accounts
+            return True, "sent"
+
         if user.email_verified_at is not None:
             return True, "already_verified", user
 
@@ -87,7 +91,12 @@ class EmailVerificationService:
     def send_verification_email(cls, user: User) -> bool:
         """
         Sends verification email containing the unique secure link to the user.
+        Demo accounts are strictly suppressed from receiving outbound emails.
         """
+        if getattr(user, "is_demo", False):
+            logger.info("Suppressed verification email for demo account %s", user.email)
+            return False
+
         token = cls.generate_token(user)
         base_url = getattr(settings, "FRONTEND_BASE_URL", "http://localhost:5173").rstrip("/")
         verification_link = f"{base_url}/verify-email#token={token}"
@@ -139,6 +148,10 @@ class EmailVerificationService:
             user = User.objects.get(email__iexact=normalized_email)
         except User.DoesNotExist:
             # Safe generic response to prevent account enumeration
+            return True, "sent"
+
+        if getattr(user, "is_demo", False):
+            # Safe generic response; never send email to demo accounts
             return True, "sent"
 
         if user.email_verified_at is not None:

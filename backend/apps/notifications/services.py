@@ -34,6 +34,7 @@ class AlertEvaluationService:
         watched_items = WatchlistItem.objects.filter(
             instrument_id=instrument.id,
             target_price__isnull=False,
+            user__is_demo=False,
         ).select_related('user')
 
         created_notifications = []
