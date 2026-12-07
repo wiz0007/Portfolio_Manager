@@ -1,6 +1,7 @@
 import os
 
-from django.core.exceptions import ImproperlyConfigured
+from django.core.exceptions import ImproperlyConfigured, ValidationError
+from django.core.validators import validate_email
 
 from .base import *
 from .base import _parse_database_url
@@ -101,6 +102,18 @@ if not CORS_ALLOWED_ORIGINS or not CSRF_TRUSTED_ORIGINS:
     raise ImproperlyConfigured('Production CORS_ALLOWED_ORIGINS and CSRF_TRUSTED_ORIGINS must be configured.')
 if any('localhost' in origin or '127.0.0.1' in origin for origin in CORS_ALLOWED_ORIGINS + CSRF_TRUSTED_ORIGINS):
     raise ImproperlyConfigured('Production CORS/CSRF origins must not contain localhost entries.')
+
+_raw_admin_emails = (ADMIN_ALLOWED_EMAILS or '').strip() if isinstance(ADMIN_ALLOWED_EMAILS, str) else ''
+_admin_entries = [entry.strip() for entry in _raw_admin_emails.split(',') if entry.strip()]
+if not _admin_entries:
+    raise ImproperlyConfigured('ADMIN_ALLOWED_EMAILS must configure at least one exact administrator email in production.')
+for _admin_entry in _admin_entries:
+    if '*' in _admin_entry or _admin_entry.startswith('@') or ' ' in _admin_entry:
+        raise ImproperlyConfigured('ADMIN_ALLOWED_EMAILS must contain exact email addresses only; wildcards are prohibited.')
+    try:
+        validate_email(_admin_entry)
+    except ValidationError as exc:
+        raise ImproperlyConfigured('ADMIN_ALLOWED_EMAILS contains a malformed email address.') from exc
 
 SECURE_SSL_REDIRECT = True
 SESSION_COOKIE_SECURE = True

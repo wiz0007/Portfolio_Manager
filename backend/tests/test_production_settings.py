@@ -47,6 +47,7 @@ def test_production_settings_succeeds_with_valid_postgres_url():
             "FRONTEND_BASE_URL": "https://portfolio.example.com",
             "CORS_ALLOWED_ORIGINS": "https://portfolio.example.com",
             "CSRF_TRUSTED_ORIGINS": "https://portfolio.example.com",
+            "ADMIN_ALLOWED_EMAILS": "admin@portfolio.example.com",
         },
         clear=False,
     ):
@@ -71,3 +72,39 @@ def test_asgi_defaults_to_production_and_respects_explicit_settings_module():
             importlib.import_module("config.asgi")
             assert os.environ["DJANGO_SETTINGS_MODULE"] == "config.settings.development"
     sys.modules.pop("config.asgi", None)
+
+
+@pytest.mark.parametrize(
+    "bad_allowlist",
+    [
+        "",
+        "   ",
+        "*@portfolio.example.com",
+        "@portfolio.example.com",
+        "not-an-email",
+        "admin@portfolio.example.com, bad email@portfolio.example.com",
+    ],
+)
+def test_production_settings_rejects_empty_wildcard_or_malformed_admin_allowlist(bad_allowlist):
+    """SEC-11: Verify production settings fails fast when ADMIN_ALLOWED_EMAILS is unsafe or empty."""
+    valid_pg_url = "postgresql://user:pass@localhost:5432/testdb"
+    valid_storage_url = "postgresql://user:pass@remotehost:5432/storagedb"
+    with mock.patch.dict(
+        os.environ,
+        {
+            "DATABASE_URL": valid_pg_url,
+            "NEON_STORAGE_DATABASE_URL": valid_storage_url,
+            "SECRET_KEY": "a-very-secure-production-secret-key-that-is-not-insecure",
+            "ALLOWED_HOSTS": "api.portfolio.example.com",
+            "EMAIL_BACKEND": "django.core.mail.backends.smtp.EmailBackend",
+            "DEFAULT_FROM_EMAIL": "notifications@portfolio.example.com",
+            "FRONTEND_BASE_URL": "https://portfolio.example.com",
+            "CORS_ALLOWED_ORIGINS": "https://portfolio.example.com",
+            "CSRF_TRUSTED_ORIGINS": "https://portfolio.example.com",
+            "ADMIN_ALLOWED_EMAILS": bad_allowlist,
+        },
+        clear=False,
+    ):
+        reload_settings_modules()
+        with pytest.raises(ImproperlyConfigured):
+            importlib.import_module("config.settings.production")
