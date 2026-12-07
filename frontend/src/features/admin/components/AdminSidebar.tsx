@@ -16,7 +16,7 @@ import { AdminNavItem } from '../types/admin';
 
 export const ADMIN_NAV_ITEMS: AdminNavItem[] = [
   { id: 'dashboard', label: 'Dashboard', path: '/admin-panel/dashboard', available: true },
-  { id: 'users', label: 'Users', available: false, plannedSprint: 'Planned' },
+  { id: 'users', label: 'Users', path: '/admin-panel/users', available: true },
   { id: 'portfolios', label: 'Portfolios', available: false, plannedSprint: 'Planned' },
   { id: 'investments', label: 'Investments', available: false, plannedSprint: 'Planned' },
   { id: 'valuations', label: 'Valuations', available: false, plannedSprint: 'Planned' },

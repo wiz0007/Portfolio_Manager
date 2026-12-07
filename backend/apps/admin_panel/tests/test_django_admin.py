@@ -257,11 +257,11 @@ class DjangoAdminConfigurationTests(TestCase):
 
     def test_sensitive_fields_masked_or_excluded_in_django_admin(self):
         user_admin = admin.site._registry[User]
-        self.assertIn('password', user_admin.exclude)
+        self.assertIn('session_version', user_admin.exclude)
 
         req = self.factory.get('/admin/')
         req.user = self.superuser
-        self.assertNotIn('password', user_admin.get_fields(req, self.customer))
+        self.assertNotIn('session_version', user_admin.get_fields(req, self.customer))
 
         deposit_admin = admin.site._registry[DepositDetail]
         mf_admin = admin.site._registry[MutualFundDetail]

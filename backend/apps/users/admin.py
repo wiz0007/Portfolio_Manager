@@ -43,13 +43,14 @@ class CustomUserAdmin(DjangoAdminReadAuditMixin, admin.ModelAdmin):
         'is_superuser',
         'is_demo',
         'email_verified_at',
+        'last_activity_at',
         'date_joined',
     )
     list_filter = ('is_active', 'is_staff', 'is_superuser', 'is_demo', 'date_joined')
     search_fields = ('email', 'full_name', 'id')
     ordering = ('-date_joined',)
     list_per_page = 25
-    exclude = ('password',)
+    exclude = ('password', 'session_version')
     filter_horizontal = ('groups', 'user_permissions')
 
     fieldsets = (
@@ -59,7 +60,7 @@ class CustomUserAdmin(DjangoAdminReadAuditMixin, admin.ModelAdmin):
         ),
         (
             'Verification & Status',
-            {'fields': ('is_active', 'email_verified_at', 'date_joined', 'updated_at', 'last_login')},
+            {'fields': ('is_active', 'email_verified_at', 'last_activity_at', 'date_joined', 'updated_at', 'last_login')},
         ),
         (
             'Roles & Permissions (Read-Only)',
@@ -76,6 +77,7 @@ class CustomUserAdmin(DjangoAdminReadAuditMixin, admin.ModelAdmin):
         'is_staff',
         'is_superuser',
         'email_verified_at',
+        'last_activity_at',
         'date_joined',
         'updated_at',
         'last_login',

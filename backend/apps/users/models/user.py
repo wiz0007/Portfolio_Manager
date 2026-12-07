@@ -1,5 +1,6 @@
 import uuid
 
+from django.conf import settings
 from django.contrib.auth.models import (
     AbstractBaseUser,
     BaseUserManager,
@@ -8,6 +9,7 @@ from django.contrib.auth.models import (
 from django.core.exceptions import ValidationError
 from django.db import models
 from django.utils import timezone
+from django.utils.crypto import salted_hmac
 
 
 class UserManager(BaseUserManager):
@@ -54,6 +56,8 @@ class User(AbstractBaseUser, PermissionsMixin):
     is_staff = models.BooleanField(default=False)
     is_demo = models.BooleanField(default=False, db_index=True)
     email_verified_at = models.DateTimeField(null=True, blank=True, verbose_name="email verified at")
+    last_activity_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    session_version = models.PositiveIntegerField(default=0)
     date_joined = models.DateTimeField(default=timezone.now)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -74,6 +78,28 @@ class User(AbstractBaseUser, PermissionsMixin):
     @property
     def is_email_verified(self) -> bool:
         return self.email_verified_at is not None
+
+    def _session_auth_hmac_value(self) -> str:
+        # Preserve exact compatibility with existing version-0 sessions.
+        if getattr(self, 'session_version', 0) == 0:
+            return self.password
+        return f"{self.password}:{self.session_version}"
+
+    def _get_session_auth_hash(self, secret=None) -> str:
+        key_salt = 'django.contrib.auth.models.AbstractBaseUser.get_session_auth_hash'
+        return salted_hmac(
+            key_salt,
+            self._session_auth_hmac_value(),
+            secret=secret or settings.SECRET_KEY,
+            algorithm='sha256',
+        ).hexdigest()
+
+    def get_session_auth_hash(self) -> str:
+        return self._get_session_auth_hash()
+
+    def get_session_auth_fallback_hash(self):
+        for fallback_secret in getattr(settings, 'SECRET_KEY_FALLBACKS', ()):
+            yield self._get_session_auth_hash(secret=fallback_secret)
 
     def clean(self):
         super().clean()
