@@ -34,6 +34,11 @@ MODEL_OWNERSHIP: Dict[str, Dict[str, str]] = {
     'users': {
         'user': PRIMARY_DATABASE,
     },
+    'admin_panel': {
+        'adminauditlog': PRIMARY_DATABASE,
+        'adminemailallowlist': PRIMARY_DATABASE,
+        'adminloginratelimit': PRIMARY_DATABASE,
+    },
     'auth': {
         'group': PRIMARY_DATABASE,
         'permission': PRIMARY_DATABASE,

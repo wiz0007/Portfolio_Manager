@@ -38,6 +38,7 @@ INSTALLED_APPS = [
 
     # Domain Apps
     'apps.users',
+    'apps.admin_panel',
     'apps.dashboard',
     'apps.portfolios',
     'apps.assets',
@@ -284,6 +285,9 @@ OPENAI_MAX_OUTPUT_TOKENS = int(os.getenv('OPENAI_MAX_OUTPUT_TOKENS', '1000'))
 
 # Controlled Demo Portfolio Dataset Seeding (Section 10 Safety Guard)
 DEMO_SEED_ENABLED = os.getenv('DEMO_SEED_ENABLED', 'False').lower() in ('true', '1', 't')
+
+# Dual-Source Admin Allowlist (Source A: Environment Allowlist, fails closed when empty)
+ADMIN_ALLOWED_EMAILS = os.getenv('ADMIN_ALLOWED_EMAILS', '')
 
 
 

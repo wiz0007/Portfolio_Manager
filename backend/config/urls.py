@@ -6,9 +6,11 @@ from drf_spectacular.views import (
     SpectacularSwaggerView,
 )
 
+from apps.admin_panel.views_admin_auth import ThrottledAdminLoginView
 from core.health import HealthCheckView, HealthObservabilityView
 
 urlpatterns = [
+    path('admin/login/', ThrottledAdminLoginView.as_view(), name='throttled-admin-login'),
     path('admin/', admin.site.urls),
 
     # Health Check API v1
@@ -18,6 +20,7 @@ urlpatterns = [
     # Authentication & User Profile API v1
     path('api/v1/auth/', include('apps.users.api.v1.urls')),
     path('api/v1/users/', include('apps.users.api.v1.urls_users')),
+    path('api/v1/admin/', include('apps.admin_panel.api.v1.urls')),
 
     # Dashboard API v1
     path('api/v1/dashboard/', include('apps.dashboard.api.v1.urls')),

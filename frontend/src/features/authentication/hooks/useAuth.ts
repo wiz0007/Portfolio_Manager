@@ -36,6 +36,7 @@ export function useLogin() {
     mutationFn: (credentials: LoginRequest) => authService.login(credentials),
     onSuccess: (data) => {
       queryClient.setQueryData(AUTH_USER_QUERY_KEY, data.user);
+      queryClient.removeQueries({ queryKey: ['adminSession'] });
     },
   });
 }
@@ -47,6 +48,7 @@ export function useRegister() {
     mutationFn: (payload: RegisterRequest) => authService.register(payload),
     onSuccess: (data) => {
       queryClient.setQueryData(AUTH_USER_QUERY_KEY, data.user);
+      queryClient.removeQueries({ queryKey: ['adminSession'] });
     },
   });
 }

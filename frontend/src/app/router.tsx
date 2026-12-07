@@ -20,6 +20,7 @@ import { InstrumentDetailPage } from '@/features/watchlists/pages/InstrumentDeta
 import { ProtectedRoute } from './layouts/ProtectedRoute';
 import { PublicOnlyRoute } from './layouts/PublicOnlyRoute';
 import { AuthenticatedLayout } from './layouts/AuthenticatedLayout';
+import { AdminProtectedRoute, AdminLayout, AdminDashboardPage } from '@/features/admin';
 
 export const AppRouter: React.FC = () => {
   return (
@@ -51,6 +52,14 @@ export const AppRouter: React.FC = () => {
           <Route path="/watchlist/instruments/:id" element={<InstrumentDetailPage />} />
           <Route path="/settings/profile" element={<ProfilePage />} />
           <Route path="/settings/account" element={<AccountPage />} />
+        </Route>
+      </Route>
+
+      {/* Admin routes (completely separate from customer layout and guarded by /api/v1/admin/me/) */}
+      <Route path="/admin-panel" element={<AdminProtectedRoute />}>
+        <Route element={<AdminLayout />}>
+          <Route index element={<Navigate to="/admin-panel/dashboard" replace />} />
+          <Route path="dashboard" element={<AdminDashboardPage />} />
         </Route>
       </Route>
 
