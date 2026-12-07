@@ -212,8 +212,9 @@ describe('Admin Route Protection & Layout Separation', () => {
     expect(screen.getAllByText('Priya Staff').length).toBeGreaterThan(0);
     expect(screen.getByText('Staff Admin')).toBeInTheDocument();
 
-    // Later-sprint links remain disabled in Sprint 1
-    for (const label of ['Users', 'Portfolios', 'Investments', 'Valuations', 'Transactions', 'Activity Logs']) {
+    // Users link is enabled in Sprint 2; later-sprint links remain disabled
+    expect(screen.getAllByRole('link', { name: /Users/i })[0]).toHaveAttribute('href', '/admin-panel/users');
+    for (const label of ['Portfolios', 'Investments', 'Valuations', 'Transactions', 'Activity Logs']) {
       const btn = screen.getAllByRole('button', { name: new RegExp(label, 'i') })[0];
       expect(btn).toBeDisabled();
     }
