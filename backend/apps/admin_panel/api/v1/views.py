@@ -1,12 +1,57 @@
-"""Administrative API views (Sprint 1 foundation)."""
+"""Administrative API views (Sprint 1 & Sprint 2 User Management)."""
+from django.core.exceptions import PermissionDenied as DjangoPermissionDenied
+from django.core.exceptions import ValidationError as DjangoValidationError
 from drf_spectacular.utils import extend_schema
 from rest_framework import status
+from rest_framework.exceptions import ValidationError as DRFValidationError
+from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.admin_panel.api.v1.serializers import AdminMeSerializer
+from apps.admin_panel.api.v1.serializers import (
+    AdminMeSerializer,
+    AdminUserAuditActivitySerializer,
+    AdminUserInvestmentSerializer,
+    AdminUserListItemSerializer,
+    AdminUserStatusUpdateSerializer,
+)
+from apps.admin_panel.models import AdminAuditLog
 from apps.admin_panel.permissions import IsAdminStaffUser
+from apps.admin_panel.services.audit_service import AdminAuditService
+from apps.admin_panel.services.user_management_service import AdminUserManagementService
+from apps.assets.models.investment import AssetCategory, Investment
+from apps.users.models import User
 from core.authentication import EnforcedSessionAuthentication
+
+
+class AdminStandardPagination(PageNumberPagination):
+    page_size = 20
+    page_size_query_param = 'page_size'
+    max_page_size = 100
+
+    def get_page_size(self, request):
+        raw = request.query_params.get(self.page_size_query_param)
+        if raw is None or raw == '':
+            return self.page_size
+        try:
+            val = int(raw)
+        except (ValueError, TypeError) as exc:
+            raise DRFValidationError({'page_size': f'page_size must be an integer between 1 and {self.max_page_size}.'}) from exc
+        if val < 1 or val > self.max_page_size:
+            raise DRFValidationError({'page_size': f'page_size must be between 1 and {self.max_page_size}.'})
+        return val
+
+
+def _resolve_target_user_or_error(user_id: str) -> tuple[User | None, Response | None]:
+    try:
+        parsed = AdminUserManagementService.parse_uuid_or_raise(user_id)
+    except DjangoValidationError as exc:
+        return None, Response({'detail': exc.messages[0]}, status=status.HTTP_400_BAD_REQUEST)
+
+    target = User.objects.using('default').filter(pk=parsed).first()
+    if target is None:
+        return None, Response({'detail': 'User not found.'}, status=status.HTTP_404_NOT_FOUND)
+    return target, None
 
 
 class AdminBaseAPIView(APIView):
@@ -31,3 +76,218 @@ class AdminMeView(AdminBaseAPIView):
     def get(self, request):
         serializer = AdminMeSerializer(request.user)
         return Response(serializer.data, status=status.HTTP_200_OK)
+
+
+class AdminUserListView(AdminBaseAPIView):
+    """Server-side paginated, searchable, filterable, and sortable user directory."""
+
+    pagination_class = AdminStandardPagination
+
+    def get(self, request):
+        try:
+            qs = AdminUserManagementService.build_filtered_user_queryset(request.query_params)
+            ordered = AdminUserManagementService.get_ordered_users(
+                qs, request.query_params.get('ordering')
+            )
+        except DjangoValidationError as exc:
+            raise DRFValidationError(exc.message_dict if hasattr(exc, 'message_dict') else exc.messages)
+
+        paginator = self.pagination_class()
+        page = paginator.paginate_queryset(ordered, request, view=self)
+        AdminAuditService.log_read_access(
+            actor=request.user,
+            action='ADMIN_USER_LIST_VIEWED',
+            target_type='User',
+            target_id='COLLECTION',
+            surface='REACT_API',
+            metadata={
+                'page': request.query_params.get('page', '1'),
+                'has_search': bool((request.query_params.get('search') or '').strip()),
+                'result_count': len(page) if page is not None else 0,
+            },
+        )
+        summaries = AdminUserManagementService.aggregate_user_financials([u.id for u in page])
+        serializer = AdminUserListItemSerializer(
+            page, many=True, context={'financial_summaries': summaries}
+        )
+        return paginator.get_paginated_response(serializer.data)
+
+
+class AdminUserDetailView(AdminBaseAPIView):
+    """Return profile, activity timestamps, portfolio summary, and allocation for one user."""
+
+    def get(self, request, user_id: str):
+        target, err_resp = _resolve_target_user_or_error(user_id)
+        if err_resp is not None:
+            return err_resp
+        AdminAuditService.log_read_access(
+            actor=request.user,
+            action='ADMIN_USER_DETAIL_VIEWED',
+            target_type='User',
+            target_id=str(target.id),
+            surface='REACT_API',
+        )
+        payload = AdminUserManagementService.get_user_detail_payload(target)
+        return Response(payload, status=status.HTTP_200_OK)
+
+
+class AdminUserPortfoliosView(AdminBaseAPIView):
+    """Return paginated portfolios owned strictly by the selected user."""
+
+    pagination_class = AdminStandardPagination
+
+    def get(self, request, user_id: str):
+        target, err_resp = _resolve_target_user_or_error(user_id)
+        if err_resp is not None:
+            return err_resp
+
+        try:
+            qs = AdminUserManagementService.get_user_portfolios_queryset(target, request.query_params)
+        except DjangoValidationError as exc:
+            raise DRFValidationError(exc.message_dict if hasattr(exc, 'message_dict') else exc.messages)
+
+        paginator = self.pagination_class()
+        page = paginator.paginate_queryset(qs, request, view=self)
+        AdminAuditService.log_read_access(
+            actor=request.user,
+            action='ADMIN_USER_PORTFOLIOS_VIEWED',
+            target_type='User',
+            target_id=str(target.id),
+            surface='REACT_API',
+            metadata={'page': request.query_params.get('page', '1')},
+        )
+        serialized_rows = AdminUserManagementService.serialize_portfolio_page(page)
+        return paginator.get_paginated_response(serialized_rows)
+
+
+class AdminUserInvestmentsView(AdminBaseAPIView):
+    """Return paginated asset holdings and asset-specific details for the selected user."""
+
+    pagination_class = AdminStandardPagination
+
+    def get(self, request, user_id: str):
+        target, err_resp = _resolve_target_user_or_error(user_id)
+        if err_resp is not None:
+            return err_resp
+
+        qs = (
+            Investment.objects.using('default')
+            .filter(user=target)
+            .select_related(
+                'portfolio',
+                'cash_detail',
+                'deposit_detail',
+                'bond_detail',
+                'equity_detail',
+                'mutual_fund_detail',
+                'gold_detail',
+                'real_estate_detail',
+                'crypto_detail',
+            )
+            .order_by('-created_at', 'id')
+        )
+
+        category = (request.query_params.get('category') or '').strip()
+        if category:
+            if category not in AssetCategory.values:
+                raise DRFValidationError({'category': f"Unsupported asset category '{category}'."})
+            qs = qs.filter(category=category)
+
+        portfolio_id = (request.query_params.get('portfolio_id') or '').strip()
+        if portfolio_id:
+            try:
+                parsed_pid = AdminUserManagementService.parse_uuid_or_raise(portfolio_id)
+            except DjangoValidationError:
+                raise DRFValidationError({'portfolio_id': 'Invalid portfolio UUID.'})
+            qs = qs.filter(portfolio_id=parsed_pid)
+
+        is_active = request.query_params.get('is_active')
+        if is_active in ('true', 'True', '1'):
+            qs = qs.filter(is_active=True)
+        elif is_active in ('false', 'False', '0'):
+            qs = qs.filter(is_active=False)
+
+        try:
+            search = AdminUserManagementService.validate_search_term(request.query_params.get('search'))
+        except DjangoValidationError as exc:
+            raise DRFValidationError(exc.message_dict if hasattr(exc, 'message_dict') else exc.messages)
+        if search:
+            qs = qs.filter(display_name__icontains=search)
+
+        paginator = self.pagination_class()
+        page = paginator.paginate_queryset(qs, request, view=self)
+        AdminAuditService.log_read_access(
+            actor=request.user,
+            action='ADMIN_USER_INVESTMENTS_VIEWED',
+            target_type='User',
+            target_id=str(target.id),
+            surface='REACT_API',
+            metadata={'page': request.query_params.get('page', '1')},
+        )
+        serializer = AdminUserInvestmentSerializer(page, many=True)
+        return paginator.get_paginated_response(serializer.data)
+
+
+class AdminUserActivityView(AdminBaseAPIView):
+    """Return user activity timestamps and administrative status-change audit history."""
+
+    def get(self, request, user_id: str):
+        target, err_resp = _resolve_target_user_or_error(user_id)
+        if err_resp is not None:
+            return err_resp
+
+        AdminAuditService.log_read_access(
+            actor=request.user,
+            action='ADMIN_USER_ACTIVITY_VIEWED',
+            target_type='User',
+            target_id=str(target.id),
+            surface='REACT_API',
+        )
+        logs = (
+            AdminAuditLog.objects.using('default')
+            .filter(
+                target_type='User',
+                target_id=str(target.id),
+                action__in=('USER_ACTIVATED', 'USER_DEACTIVATED'),
+            )
+            .select_related('actor')
+            .order_by('-created_at')[:50]
+        )
+        return Response(
+            {
+                'user_id': str(target.id),
+                'date_joined': target.date_joined.isoformat() if target.date_joined else None,
+                'last_login': target.last_login.isoformat() if target.last_login else None,
+                'last_activity_at': target.last_activity_at.isoformat() if target.last_activity_at else None,
+                'admin_status_history': AdminUserAuditActivitySerializer(logs, many=True).data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class AdminUserStatusUpdateView(AdminBaseAPIView):
+    """Controlled transactional activation/deactivation of user accounts."""
+
+    def patch(self, request, user_id: str):
+        target, err_resp = _resolve_target_user_or_error(user_id)
+        if err_resp is not None:
+            return err_resp
+
+        serializer = AdminUserStatusUpdateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        try:
+            result = AdminUserManagementService.update_user_status(
+                actor=request.user,
+                target_user_id=target.id,
+                is_active=serializer.validated_data['is_active'],
+                reason=serializer.validated_data['reason'],
+            )
+        except DjangoValidationError as exc:
+            raise DRFValidationError(exc.message_dict if hasattr(exc, 'message_dict') else exc.messages)
+        except DjangoPermissionDenied as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_403_FORBIDDEN)
+        except LookupError:
+            return Response({'detail': 'User not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+        return Response(result, status=status.HTTP_200_OK)
