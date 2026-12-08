@@ -98,7 +98,11 @@ class AdminPortfolioAssetService:
         eff_date = timezone.now().astimezone(MARKET_TZ).date()
         pairs = list(
             Investment.objects.using('default')
-            .filter(portfolio__in=portfolio_qs, is_active=True, current_value__isnull=False)
+            .filter(
+                portfolio_id__in=portfolio_qs.order_by().values('id'),
+                is_active=True,
+                current_value__isnull=False,
+            )
             .values_list('currency', 'portfolio__base_currency')
             .distinct()
         )
@@ -730,21 +734,10 @@ class AdminPortfolioAssetService:
         locked_actor = User.objects.using('default').select_for_update().get(pk=actor.pk)
         AdminAuthorizationService.require_authorized_admin(locked_actor)
 
+        # Lock only the core Investment row (avoid LEFT OUTER JOIN with nullable detail relations under PostgreSQL FOR UPDATE).
         inv = (
             Investment.objects.using('default')
             .select_for_update()
-            .select_related(
-                'portfolio',
-                'user',
-                'cash_detail',
-                'deposit_detail',
-                'bond_detail',
-                'equity_detail',
-                'mutual_fund_detail',
-                'gold_detail',
-                'real_estate_detail',
-                'crypto_detail',
-            )
             .filter(pk=investment_id)
             .first()
         )
