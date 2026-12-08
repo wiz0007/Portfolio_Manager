@@ -1,17 +1,8 @@
 """Shared read-access audit mixin and identifier masking utilities for Django Admin."""
 from django.core.exceptions import PermissionDenied
 
+from apps.admin_panel.masking import mask_identifier  # noqa: F401
 from apps.admin_panel.services.audit_service import AdminAuditService
-
-
-def mask_identifier(value: str, visible_tail: int = 4) -> str:
-    """Mask sensitive customer identifiers, preserving only trailing characters."""
-    if not value:
-        return ''
-    text = str(value).strip()
-    if len(text) <= visible_tail:
-        return '*' * len(text)
-    return f"{'*' * min(8, len(text) - visible_tail)}{text[-visible_tail:]}"
 
 
 class DjangoAdminReadAuditMixin:

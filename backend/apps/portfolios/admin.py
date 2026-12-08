@@ -13,11 +13,12 @@ class PortfolioAdmin(DjangoAdminReadAuditMixin, admin.ModelAdmin):
         'name',
         'owner_email',
         'base_currency',
+        'is_archived',
         'created_at',
         'updated_at',
     )
     search_fields = ('name', 'user__email', 'user__full_name', 'id')
-    list_filter = ('base_currency', 'created_at', 'updated_at')
+    list_filter = ('base_currency', 'is_archived', 'created_at', 'updated_at')
     ordering = ('-created_at',)
     list_select_related = ('user',)
     list_per_page = 25
@@ -28,6 +29,7 @@ class PortfolioAdmin(DjangoAdminReadAuditMixin, admin.ModelAdmin):
         'name',
         'description',
         'base_currency',
+        'is_archived',
         'created_at',
         'updated_at',
     )
@@ -35,7 +37,7 @@ class PortfolioAdmin(DjangoAdminReadAuditMixin, admin.ModelAdmin):
     fieldsets = (
         (
             'Portfolio Identity',
-            {'fields': ('id', 'name', 'user', 'base_currency', 'description')},
+            {'fields': ('id', 'name', 'user', 'base_currency', 'is_archived', 'description')},
         ),
         (
             'Timestamps',

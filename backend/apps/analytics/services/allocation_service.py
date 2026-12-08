@@ -38,11 +38,13 @@ class AllocationAnalyticsService:
         currency: Optional[str] = None,
         as_of_date: Optional[date] = None,
     ) -> AllocationResult:
-        qs = Investment.objects.filter(user=user, is_active=True).select_related(
+        qs = Investment.objects.filter(user=user, is_active=True, is_visible=True).select_related(
             'instrument', 'portfolio'
         )
         if portfolio:
             qs = qs.filter(portfolio=portfolio)
+        else:
+            qs = qs.filter(portfolio__is_archived=False)
 
         reporting_curr = currency or (portfolio.base_currency if portfolio else 'INR')
 

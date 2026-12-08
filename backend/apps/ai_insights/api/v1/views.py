@@ -126,6 +126,7 @@ class AIExplainView(APIView):
                 id=data['investment_id'],
                 portfolio=portfolio,
                 user=user,
+                is_visible=True,
             )
 
         ai_service = AIInsightService()

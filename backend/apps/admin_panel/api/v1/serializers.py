@@ -1,7 +1,8 @@
 """Serializers for Sprint 1 & Sprint 2 Admin Panel APIs."""
 from rest_framework import serializers
 
-from apps.admin_panel.models import AdminAuditLog
+from apps.admin_panel.models import MAX_AUDIT_REASON_LENGTH, AdminAuditLog
+from apps.admin_panel.services.asset_detail_mapper import resolve_acquisition_date
 from apps.admin_panel.services.user_management_service import (
     AdminUserManagementService,
     compute_account_duration_label,
@@ -90,10 +91,105 @@ class AdminUserInvestmentSerializer(serializers.Serializer):
             'initial_value': str(inv.initial_value) if inv.initial_value is not None else None,
             'current_value': str(inv.current_value) if inv.current_value is not None else None,
             'is_active': inv.is_active,
+            'is_visible': inv.is_visible,
+            'closed_date': inv.closed_date.isoformat() if inv.closed_date else None,
+            'closure_reason': inv.closure_reason,
             'created_at': inv.created_at.isoformat() if inv.created_at else None,
             'acquisition_date': acq_date.isoformat() if acq_date else None,
             'asset_details': serialized_details,
         }
+
+
+class AdminInvestmentListItemSerializer(serializers.Serializer):
+    """Central administrative investment list/portfolio-investments projection."""
+
+    def to_representation(self, inv: Investment) -> dict:
+        acq_date = resolve_acquisition_date(inv)
+        owner = getattr(inv, 'user', None)
+        portfolio = getattr(inv, 'portfolio', None)
+        return {
+            'id': str(inv.id),
+            'display_name': inv.display_name,
+            'category': inv.category,
+            'asset_type': inv.asset_type,
+            'currency': inv.currency,
+            'valuation_method': inv.valuation_method,
+            'initial_value': str(inv.initial_value) if inv.initial_value is not None else None,
+            'current_value': str(inv.current_value) if inv.current_value is not None else None,
+            'is_active': inv.is_active,
+            'is_visible': inv.is_visible,
+            'acquisition_date': acq_date.isoformat() if acq_date else None,
+            'closed_date': inv.closed_date.isoformat() if inv.closed_date else None,
+            'closure_reason': inv.closure_reason,
+            'created_at': inv.created_at.isoformat() if inv.created_at else None,
+            'updated_at': inv.updated_at.isoformat() if inv.updated_at else None,
+            'customer': {
+                'id': str(owner.id) if owner else None,
+                'full_name': owner.full_name if owner else '',
+                'email': owner.email if owner else '',
+            },
+            'portfolio': {
+                'id': str(portfolio.id) if portfolio else None,
+                'name': portfolio.name if portfolio else '',
+                'base_currency': portfolio.base_currency if portfolio else 'INR',
+                'is_archived': portfolio.is_archived if portfolio else False,
+            },
+        }
+
+
+class AdminReasonActionSerializer(serializers.Serializer):
+    """Validates non-empty bounded reason and rejects unexpected extra payload fields."""
+
+    reason = serializers.CharField(
+        required=True,
+        allow_blank=False,
+        max_length=MAX_AUDIT_REASON_LENGTH,
+        trim_whitespace=True,
+        error_messages={
+            'required': 'A reason is required for this administrative action.',
+            'blank': 'Reason cannot be blank.',
+            'max_length': f'Reason cannot exceed {MAX_AUDIT_REASON_LENGTH} characters.',
+        },
+    )
+
+    ALLOWED_FIELDS = {'reason'}
+
+    def validate(self, attrs):
+        unexpected = set(self.initial_data.keys()) - self.ALLOWED_FIELDS
+        if unexpected:
+            raise serializers.ValidationError({
+                field: 'This field cannot be modified through this endpoint.'
+                for field in sorted(unexpected)
+            })
+        return attrs
+
+
+class AdminInvestmentCloseSerializer(serializers.Serializer):
+    """Validates closure date and mandatory closure reason while rejecting financial field edits."""
+
+    closed_date = serializers.DateField(required=True)
+    reason = serializers.CharField(
+        required=True,
+        allow_blank=False,
+        max_length=MAX_AUDIT_REASON_LENGTH,
+        trim_whitespace=True,
+        error_messages={
+            'required': 'A closure reason is required.',
+            'blank': 'Closure reason cannot be blank.',
+            'max_length': f'Closure reason cannot exceed {MAX_AUDIT_REASON_LENGTH} characters.',
+        },
+    )
+
+    ALLOWED_FIELDS = {'closed_date', 'reason'}
+
+    def validate(self, attrs):
+        unexpected = set(self.initial_data.keys()) - self.ALLOWED_FIELDS
+        if unexpected:
+            raise serializers.ValidationError({
+                field: 'This field cannot be modified through the closure endpoint.'
+                for field in sorted(unexpected)
+            })
+        return attrs
 
 
 class AdminUserAuditActivitySerializer(serializers.ModelSerializer):

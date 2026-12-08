@@ -48,6 +48,7 @@ class Portfolio(models.Model):
         choices=SUPPORTED_CURRENCY_CHOICES,
         validators=[validate_currency],
     )
+    is_archived = models.BooleanField(default=False, db_index=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

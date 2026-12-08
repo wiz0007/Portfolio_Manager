@@ -80,9 +80,9 @@ class PortfolioPerformanceService:
         today = timezone.now().astimezone(MARKET_TZ).date()
         resolved_end = min(end_date or today, today)
 
-        # Retrieve all investments for this portfolio
+        # Retrieve visible investments for this portfolio
         investments = list(
-            Investment.objects.filter(portfolio=portfolio)
+            Investment.objects.filter(portfolio=portfolio, is_visible=True)
             .select_related('instrument')
         )
 

@@ -20,7 +20,17 @@ import { InstrumentDetailPage } from '@/features/watchlists/pages/InstrumentDeta
 import { ProtectedRoute } from './layouts/ProtectedRoute';
 import { PublicOnlyRoute } from './layouts/PublicOnlyRoute';
 import { AuthenticatedLayout } from './layouts/AuthenticatedLayout';
-import { AdminProtectedRoute, AdminLayout, AdminDashboardPage, UsersPage, UserDetailsPage } from '@/features/admin';
+import {
+  AdminDashboardPage,
+  AdminInvestmentDetailPage,
+  AdminInvestmentsPage,
+  AdminLayout,
+  AdminPortfolioDetailPage,
+  AdminPortfoliosPage,
+  AdminProtectedRoute,
+  UserDetailsPage,
+  UsersPage,
+} from '@/features/admin';
 
 export const AppRouter: React.FC = () => {
   return (
@@ -62,6 +72,10 @@ export const AppRouter: React.FC = () => {
           <Route path="dashboard" element={<AdminDashboardPage />} />
           <Route path="users" element={<UsersPage />} />
           <Route path="users/:userId" element={<UserDetailsPage />} />
+          <Route path="portfolios" element={<AdminPortfoliosPage />} />
+          <Route path="portfolios/:portfolioId" element={<AdminPortfolioDetailPage />} />
+          <Route path="investments" element={<AdminInvestmentsPage />} />
+          <Route path="investments/:investmentId" element={<AdminInvestmentDetailPage />} />
         </Route>
       </Route>
 

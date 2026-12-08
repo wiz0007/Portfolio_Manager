@@ -1,0 +1,99 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { ApiClientError } from '@/services/api/client';
+import { portfoliosAssetsApi } from '../api/portfoliosAssetsApi';
+import {
+  ADMIN_SESSION_QUERY_KEY,
+  clearAdminSensitiveQueries,
+  executeAdminQuery,
+  isAuthFailure,
+} from './useAdminSession';
+import { ADMIN_PORTFOLIOS_QUERY_KEY } from './useAdminPortfolios';
+import { ADMIN_USERS_QUERY_KEY } from './useAdminUsers';
+import {
+  AdminInvestmentDetail,
+  AdminInvestmentListItem,
+  AdminInvestmentsQueryParams,
+  AdminMutationResponse,
+} from '../types/adminPortfolioAsset';
+import { PaginatedResponse } from '../types/adminUser';
+
+export const ADMIN_INVESTMENTS_QUERY_KEY = 'adminInvestments' as const;
+
+export function useAdminInvestments(params: AdminInvestmentsQueryParams) {
+  const queryClient = useQueryClient();
+
+  return useQuery<PaginatedResponse<AdminInvestmentListItem>, ApiClientError | Error>({
+    queryKey: [ADMIN_INVESTMENTS_QUERY_KEY, params],
+    queryFn: () => executeAdminQuery(queryClient, () => portfoliosAssetsApi.getInvestments(params)),
+    placeholderData: (previousData, previousQuery) =>
+      previousQuery?.state.status === 'error' ? undefined : previousData,
+    staleTime: 15 * 1000,
+    gcTime: 60 * 1000,
+    retry: false,
+  });
+}
+
+export function useAdminInvestmentDetail(investmentId: string) {
+  const queryClient = useQueryClient();
+
+  return useQuery<AdminInvestmentDetail, ApiClientError | Error>({
+    queryKey: ['adminInvestmentDetail', investmentId],
+    queryFn: () => executeAdminQuery(queryClient, () => portfoliosAssetsApi.getInvestmentDetail(investmentId)),
+    enabled: Boolean(investmentId),
+    staleTime: 15 * 1000,
+    gcTime: 60 * 1000,
+    retry: false,
+  });
+}
+
+function useInvestmentMutation<TPayload>(
+  investmentId: string,
+  fn: (payload: TPayload) => Promise<AdminMutationResponse>
+) {
+  const queryClient = useQueryClient();
+
+  return useMutation<AdminMutationResponse, ApiClientError | Error, TPayload>({
+    mutationFn: fn,
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: [ADMIN_INVESTMENTS_QUERY_KEY] });
+      queryClient.invalidateQueries({ queryKey: ['adminInvestmentDetail', investmentId] });
+      queryClient.invalidateQueries({ queryKey: [ADMIN_PORTFOLIOS_QUERY_KEY] });
+      queryClient.invalidateQueries({ queryKey: ['adminPortfolioDetail'] });
+      queryClient.invalidateQueries({ queryKey: ['adminPortfolioInvestments'] });
+      queryClient.invalidateQueries({ queryKey: [ADMIN_USERS_QUERY_KEY] });
+      queryClient.invalidateQueries({ queryKey: ['adminUserDetail'] });
+      queryClient.invalidateQueries({ queryKey: ['adminUserInvestments'] });
+      queryClient.invalidateQueries({ queryKey: ['adminUserPortfolios'] });
+    },
+    onError: (err) => {
+      if (isAuthFailure(err)) {
+        clearAdminSensitiveQueries(queryClient);
+        queryClient.invalidateQueries({ queryKey: ADMIN_SESSION_QUERY_KEY });
+      }
+    },
+  });
+}
+
+export function useCloseAdminInvestment(investmentId: string) {
+  return useInvestmentMutation<{ closed_date: string; reason: string }>(investmentId, (payload) =>
+    portfoliosAssetsApi.closeInvestment(investmentId, payload)
+  );
+}
+
+export function useReopenAdminInvestment(investmentId: string) {
+  return useInvestmentMutation<{ reason: string }>(investmentId, ({ reason }) =>
+    portfoliosAssetsApi.reopenInvestment(investmentId, reason)
+  );
+}
+
+export function useHideAdminInvestment(investmentId: string) {
+  return useInvestmentMutation<{ reason: string }>(investmentId, ({ reason }) =>
+    portfoliosAssetsApi.hideInvestment(investmentId, reason)
+  );
+}
+
+export function useRestoreAdminInvestmentVisibility(investmentId: string) {
+  return useInvestmentMutation<{ reason: string }>(investmentId, ({ reason }) =>
+    portfoliosAssetsApi.restoreInvestmentVisibility(investmentId, reason)
+  );
+}
