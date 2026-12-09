@@ -7,6 +7,8 @@ import { Button } from '@/shared/ui/Button';
 import { AdminActionConfirmationModal } from '../components/AdminActionConfirmationModal';
 import {
   useAdminInvestmentDetail,
+  useAdminInvestmentTransactions,
+  useAdminInvestmentValuations,
   useCloseAdminInvestment,
   useHideAdminInvestment,
   useReopenAdminInvestment,
@@ -19,11 +21,28 @@ type ActionMode = 'close' | 'reopen' | 'hide' | 'restore_visibility' | null;
 export const AdminInvestmentDetailPage: React.FC = () => {
   const { investmentId = '' } = useParams<{ investmentId: string }>();
   const [historyTab, setHistoryTab] = useState<'transactions' | 'valuations'>('transactions');
+  const [txPage, setTxPage] = useState(1);
+  const [valPage, setValPage] = useState(1);
   const [actionMode, setActionMode] = useState<ActionMode>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
 
   const detailQuery = useAdminInvestmentDetail(investmentId);
+  const txPaginationNeeded = Boolean(detailQuery.data?.has_more_transactions || txPage > 1);
+  const valPaginationNeeded = Boolean(detailQuery.data?.has_more_valuations || valPage > 1);
+
+  const txHistoryQuery = useAdminInvestmentTransactions(
+    investmentId,
+    txPage,
+    20,
+    detailQuery.isSuccess && historyTab === 'transactions' && txPaginationNeeded
+  );
+  const valHistoryQuery = useAdminInvestmentValuations(
+    investmentId,
+    valPage,
+    20,
+    detailQuery.isSuccess && historyTab === 'valuations' && valPaginationNeeded
+  );
   const closeMutation = useCloseAdminInvestment(investmentId);
   const reopenMutation = useReopenAdminInvestment(investmentId);
   const hideMutation = useHideAdminInvestment(investmentId);
@@ -370,66 +389,164 @@ export const AdminInvestmentDetailPage: React.FC = () => {
 
         <div className="p-4">
           {historyTab === 'transactions' ? (
-            inv.transactions.length === 0 ? (
-              <p className="text-xs text-theme-text-muted">No historical transactions recorded.</p>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="min-w-full divide-y divide-theme-border text-xs">
-                  <thead className="text-theme-text-muted uppercase">
-                    <tr>
-                      <th className="py-2 pr-4 text-left">Date</th>
-                      <th className="py-2 pr-4 text-left">Type</th>
-                      <th className="py-2 pr-4 text-right">Units</th>
-                      <th className="py-2 pr-4 text-right">Amount</th>
-                      <th className="py-2 text-left">Notes</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-theme-border">
-                    {inv.transactions.map((tx) => (
-                      <tr key={tx.id}>
-                        <td className="py-2 pr-4 text-theme-text-muted">{tx.transaction_date || '—'}</td>
-                        <td className="py-2 pr-4 font-medium text-theme-text">{tx.transaction_type}</td>
-                        <td className="py-2 pr-4 text-right tabular-nums text-theme-text">{tx.units ?? '—'}</td>
-                        <td className="py-2 pr-4 text-right tabular-nums font-semibold text-theme-text">
-                          {tx.currency} {tx.amount}
-                        </td>
-                        <td className="py-2 text-theme-text-muted">{tx.notes || '—'}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+            txPaginationNeeded && txHistoryQuery.isLoading ? (
+              <p className="text-xs text-theme-text-muted">Loading paginated transactions...</p>
+            ) : txPaginationNeeded && txHistoryQuery.isError ? (
+              <div className="text-xs text-rose-500 flex items-center justify-between">
+                <span>Unable to load paginated transactions.</span>
+                <Button type="button" size="sm" variant="secondary" onClick={() => txHistoryQuery.refetch()}>
+                  Retry
+                </Button>
               </div>
-            )
-          ) : inv.valuations.length === 0 ? (
-            <p className="text-xs text-theme-text-muted">No historical valuations recorded.</p>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="min-w-full divide-y divide-theme-border text-xs">
-                <thead className="text-theme-text-muted uppercase">
-                  <tr>
-                    <th className="py-2 pr-4 text-left">Valuation Date</th>
-                    <th className="py-2 pr-4 text-right">Amount</th>
-                    <th className="py-2 pr-4 text-left">Method</th>
-                    <th className="py-2 pr-4 text-left">Source</th>
-                    <th className="py-2 text-left">Notes</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-theme-border">
-                  {inv.valuations.map((val) => (
-                    <tr key={val.id}>
-                      <td className="py-2 pr-4 text-theme-text-muted">{val.valuation_date || '—'}</td>
-                      <td className="py-2 pr-4 text-right tabular-nums font-semibold text-theme-text">
-                        {val.currency} {val.amount}
-                      </td>
-                      <td className="py-2 pr-4 text-theme-text">{val.valuation_method}</td>
-                      <td className="py-2 pr-4 text-theme-text-muted">{val.source}</td>
-                      <td className="py-2 text-theme-text-muted">{val.notes || '—'}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+            ) : (() => {
+              const displayedTransactions =
+                txPaginationNeeded && txHistoryQuery.data
+                  ? txHistoryQuery.data.results
+                  : inv.transactions;
+              const txTotal = txPaginationNeeded && txHistoryQuery.data ? txHistoryQuery.data.count : inv.transaction_count;
+              const txTotalPages = Math.max(Math.ceil(txTotal / 20), 1);
+
+              if (displayedTransactions.length === 0) {
+                return <p className="text-xs text-theme-text-muted">No historical transactions recorded.</p>;
+              }
+
+              return (
+                <div className="space-y-3">
+                  <div className="overflow-x-auto">
+                    <table className="min-w-full divide-y divide-theme-border text-xs">
+                      <thead className="text-theme-text-muted uppercase">
+                        <tr>
+                          <th className="py-2 pr-4 text-left">Date</th>
+                          <th className="py-2 pr-4 text-left">Type</th>
+                          <th className="py-2 pr-4 text-right">Units</th>
+                          <th className="py-2 pr-4 text-right">Amount</th>
+                          <th className="py-2 text-left">Notes</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-theme-border">
+                        {displayedTransactions.map((tx) => (
+                          <tr key={tx.id}>
+                            <td className="py-2 pr-4 text-theme-text-muted">{tx.transaction_date || '—'}</td>
+                            <td className="py-2 pr-4 font-medium text-theme-text">{tx.transaction_type}</td>
+                            <td className="py-2 pr-4 text-right tabular-nums text-theme-text">{tx.units ?? '—'}</td>
+                            <td className="py-2 pr-4 text-right tabular-nums font-semibold text-theme-text">
+                              {tx.currency} {tx.amount}
+                            </td>
+                            <td className="py-2 text-theme-text-muted">{tx.notes || '—'}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  {txPaginationNeeded && (
+                    <div className="flex items-center justify-between text-xs text-theme-text-muted pt-2 border-t border-theme-border">
+                      <span>
+                        Transactions page {txPage} of {txTotalPages} ({txTotal} total)
+                      </span>
+                      <div className="flex gap-2">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="secondary"
+                          disabled={!txHistoryQuery.data?.previous || txPage <= 1}
+                          onClick={() => setTxPage((p) => Math.max(p - 1, 1))}
+                        >
+                          Previous
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="secondary"
+                          disabled={!txHistoryQuery.data?.next || txPage >= txTotalPages}
+                          onClick={() => setTxPage((p) => p + 1)}
+                        >
+                          Next
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })()
+          ) : valPaginationNeeded && valHistoryQuery.isLoading ? (
+            <p className="text-xs text-theme-text-muted">Loading paginated valuations...</p>
+          ) : valPaginationNeeded && valHistoryQuery.isError ? (
+            <div className="text-xs text-rose-500 flex items-center justify-between">
+              <span>Unable to load paginated valuations.</span>
+              <Button type="button" size="sm" variant="secondary" onClick={() => valHistoryQuery.refetch()}>
+                Retry
+              </Button>
             </div>
-          )}
+          ) : (() => {
+            const displayedValuations =
+              valPaginationNeeded && valHistoryQuery.data
+                ? valHistoryQuery.data.results
+                : inv.valuations;
+            const valTotal = valPaginationNeeded && valHistoryQuery.data ? valHistoryQuery.data.count : inv.valuation_count;
+            const valTotalPages = Math.max(Math.ceil(valTotal / 20), 1);
+
+            if (displayedValuations.length === 0) {
+              return <p className="text-xs text-theme-text-muted">No historical valuations recorded.</p>;
+            }
+
+            return (
+              <div className="space-y-3">
+                <div className="overflow-x-auto">
+                  <table className="min-w-full divide-y divide-theme-border text-xs">
+                    <thead className="text-theme-text-muted uppercase">
+                      <tr>
+                        <th className="py-2 pr-4 text-left">Valuation Date</th>
+                        <th className="py-2 pr-4 text-right">Amount</th>
+                        <th className="py-2 pr-4 text-left">Method</th>
+                        <th className="py-2 pr-4 text-left">Source</th>
+                        <th className="py-2 text-left">Notes</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-theme-border">
+                      {displayedValuations.map((val) => (
+                        <tr key={val.id}>
+                          <td className="py-2 pr-4 text-theme-text-muted">{val.valuation_date || '—'}</td>
+                          <td className="py-2 pr-4 text-right tabular-nums font-semibold text-theme-text">
+                            {val.currency} {val.amount}
+                          </td>
+                          <td className="py-2 pr-4 text-theme-text">{val.valuation_method}</td>
+                          <td className="py-2 pr-4 text-theme-text-muted">{val.source}</td>
+                          <td className="py-2 text-theme-text-muted">{val.notes || '—'}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                {valPaginationNeeded && (
+                  <div className="flex items-center justify-between text-xs text-theme-text-muted pt-2 border-t border-theme-border">
+                    <span>
+                      Valuations page {valPage} of {valTotalPages} ({valTotal} total)
+                    </span>
+                    <div className="flex gap-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="secondary"
+                        disabled={!valHistoryQuery.data?.previous || valPage <= 1}
+                        onClick={() => setValPage((p) => Math.max(p - 1, 1))}
+                      >
+                        Previous
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="secondary"
+                        disabled={!valHistoryQuery.data?.next || valPage >= valTotalPages}
+                        onClick={() => setValPage((p) => p + 1)}
+                      >
+                        Next
+                      </Button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
         </div>
       </div>
 

@@ -16,7 +16,28 @@ from apps.assets.models.transactions import (
     InvestmentTransaction,
     TransactionIdempotencyKey,
 )
+from apps.portfolios.models import Portfolio
 from core.permissions import IsAuthenticatedAndEmailVerified
+
+
+def _lock_portfolio_and_investment_for_tx(user, investment_id):
+    """Acquire Portfolio -> Investment row locks in canonical order to prevent deadlocks."""
+    ref_pid = (
+        Investment.objects.filter(id=investment_id, user=user, is_visible=True)
+        .values_list('portfolio_id', flat=True)
+        .first()
+    )
+    if ref_pid is None:
+        get_object_or_404(Investment, id=investment_id, user=user, is_visible=True)
+    locked_portfolio = get_object_or_404(Portfolio.objects.select_for_update(), id=ref_pid, user=user)
+    locked_inv = get_object_or_404(
+        Investment.objects.select_for_update(),
+        id=investment_id,
+        portfolio=locked_portfolio,
+        user=user,
+        is_visible=True,
+    )
+    return locked_portfolio, locked_inv
 
 
 class InvestmentTransactionListCreateView(generics.ListCreateAPIView):
@@ -60,15 +81,15 @@ class InvestmentTransactionListCreateView(generics.ListCreateAPIView):
         req_hash = hashlib.sha256(canonical_payload.encode('utf-8')).hexdigest()
 
         with transaction.atomic(using='default'):
-            locked_inv = get_object_or_404(
-                Investment.objects.select_for_update().select_related('portfolio'),
-                id=inv_id,
-                user=request.user,
-                is_visible=True,
-            )
-            if locked_inv.portfolio.is_archived:
+            locked_portfolio, locked_inv = _lock_portfolio_and_investment_for_tx(request.user, inv_id)
+            if locked_portfolio.is_archived:
                 return Response(
                     {'detail': 'Transactions cannot be recorded on an archived portfolio.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if not locked_inv.is_active:
+                return Response(
+                    {'detail': 'Transactions cannot be recorded on a closed investment.'},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
@@ -135,15 +156,15 @@ class InvestmentTransactionReverseView(generics.GenericAPIView):
     )
     def post(self, request, investment_id, transaction_id):
         with transaction.atomic(using='default'):
-            locked_inv = get_object_or_404(
-                Investment.objects.select_for_update().select_related('portfolio'),
-                id=investment_id,
-                user=request.user,
-                is_visible=True,
-            )
-            if locked_inv.portfolio.is_archived:
+            locked_portfolio, locked_inv = _lock_portfolio_and_investment_for_tx(request.user, investment_id)
+            if locked_portfolio.is_archived:
                 return Response(
                     {'detail': 'Transactions cannot be reversed on an archived portfolio.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if not locked_inv.is_active:
+                return Response(
+                    {'detail': 'Transactions cannot be reversed on a closed investment.'},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
             target_tx = get_object_or_404(

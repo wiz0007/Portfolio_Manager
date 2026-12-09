@@ -221,6 +221,14 @@ export const AdminPortfoliosPage: React.FC = () => {
                       <div>
                         {portfolio.base_currency} {portfolio.current_valuation}
                       </div>
+                      <div className="text-[11px] font-normal text-theme-text-muted">
+                        Active holdings in {portfolio.base_currency}
+                        {portfolio.reporting_currency &&
+                          portfolio.base_currency !== portfolio.reporting_currency &&
+                          (portfolio.reporting_valuation
+                            ? ` (${portfolio.reporting_currency} ${portfolio.reporting_valuation})`
+                            : ` (${portfolio.reporting_currency} FX incomplete)`)}
+                      </div>
                       {portfolio.unconverted_holdings_count > 0 && (
                         <div className="text-[11px] font-normal text-amber-500">
                           {portfolio.unconverted_holdings_count} unconverted

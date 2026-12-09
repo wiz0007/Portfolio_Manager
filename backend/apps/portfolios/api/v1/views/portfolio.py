@@ -1,3 +1,5 @@
+from django.db import transaction
+from django.shortcuts import get_object_or_404
 from drf_spectacular.utils import OpenApiResponse, extend_schema
 from rest_framework import generics, status
 from rest_framework.response import Response
@@ -89,13 +91,21 @@ class PortfolioDetailView(generics.RetrieveUpdateDestroyAPIView):
         return super().patch(request, *args, **kwargs)
 
     def update(self, request, *args, **kwargs):
-        instance = self.get_object()
-        if instance.is_archived:
-            return Response(
-                {'detail': 'Archived portfolios are read-only and cannot be modified.'},
-                status=status.HTTP_400_BAD_REQUEST,
+        with transaction.atomic(using='default'):
+            instance = get_object_or_404(
+                Portfolio.objects.select_for_update().filter(user=request.user),
+                id=self.kwargs.get(self.lookup_field),
             )
-        return super().update(request, *args, **kwargs)
+            if instance.is_archived:
+                return Response(
+                    {'detail': 'Archived portfolios are read-only and cannot be modified.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            partial = kwargs.pop('partial', False)
+            serializer = self.get_serializer(instance, data=request.data, partial=partial)
+            serializer.is_valid(raise_exception=True)
+            self.perform_update(serializer)
+            return Response(serializer.data)
 
     @extend_schema(
         summary="Delete Portfolio",
@@ -107,15 +117,20 @@ class PortfolioDetailView(generics.RetrieveUpdateDestroyAPIView):
         tags=["Portfolios"],
     )
     def delete(self, request, *args, **kwargs):
-        instance = self.get_object()
-        if instance.is_archived:
-            return Response(
-                {'detail': 'Archived portfolios are read-only and cannot be deleted.'},
-                status=status.HTTP_400_BAD_REQUEST,
+        with transaction.atomic(using='default'):
+            instance = get_object_or_404(
+                Portfolio.objects.select_for_update().filter(user=request.user),
+                id=self.kwargs.get(self.lookup_field),
             )
-        if instance.investments.exists() or instance.investment_transactions.exists():
-            return Response(
-                {'detail': 'A portfolio containing investments or financial transactions cannot be deleted. Archive functionality must be used instead.'},
-                status=status.HTTP_409_CONFLICT,
-            )
-        return super().delete(request, *args, **kwargs)
+            if instance.is_archived:
+                return Response(
+                    {'detail': 'Archived portfolios are read-only and cannot be deleted.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if instance.investments.exists() or instance.investment_transactions.exists():
+                return Response(
+                    {'detail': 'A portfolio containing investments or financial transactions cannot be deleted. Archive functionality must be used instead.'},
+                    status=status.HTTP_409_CONFLICT,
+                )
+            self.perform_destroy(instance)
+            return Response(status=status.HTTP_204_NO_CONTENT)

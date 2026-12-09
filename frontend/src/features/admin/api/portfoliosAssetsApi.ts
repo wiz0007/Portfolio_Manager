@@ -1,25 +1,17 @@
 import { apiClient } from '@/services/api/client';
 import { PaginatedResponse } from '../types/adminUser';
+import { buildQuery } from './queryUtils';
 import {
   AdminInvestmentDetail,
   AdminInvestmentListItem,
   AdminInvestmentsQueryParams,
+  AdminInvestmentTransactionRecord,
+  AdminInvestmentValuationRecord,
   AdminMutationResponse,
   AdminPortfolioDetail,
   AdminPortfolioListItem,
   AdminPortfoliosQueryParams,
 } from '../types/adminPortfolioAsset';
-
-function buildQuery(params: Record<string, string | number | undefined | null>): string {
-  const sp = new URLSearchParams();
-  Object.entries(params).forEach(([k, v]) => {
-    if (v !== undefined && v !== null && String(v).trim() !== '') {
-      sp.set(k, String(v));
-    }
-  });
-  const qs = sp.toString();
-  return qs ? `?${qs}` : '';
-}
 
 export const portfoliosAssetsApi = {
   getPortfolios(params: AdminPortfoliosQueryParams = {}): Promise<PaginatedResponse<AdminPortfolioListItem>> {
@@ -56,6 +48,26 @@ export const portfoliosAssetsApi = {
 
   getInvestmentDetail(investmentId: string): Promise<AdminInvestmentDetail> {
     return apiClient.get<AdminInvestmentDetail>(`/admin/investments/${investmentId}/`);
+  },
+
+  getInvestmentTransactions(
+    investmentId: string,
+    params: { page?: number; page_size?: number } = {}
+  ): Promise<PaginatedResponse<AdminInvestmentTransactionRecord>> {
+    const qs = buildQuery(params);
+    return apiClient.get<PaginatedResponse<AdminInvestmentTransactionRecord>>(
+      `/admin/investments/${investmentId}/transactions/${qs}`
+    );
+  },
+
+  getInvestmentValuations(
+    investmentId: string,
+    params: { page?: number; page_size?: number } = {}
+  ): Promise<PaginatedResponse<AdminInvestmentValuationRecord>> {
+    const qs = buildQuery(params);
+    return apiClient.get<PaginatedResponse<AdminInvestmentValuationRecord>>(
+      `/admin/investments/${investmentId}/valuations/${qs}`
+    );
   },
 
   closeInvestment(

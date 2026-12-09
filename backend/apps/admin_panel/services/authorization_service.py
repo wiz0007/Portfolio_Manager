@@ -67,6 +67,9 @@ class AdminAuthorizationService:
             except DjangoValidationError:
                 logger.warning("Ignored malformed email address in ADMIN_ALLOWED_EMAILS.")
                 continue
+            if normalized in valid_emails:
+                logger.warning("Ignored duplicate normalized email in ADMIN_ALLOWED_EMAILS.")
+                continue
             valid_emails.add(normalized)
 
         return frozenset(valid_emails)

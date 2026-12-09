@@ -451,6 +451,101 @@ class AdminUserManagementService:
         }
 
     @classmethod
+    def build_portfolio_reporting_valuation_annotations(
+        cls,
+        portfolio_qs: QuerySet[Portfolio],
+        *,
+        eff_date: Optional[date] = None,
+    ) -> QuerySet[Portfolio]:
+        """
+        Annotate a Portfolio queryset with globally comparable active valuation in
+        `REPORTING_CURRENCY` (`computed_valuation`) and `sort_missing_fx` (1 if any active
+        non-null holding lacks an FX rate to REPORTING_CURRENCY, else 0).
+        Portfolios with incomplete FX conversion sort deterministically last.
+        """
+        check_date = eff_date or timezone.now().astimezone(MARKET_TZ).date()
+        currencies = list(
+            Investment.objects.using('default')
+            .filter(
+                portfolio_id__in=portfolio_qs.order_by().values('id'),
+                is_active=True,
+                current_value__isnull=False,
+            )
+            .values_list('currency', flat=True)
+            .distinct()
+        )
+        fx_cache = cls._build_fx_rate_cache(currencies, REPORTING_CURRENCY, check_date)
+
+        whens = []
+        missing_currencies = []
+        for raw_curr in currencies:
+            norm_curr = (raw_curr or REPORTING_CURRENCY).upper().strip()
+            rate, fx_status = fx_cache.get(norm_curr, (None, 'MISSING'))
+            if rate is not None and fx_status != 'MISSING':
+                whens.append(
+                    When(
+                        currency=raw_curr,
+                        then=F('current_value') * Value(
+                            rate, output_field=DecimalField(max_digits=20, decimal_places=6)
+                        ),
+                    )
+                )
+            else:
+                missing_currencies.append(raw_curr)
+
+        if whens:
+            converted_expr = Case(
+                *whens,
+                default=Value(Decimal('0.00'), output_field=DecimalField(max_digits=20, decimal_places=4)),
+                output_field=DecimalField(max_digits=20, decimal_places=4),
+            )
+            val_sq = Subquery(
+                Investment.objects.using('default')
+                .filter(portfolio_id=OuterRef('pk'), is_active=True, current_value__isnull=False)
+                .order_by()
+                .values('portfolio_id')
+                .annotate(total=Sum(converted_expr))
+                .values('total')[:1],
+                output_field=DecimalField(max_digits=20, decimal_places=4),
+            )
+            annotated = portfolio_qs.annotate(
+                computed_valuation=Coalesce(
+                    val_sq,
+                    Value(Decimal('0.00'), output_field=DecimalField(max_digits=20, decimal_places=4)),
+                    output_field=DecimalField(max_digits=20, decimal_places=4),
+                )
+            )
+        else:
+            annotated = portfolio_qs.annotate(
+                computed_valuation=Value(
+                    Decimal('0.00'),
+                    output_field=DecimalField(max_digits=20, decimal_places=4),
+                )
+            )
+
+        if missing_currencies:
+            missing_pids = (
+                Investment.objects.using('default')
+                .filter(
+                    is_active=True,
+                    current_value__isnull=False,
+                    currency__in=missing_currencies,
+                )
+                .values('portfolio_id')
+            )
+            annotated = annotated.annotate(
+                sort_missing_fx_bucket=Case(
+                    When(pk__in=Subquery(missing_pids), then=Value(1)),
+                    default=Value(0),
+                    output_field=IntegerField(),
+                )
+            )
+        else:
+            annotated = annotated.annotate(sort_missing_fx_bucket=Value(0, output_field=IntegerField()))
+
+        return annotated
+
+    @classmethod
     def get_user_portfolios_queryset(cls, user: User, params: Dict[str, Any]) -> QuerySet[Portfolio]:
         qs = Portfolio.objects.using('default').filter(user=user)
         search = cls.validate_search_term(params.get('search'))
@@ -468,61 +563,9 @@ class AdminUserManagementService:
             raise ValidationError({'ordering': f"Unsupported portfolio ordering field '{ordering}'."})
 
         if ordering in ('current_valuation', '-current_valuation'):
-            eff_date = timezone.now().astimezone(MARKET_TZ).date()
-            pairs = list(
-                Investment.objects.using('default')
-                .filter(user=user, is_active=True, current_value__isnull=False)
-                .values_list('currency', 'portfolio__base_currency')
-                .distinct()
-            )
-            whens = []
-            for raw_src, raw_dst in pairs:
-                dst = (raw_dst or REPORTING_CURRENCY).upper().strip()
-                src = (raw_src or dst).upper().strip()
-                if src == dst:
-                    rate, st = Decimal('1.000000'), 'SAME_CURRENCY'
-                else:
-                    rate, st = FXConversionService.get_rate(src, dst, eff_date, max_staleness_days=365)
-                if rate is not None and st != 'MISSING':
-                    whens.append(
-                        When(
-                            currency=raw_src,
-                            portfolio__base_currency=raw_dst,
-                            then=F('current_value') * Value(rate, output_field=DecimalField(max_digits=20, decimal_places=6)),
-                        )
-                    )
-
-            if whens:
-                converted_expr = Case(
-                    *whens,
-                    default=Value(Decimal('0.00'), output_field=DecimalField(max_digits=20, decimal_places=4)),
-                    output_field=DecimalField(max_digits=20, decimal_places=4),
-                )
-                val_sq = Subquery(
-                    Investment.objects.using('default')
-                    .filter(portfolio_id=OuterRef('pk'), is_active=True, current_value__isnull=False)
-                    .order_by()
-                    .values('portfolio_id')
-                    .annotate(total=Sum(converted_expr))
-                    .values('total')[:1],
-                    output_field=DecimalField(max_digits=20, decimal_places=4),
-                )
-                qs = qs.annotate(
-                    computed_valuation=Coalesce(
-                        val_sq,
-                        Value(Decimal('0.00'), output_field=DecimalField(max_digits=20, decimal_places=4)),
-                        output_field=DecimalField(max_digits=20, decimal_places=4),
-                    )
-                )
-            else:
-                qs = qs.annotate(
-                    computed_valuation=Value(
-                        Decimal('0.00'),
-                        output_field=DecimalField(max_digits=20, decimal_places=4),
-                    )
-                )
+            qs = cls.build_portfolio_reporting_valuation_annotations(qs)
             sql_order = '-computed_valuation' if ordering.startswith('-') else 'computed_valuation'
-            return qs.order_by(sql_order, 'id')
+            return qs.order_by('sort_missing_fx_bucket', sql_order, 'id')
 
         return qs.order_by(ordering, 'id')
 
@@ -552,6 +595,8 @@ class AdminUserManagementService:
                 'closed': 0,
                 'val': Decimal('0.00'),
                 'unconverted': 0,
+                'reporting_val': Decimal('0.00'),
+                'reporting_unconverted': 0,
             }
             for p in portfolio_list
         }
@@ -569,14 +614,20 @@ class AdminUserManagementService:
             src = (inv['currency'] or dst).upper()
             if inv['current_value'] is None:
                 continue
+
+            rep_conv, _ = cls._convert_cached(inv['current_value'], src, REPORTING_CURRENCY, fx_cache)
+            if rep_conv is None:
+                stat['reporting_unconverted'] += 1
+            else:
+                stat['reporting_val'] += rep_conv
+
             if src == dst:
                 stat['val'] += to_decimal(inv['current_value'])
             elif dst == REPORTING_CURRENCY:
-                conv, st = cls._convert_cached(inv['current_value'], src, dst, fx_cache)
-                if conv is None:
+                if rep_conv is None:
                     stat['unconverted'] += 1
                 else:
-                    stat['val'] += conv
+                    stat['val'] += rep_conv
             else:
                 key = (src, dst)
                 if key not in pair_cache:
@@ -603,6 +654,13 @@ class AdminUserManagementService:
                 'closed_investment_count': st['closed'],
                 'current_valuation': str(quantize_currency(st['val'])),
                 'unconverted_holdings_count': st['unconverted'],
+                'reporting_currency': REPORTING_CURRENCY,
+                'reporting_valuation': (
+                    None
+                    if st['reporting_unconverted'] > 0
+                    else str(quantize_currency(st['reporting_val']))
+                ),
+                'reporting_unconverted_holdings_count': st['reporting_unconverted'],
             })
         return rows
 
@@ -618,23 +676,40 @@ class AdminUserManagementService:
 
     @classmethod
     def invalidate_user_sessions(cls, user_id: uuid.UUID) -> int:
-        """Invalidate all non-expired DB sessions belonging to `user_id`."""
+        """
+        Sweep non-expired DB sessions belonging to `user_id` in bounded chunks.
+        Note: primary cryptographic invalidation occurs atomically via `User.session_version`
+        inside `update_user_status`; this cleanup reclaims session rows with O(chunk) memory.
+        """
         target_str = str(user_id)
         now = timezone.now()
-        keys_to_delete: List[str] = []
-        for sess in Session.objects.using('default').filter(expire_date__gte=now).iterator(chunk_size=200):
+        deleted_total = 0
+        batch_keys: List[str] = []
+        session_qs = (
+            Session.objects.using('default')
+            .filter(expire_date__gte=now)
+            .only('session_key', 'session_data')
+            .iterator(chunk_size=200)
+        )
+        for sess in session_qs:
             try:
                 decoded = sess.get_decoded()
                 if str(decoded.get('_auth_user_id', '')) == target_str:
-                    keys_to_delete.append(sess.session_key)
+                    batch_keys.append(sess.session_key)
+                    if len(batch_keys) >= 200:
+                        deleted_count, _ = Session.objects.using('default').filter(
+                            session_key__in=batch_keys
+                        ).delete()
+                        deleted_total += deleted_count
+                        batch_keys.clear()
             except Exception:
                 continue
-        if not keys_to_delete:
-            return 0
-        deleted_count, _ = Session.objects.using('default').filter(
-            session_key__in=keys_to_delete
-        ).delete()
-        return deleted_count
+        if batch_keys:
+            deleted_count, _ = Session.objects.using('default').filter(
+                session_key__in=batch_keys
+            ).delete()
+            deleted_total += deleted_count
+        return deleted_total
 
     @classmethod
     def update_user_status(

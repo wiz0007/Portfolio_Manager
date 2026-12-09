@@ -36,6 +36,18 @@ _CREDENTIAL_VALUE_PATTERNS = (
 )
 
 
+_ALLOWED_READ_METADATA_KEYS = frozenset({
+    'surface',
+    'page',
+    'page_size',
+    'has_search',
+    'result_count',
+    'filter_count',
+    'ordering',
+    'category',
+})
+
+
 def _is_sensitive_key(key: Any) -> bool:
     key_norm = str(key).lower().replace('-', '_')
     return any(tok in key_norm for tok in _SENSITIVE_KEY_TOKENS)
@@ -130,7 +142,10 @@ class AdminAuditService:
         safe_meta = sanitize_audit_payload(metadata or {})
         if not isinstance(safe_meta, dict):
             safe_meta = {}
-        payload = {'surface': str(surface).strip(), **safe_meta}
+        allowlisted_meta = {
+            k: v for k, v in safe_meta.items() if k in _ALLOWED_READ_METADATA_KEYS
+        }
+        payload = {'surface': str(surface).strip(), **allowlisted_meta}
 
         with transaction.atomic(using='default'):
             entry = AdminAuditLog(

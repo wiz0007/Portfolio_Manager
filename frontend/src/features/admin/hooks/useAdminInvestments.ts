@@ -13,6 +13,8 @@ import {
   AdminInvestmentDetail,
   AdminInvestmentListItem,
   AdminInvestmentsQueryParams,
+  AdminInvestmentTransactionRecord,
+  AdminInvestmentValuationRecord,
   AdminMutationResponse,
 } from '../types/adminPortfolioAsset';
 import { PaginatedResponse } from '../types/adminUser';
@@ -40,6 +42,52 @@ export function useAdminInvestmentDetail(investmentId: string) {
     queryKey: ['adminInvestmentDetail', investmentId],
     queryFn: () => executeAdminQuery(queryClient, () => portfoliosAssetsApi.getInvestmentDetail(investmentId)),
     enabled: Boolean(investmentId),
+    staleTime: 15 * 1000,
+    gcTime: 60 * 1000,
+    retry: false,
+  });
+}
+
+export function useAdminInvestmentTransactions(
+  investmentId: string,
+  page: number,
+  pageSize: number,
+  enabled: boolean
+) {
+  const queryClient = useQueryClient();
+
+  return useQuery<PaginatedResponse<AdminInvestmentTransactionRecord>, ApiClientError | Error>({
+    queryKey: ['adminInvestmentTransactions', investmentId, page, pageSize],
+    queryFn: () =>
+      executeAdminQuery(queryClient, () =>
+        portfoliosAssetsApi.getInvestmentTransactions(investmentId, { page, page_size: pageSize })
+      ),
+    enabled: Boolean(investmentId) && enabled,
+    placeholderData: (previousData, previousQuery) =>
+      previousQuery?.state.status === 'error' ? undefined : previousData,
+    staleTime: 15 * 1000,
+    gcTime: 60 * 1000,
+    retry: false,
+  });
+}
+
+export function useAdminInvestmentValuations(
+  investmentId: string,
+  page: number,
+  pageSize: number,
+  enabled: boolean
+) {
+  const queryClient = useQueryClient();
+
+  return useQuery<PaginatedResponse<AdminInvestmentValuationRecord>, ApiClientError | Error>({
+    queryKey: ['adminInvestmentValuations', investmentId, page, pageSize],
+    queryFn: () =>
+      executeAdminQuery(queryClient, () =>
+        portfoliosAssetsApi.getInvestmentValuations(investmentId, { page, page_size: pageSize })
+      ),
+    enabled: Boolean(investmentId) && enabled,
+    placeholderData: (previousData, previousQuery) =>
+      previousQuery?.state.status === 'error' ? undefined : previousData,
     staleTime: 15 * 1000,
     gcTime: 60 * 1000,
     retry: false,
