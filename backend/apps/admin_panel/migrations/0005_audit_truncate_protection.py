@@ -9,7 +9,7 @@ def _add_truncate_protection(apps, schema_editor):
         CREATE OR REPLACE FUNCTION prevent_admin_audit_log_truncate()
         RETURNS trigger AS $$
         BEGIN
-            IF current_database() LIKE 'test_%'
+            IF starts_with(current_database(), 'test_')
                AND COALESCE(current_setting('portfoliomanager.allow_test_truncate', true), '') = 'on' THEN
                 RETURN NULL;
             END IF;
