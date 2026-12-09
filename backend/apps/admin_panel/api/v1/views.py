@@ -1,4 +1,4 @@
-"""Administrative API views (Sprint 1 & Sprint 2 User Management)."""
+"""Administrative API views (Sprints 1-3: Foundation, User Management, Portfolio & Asset Management)."""
 from django.core.exceptions import PermissionDenied as DjangoPermissionDenied
 from django.core.exceptions import ValidationError as DjangoValidationError
 from drf_spectacular.utils import extend_schema
@@ -9,7 +9,10 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.admin_panel.api.v1.serializers import (
+    AdminInvestmentCloseSerializer,
+    AdminInvestmentListItemSerializer,
     AdminMeSerializer,
+    AdminReasonActionSerializer,
     AdminUserAuditActivitySerializer,
     AdminUserInvestmentSerializer,
     AdminUserListItemSerializer,
@@ -18,8 +21,10 @@ from apps.admin_panel.api.v1.serializers import (
 from apps.admin_panel.models import AdminAuditLog
 from apps.admin_panel.permissions import IsAdminStaffUser
 from apps.admin_panel.services.audit_service import AdminAuditService
+from apps.admin_panel.services.portfolio_asset_service import AdminPortfolioAssetService
 from apps.admin_panel.services.user_management_service import AdminUserManagementService
 from apps.assets.models.investment import AssetCategory, Investment
+from apps.portfolios.models import Portfolio
 from apps.users.models import User
 from core.authentication import EnforcedSessionAuthentication
 
@@ -291,3 +296,314 @@ class AdminUserStatusUpdateView(AdminBaseAPIView):
             return Response({'detail': 'User not found.'}, status=status.HTTP_404_NOT_FOUND)
 
         return Response(result, status=status.HTTP_200_OK)
+
+
+def _resolve_model_or_error(queryset, raw_id: str, label: str):
+    try:
+        parsed = AdminUserManagementService.parse_uuid_or_raise(raw_id)
+    except DjangoValidationError as exc:
+        return None, Response({'detail': exc.messages[0]}, status=status.HTTP_400_BAD_REQUEST)
+
+    obj = queryset.filter(pk=parsed).first()
+    if obj is None:
+        return None, Response({'detail': f'{label} not found.'}, status=status.HTTP_404_NOT_FOUND)
+    return obj, None
+
+
+def _run_admin_mutation(fn, not_found_label: str) -> Response:
+    try:
+        result = fn()
+    except DjangoValidationError as exc:
+        raise DRFValidationError(exc.message_dict if hasattr(exc, 'message_dict') else exc.messages)
+    except DjangoPermissionDenied as exc:
+        return Response({'detail': str(exc)}, status=status.HTTP_403_FORBIDDEN)
+    except LookupError:
+        return Response({'detail': f'{not_found_label} not found.'}, status=status.HTTP_404_NOT_FOUND)
+    return Response(result, status=status.HTTP_200_OK)
+
+
+class AdminPortfolioListView(AdminBaseAPIView):
+    """Cross-customer paginated, searchable, filterable, globally sorted portfolio list."""
+
+    pagination_class = AdminStandardPagination
+
+    def get(self, request):
+        try:
+            qs = AdminPortfolioAssetService.get_portfolios_queryset(request.query_params)
+        except DjangoValidationError as exc:
+            raise DRFValidationError(exc.message_dict if hasattr(exc, 'message_dict') else exc.messages)
+
+        paginator = self.pagination_class()
+        page = paginator.paginate_queryset(qs, request, view=self)
+        AdminAuditService.log_read_access(
+            actor=request.user,
+            action='ADMIN_PORTFOLIO_LIST_VIEWED',
+            target_type='Portfolio',
+            target_id='COLLECTION',
+            surface='REACT_API',
+            metadata={
+                'page': request.query_params.get('page', '1'),
+                'has_search': bool((request.query_params.get('search') or '').strip()),
+                'result_count': len(page) if page is not None else 0,
+            },
+        )
+        rows = AdminPortfolioAssetService.serialize_portfolio_list_page(page)
+        return paginator.get_paginated_response(rows)
+
+
+class AdminPortfolioDetailView(AdminBaseAPIView):
+    """Return portfolio profile, financial summary, and category allocation."""
+
+    def get(self, request, portfolio_id: str):
+        portfolio, err = _resolve_model_or_error(
+            Portfolio.objects.using('default').select_related('user'),
+            portfolio_id,
+            'Portfolio',
+        )
+        if err is not None:
+            return err
+
+        AdminAuditService.log_read_access(
+            actor=request.user,
+            action='ADMIN_PORTFOLIO_DETAIL_VIEWED',
+            target_type='Portfolio',
+            target_id=str(portfolio.id),
+            surface='REACT_API',
+        )
+        payload = AdminPortfolioAssetService.get_portfolio_detail_payload(portfolio)
+        return Response(payload, status=status.HTTP_200_OK)
+
+
+class AdminPortfolioInvestmentsView(AdminBaseAPIView):
+    """Return paginated investments belonging to a specific portfolio."""
+
+    pagination_class = AdminStandardPagination
+
+    def get(self, request, portfolio_id: str):
+        portfolio, err = _resolve_model_or_error(
+            Portfolio.objects.using('default').select_related('user'),
+            portfolio_id,
+            'Portfolio',
+        )
+        if err is not None:
+            return err
+
+        try:
+            qs = AdminPortfolioAssetService.get_investments_queryset(
+                request.query_params,
+                fixed_portfolio=portfolio,
+            )
+        except DjangoValidationError as exc:
+            raise DRFValidationError(exc.message_dict if hasattr(exc, 'message_dict') else exc.messages)
+
+        paginator = self.pagination_class()
+        page = paginator.paginate_queryset(qs, request, view=self)
+        AdminAuditService.log_read_access(
+            actor=request.user,
+            action='ADMIN_PORTFOLIO_INVESTMENTS_VIEWED',
+            target_type='Portfolio',
+            target_id=str(portfolio.id),
+            surface='REACT_API',
+            metadata={'page': request.query_params.get('page', '1')},
+        )
+        serializer = AdminInvestmentListItemSerializer(page, many=True)
+        return paginator.get_paginated_response(serializer.data)
+
+
+class AdminPortfolioArchiveView(AdminBaseAPIView):
+    """Controlled administrative portfolio archival preserving all financial history."""
+
+    def post(self, request, portfolio_id: str):
+        portfolio, err = _resolve_model_or_error(
+            Portfolio.objects.using('default'),
+            portfolio_id,
+            'Portfolio',
+        )
+        if err is not None:
+            return err
+
+        serializer = AdminReasonActionSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        return _run_admin_mutation(
+            lambda: AdminPortfolioAssetService.archive_portfolio(
+                actor=request.user,
+                portfolio_id=portfolio.id,
+                reason=serializer.validated_data['reason'],
+            ),
+            'Portfolio',
+        )
+
+
+class AdminPortfolioRestoreView(AdminBaseAPIView):
+    """Controlled administrative restoration of an archived portfolio."""
+
+    def post(self, request, portfolio_id: str):
+        portfolio, err = _resolve_model_or_error(
+            Portfolio.objects.using('default'),
+            portfolio_id,
+            'Portfolio',
+        )
+        if err is not None:
+            return err
+
+        serializer = AdminReasonActionSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        return _run_admin_mutation(
+            lambda: AdminPortfolioAssetService.restore_portfolio(
+                actor=request.user,
+                portfolio_id=portfolio.id,
+                reason=serializer.validated_data['reason'],
+            ),
+            'Portfolio',
+        )
+
+
+class AdminInvestmentListView(AdminBaseAPIView):
+    """Central cross-customer, DB-paginated administrative investment listing."""
+
+    pagination_class = AdminStandardPagination
+
+    def get(self, request):
+        try:
+            qs = AdminPortfolioAssetService.get_investments_queryset(request.query_params)
+        except DjangoValidationError as exc:
+            raise DRFValidationError(exc.message_dict if hasattr(exc, 'message_dict') else exc.messages)
+
+        paginator = self.pagination_class()
+        page = paginator.paginate_queryset(qs, request, view=self)
+        AdminAuditService.log_read_access(
+            actor=request.user,
+            action='ADMIN_INVESTMENT_LIST_VIEWED',
+            target_type='Investment',
+            target_id='COLLECTION',
+            surface='REACT_API',
+            metadata={
+                'page': request.query_params.get('page', '1'),
+                'has_search': bool((request.query_params.get('search') or '').strip()),
+                'result_count': len(page) if page is not None else 0,
+            },
+        )
+        serializer = AdminInvestmentListItemSerializer(page, many=True)
+        return paginator.get_paginated_response(serializer.data)
+
+
+class AdminInvestmentDetailView(AdminBaseAPIView):
+    """Return investment general info, financial summary, lifecycle, masked details, and history."""
+
+    def get(self, request, investment_id: str):
+        inv, err = _resolve_model_or_error(
+            Investment.objects.using('default').select_related(
+                'user',
+                'portfolio',
+                'instrument',
+                'cash_detail',
+                'deposit_detail',
+                'bond_detail',
+                'equity_detail',
+                'mutual_fund_detail',
+                'gold_detail',
+                'real_estate_detail',
+                'crypto_detail',
+            ),
+            investment_id,
+            'Investment',
+        )
+        if err is not None:
+            return err
+
+        AdminAuditService.log_read_access(
+            actor=request.user,
+            action='ADMIN_INVESTMENT_DETAIL_VIEWED',
+            target_type='Investment',
+            target_id=str(inv.id),
+            surface='REACT_API',
+        )
+        payload = AdminPortfolioAssetService.get_investment_detail_payload(inv)
+        return Response(payload, status=status.HTTP_200_OK)
+
+
+class AdminInvestmentCloseView(AdminBaseAPIView):
+    """Controlled transactional investment closure with date & reason validation."""
+
+    def post(self, request, investment_id: str):
+        inv, err = _resolve_model_or_error(Investment.objects.using('default'), investment_id, 'Investment')
+        if err is not None:
+            return err
+
+        serializer = AdminInvestmentCloseSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        return _run_admin_mutation(
+            lambda: AdminPortfolioAssetService.close_investment(
+                actor=request.user,
+                investment_id=inv.id,
+                closed_date=serializer.validated_data['closed_date'],
+                reason=serializer.validated_data['reason'],
+            ),
+            'Investment',
+        )
+
+
+class AdminInvestmentReopenView(AdminBaseAPIView):
+    """Controlled administrative reopening of a closed investment."""
+
+    def post(self, request, investment_id: str):
+        inv, err = _resolve_model_or_error(Investment.objects.using('default'), investment_id, 'Investment')
+        if err is not None:
+            return err
+
+        serializer = AdminReasonActionSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        return _run_admin_mutation(
+            lambda: AdminPortfolioAssetService.reopen_investment(
+                actor=request.user,
+                investment_id=inv.id,
+                reason=serializer.validated_data['reason'],
+            ),
+            'Investment',
+        )
+
+
+class AdminInvestmentHideView(AdminBaseAPIView):
+    """Hide investment from customer interface without altering lifecycle or financial history."""
+
+    def post(self, request, investment_id: str):
+        inv, err = _resolve_model_or_error(Investment.objects.using('default'), investment_id, 'Investment')
+        if err is not None:
+            return err
+
+        serializer = AdminReasonActionSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        return _run_admin_mutation(
+            lambda: AdminPortfolioAssetService.hide_investment(
+                actor=request.user,
+                investment_id=inv.id,
+                reason=serializer.validated_data['reason'],
+            ),
+            'Investment',
+        )
+
+
+class AdminInvestmentRestoreVisibilityView(AdminBaseAPIView):
+    """Restore customer visibility of an investment without altering lifecycle status."""
+
+    def post(self, request, investment_id: str):
+        inv, err = _resolve_model_or_error(Investment.objects.using('default'), investment_id, 'Investment')
+        if err is not None:
+            return err
+
+        serializer = AdminReasonActionSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        return _run_admin_mutation(
+            lambda: AdminPortfolioAssetService.restore_investment_visibility(
+                actor=request.user,
+                investment_id=inv.id,
+                reason=serializer.validated_data['reason'],
+            ),
+            'Investment',
+        )

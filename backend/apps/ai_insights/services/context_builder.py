@@ -55,7 +55,9 @@ class AIContextBuilder:
         inv_ids = [h['investment_id'] for h in top_holdings_raw]
         inv_map = {
             str(inv.id): inv
-            for inv in Investment.objects.filter(id__in=inv_ids).only('id', 'display_name', 'category', 'asset_type')
+            for inv in Investment.objects.filter(id__in=inv_ids, is_visible=True).only(
+                'id', 'display_name', 'category', 'asset_type'
+            )
         }
 
         bounded_holdings: List[Dict[str, Any]] = []

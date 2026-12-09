@@ -52,10 +52,11 @@ class InvestmentAdmin(ReadOnlyFinancialAdminMixin, admin.ModelAdmin):
         'initial_value',
         'current_value',
         'is_active',
+        'is_visible',
         'created_at',
     )
     search_fields = ('display_name', 'user__email', 'portfolio__name', 'asset_type', 'id')
-    list_filter = ('category', 'asset_type', 'currency', 'is_active', 'valuation_method', 'created_at')
+    list_filter = ('category', 'asset_type', 'currency', 'is_active', 'is_visible', 'valuation_method', 'created_at')
     ordering = ('-created_at',)
     # Explicitly limit select_related to operational DB relations; never join across DB boundaries.
     list_select_related = ('user', 'portfolio')
@@ -74,6 +75,10 @@ class InvestmentAdmin(ReadOnlyFinancialAdminMixin, admin.ModelAdmin):
                     'category',
                     'asset_type',
                     'is_active',
+                    'is_visible',
+                    'acquisition_date',
+                    'closed_date',
+                    'closure_reason',
                 )
             },
         ),

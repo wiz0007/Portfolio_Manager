@@ -38,7 +38,7 @@ class InvestmentPerformanceView(APIView):
         tags=["Analytics"],
     )
     def get(self, request, pk):
-        investment = get_object_or_404(Investment, id=pk, user=request.user)
+        investment = get_object_or_404(Investment, id=pk, user=request.user, is_visible=True)
 
         filter_serializer = DateRangeFilterSerializer(data=request.query_params)
         filter_serializer.is_valid(raise_exception=True)

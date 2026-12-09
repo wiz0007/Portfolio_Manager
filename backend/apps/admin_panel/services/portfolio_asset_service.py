@@ -1,0 +1,926 @@
+"""
+Administrative portfolio & asset management service (Sprint 3).
+
+Provides DB-paginated, globally SQL-sorted portfolio & investment queries,
+FX-normalized summaries with unconverted currency disclosure, normalized
+acquisition-date resolution, audited portfolio archival/restoration, and
+atomic investment lifecycle & visibility operations.
+"""
+import uuid
+from datetime import date
+from decimal import Decimal
+from typing import Any, Dict, Iterable, List, Optional
+
+from django.core.exceptions import ValidationError
+from django.db import transaction
+from django.db.models import (
+    Case,
+    Count,
+    DecimalField,
+    F,
+    IntegerField,
+    OuterRef,
+    Q,
+    QuerySet,
+    Subquery,
+    Sum,
+    Value,
+    When,
+)
+from django.db.models.functions import Coalesce
+from django.utils import timezone
+
+from apps.admin_panel.models import MAX_AUDIT_REASON_LENGTH
+from apps.admin_panel.services.asset_detail_mapper import (
+    extract_investment_details_and_date,
+    resolve_acquisition_date,
+)
+from apps.admin_panel.services.audit_service import AdminAuditService, sanitize_text_value
+from apps.admin_panel.services.authorization_service import AdminAuthorizationService
+from apps.admin_panel.services.user_management_service import (
+    MARKET_TZ,
+    REPORTING_CURRENCY,
+    AdminUserManagementService,
+)
+from apps.analytics.services.financial_math import quantize_currency, to_decimal
+from apps.analytics.services.fx_service import FXConversionService
+from apps.assets.models.investment import AssetCategory, Investment, ValuationMethod
+from apps.assets.models.transactions import InvestmentTransaction
+from apps.assets.models.valuations import InvestmentValuation
+from apps.portfolios.models import Portfolio
+from apps.portfolios.models.portfolio import SUPPORTED_CURRENCIES
+from apps.users.models import User
+
+ALLOWED_ADMIN_PORTFOLIO_ORDERINGS = {
+    'created_at',
+    '-created_at',
+    'updated_at',
+    '-updated_at',
+    'name',
+    '-name',
+    'current_valuation',
+    '-current_valuation',
+    'investment_count',
+    '-investment_count',
+}
+
+ALLOWED_ADMIN_INVESTMENT_ORDERINGS = {
+    'created_at',
+    '-created_at',
+    'updated_at',
+    '-updated_at',
+    'current_value',
+    '-current_value',
+    'acquisition_date',
+    '-acquisition_date',
+}
+
+
+def _parse_bool_param(raw: Any, field_name: str, true_aliases=('true', '1', 'active', 'visible'), false_aliases=('false', '0', 'closed', 'hidden', 'archived')) -> Optional[bool]:
+    if raw is None or raw == '':
+        return None
+    if isinstance(raw, bool):
+        return raw
+    norm = str(raw).strip().lower()
+    if norm in true_aliases:
+        return True
+    if norm in false_aliases:
+        return False
+    raise ValidationError({field_name: f"Invalid filter value '{raw}'."})
+
+
+class AdminPortfolioAssetService:
+    """Queries and mutates administrative portfolio & investment views safely."""
+
+    @classmethod
+    def _build_portfolio_fx_valuation_expr(cls, portfolio_qs: QuerySet[Portfolio]):
+        """Build a SQL Subquery expression converting active holdings into each portfolio's base_currency."""
+        eff_date = timezone.now().astimezone(MARKET_TZ).date()
+        pairs = list(
+            Investment.objects.using('default')
+            .filter(
+                portfolio_id__in=portfolio_qs.order_by().values('id'),
+                is_active=True,
+                current_value__isnull=False,
+            )
+            .values_list('currency', 'portfolio__base_currency')
+            .distinct()
+        )
+        whens = []
+        for raw_src, raw_dst in pairs:
+            dst = (raw_dst or REPORTING_CURRENCY).upper().strip()
+            src = (raw_src or dst).upper().strip()
+            if src == dst:
+                rate, st = Decimal('1.000000'), 'SAME_CURRENCY'
+            else:
+                rate, st = FXConversionService.get_rate(src, dst, eff_date, max_staleness_days=365)
+            if rate is not None and st != 'MISSING':
+                whens.append(
+                    When(
+                        currency=raw_src,
+                        portfolio__base_currency=raw_dst,
+                        then=F('current_value') * Value(rate, output_field=DecimalField(max_digits=20, decimal_places=6)),
+                    )
+                )
+
+        if not whens:
+            return Value(Decimal('0.00'), output_field=DecimalField(max_digits=20, decimal_places=4))
+
+        converted_expr = Case(
+            *whens,
+            default=Value(Decimal('0.00'), output_field=DecimalField(max_digits=20, decimal_places=4)),
+            output_field=DecimalField(max_digits=20, decimal_places=4),
+        )
+        val_sq = Subquery(
+            Investment.objects.using('default')
+            .filter(portfolio_id=OuterRef('pk'), is_active=True, current_value__isnull=False)
+            .order_by()
+            .values('portfolio_id')
+            .annotate(total=Sum(converted_expr))
+            .values('total')[:1],
+            output_field=DecimalField(max_digits=20, decimal_places=4),
+        )
+        return Coalesce(
+            val_sq,
+            Value(Decimal('0.00'), output_field=DecimalField(max_digits=20, decimal_places=4)),
+            output_field=DecimalField(max_digits=20, decimal_places=4),
+        )
+
+    @classmethod
+    def _annotate_portfolio_counts(cls, qs: QuerySet[Portfolio]) -> QuerySet[Portfolio]:
+        total_sq = Subquery(
+            Investment.objects.using('default')
+            .filter(portfolio_id=OuterRef('pk'))
+            .order_by()
+            .values('portfolio_id')
+            .annotate(c=Count('id'))
+            .values('c')[:1],
+            output_field=IntegerField(),
+        )
+        active_sq = Subquery(
+            Investment.objects.using('default')
+            .filter(portfolio_id=OuterRef('pk'), is_active=True)
+            .order_by()
+            .values('portfolio_id')
+            .annotate(c=Count('id'))
+            .values('c')[:1],
+            output_field=IntegerField(),
+        )
+        closed_sq = Subquery(
+            Investment.objects.using('default')
+            .filter(portfolio_id=OuterRef('pk'), is_active=False)
+            .order_by()
+            .values('portfolio_id')
+            .annotate(c=Count('id'))
+            .values('c')[:1],
+            output_field=IntegerField(),
+        )
+        hidden_sq = Subquery(
+            Investment.objects.using('default')
+            .filter(portfolio_id=OuterRef('pk'), is_visible=False)
+            .order_by()
+            .values('portfolio_id')
+            .annotate(c=Count('id'))
+            .values('c')[:1],
+            output_field=IntegerField(),
+        )
+        return qs.annotate(
+            total_investment_count=Coalesce(total_sq, Value(0), output_field=IntegerField()),
+            active_investment_count=Coalesce(active_sq, Value(0), output_field=IntegerField()),
+            closed_investment_count=Coalesce(closed_sq, Value(0), output_field=IntegerField()),
+            hidden_investment_count=Coalesce(hidden_sq, Value(0), output_field=IntegerField()),
+        )
+
+    @classmethod
+    def get_portfolios_queryset(cls, params: Dict[str, Any]) -> QuerySet[Portfolio]:
+        qs = Portfolio.objects.using('default').select_related('user')
+
+        search = AdminUserManagementService.validate_search_term(params.get('search'))
+        if search:
+            norm = search.lower()
+            qs = qs.filter(
+                Q(name__icontains=search)
+                | Q(user__full_name__icontains=search)
+                | Q(user__email__icontains=norm)
+            )
+
+        customer_id = (params.get('customer_id') or params.get('user_id') or '').strip()
+        if customer_id:
+            parsed_uid = AdminUserManagementService.parse_uuid_or_raise(customer_id)
+            qs = qs.filter(user_id=parsed_uid)
+
+        status_filter = (params.get('status') or '').strip().lower()
+        if status_filter:
+            if status_filter == 'active':
+                qs = qs.filter(is_archived=False)
+            elif status_filter == 'archived':
+                qs = qs.filter(is_archived=True)
+            else:
+                raise ValidationError({'status': "Unsupported portfolio status. Use 'active' or 'archived'."})
+
+        is_archived_raw = params.get('is_archived')
+        if is_archived_raw not in (None, ''):
+            is_arch = _parse_bool_param(is_archived_raw, 'is_archived', ('true', '1', 'archived'), ('false', '0', 'active'))
+            qs = qs.filter(is_archived=is_arch)
+
+        currency = (params.get('currency') or params.get('base_currency') or '').strip().upper()
+        if currency:
+            if currency not in SUPPORTED_CURRENCIES:
+                raise ValidationError({'currency': f"Unsupported currency '{currency}'."})
+            qs = qs.filter(base_currency=currency)
+
+        ordering = (params.get('ordering') or '-created_at').strip()
+        if ordering not in ALLOWED_ADMIN_PORTFOLIO_ORDERINGS:
+            raise ValidationError({'ordering': f"Unsupported portfolio ordering '{ordering}'."})
+
+        qs = cls._annotate_portfolio_counts(qs)
+        if ordering in ('current_valuation', '-current_valuation'):
+            qs = qs.annotate(computed_valuation=cls._build_portfolio_fx_valuation_expr(qs))
+            sql_order = '-computed_valuation' if ordering.startswith('-') else 'computed_valuation'
+            return qs.order_by(sql_order, 'id')
+
+        if ordering in ('investment_count', '-investment_count'):
+            sql_order = '-total_investment_count' if ordering.startswith('-') else 'total_investment_count'
+            return qs.order_by(sql_order, 'id')
+
+        return qs.order_by(ordering, 'id')
+
+    @classmethod
+    def serialize_portfolio_list_page(cls, portfolios: Iterable[Portfolio]) -> List[Dict[str, Any]]:
+        portfolio_list = list(portfolios)
+        if not portfolio_list:
+            return []
+
+        base_rows = AdminUserManagementService.serialize_portfolio_page(portfolio_list)
+        by_pid = {row['id']: row for row in base_rows}
+
+        hidden_counts = {
+            str(row['portfolio_id']): row['c']
+            for row in Investment.objects.using('default')
+            .filter(portfolio_id__in=[p.id for p in portfolio_list], is_visible=False)
+            .values('portfolio_id')
+            .annotate(c=Count('id'))
+        }
+
+        enriched: List[Dict[str, Any]] = []
+        for p in portfolio_list:
+            pid = str(p.id)
+            row = by_pid[pid]
+            owner = getattr(p, 'user', None)
+            enriched.append({
+                'id': pid,
+                'name': p.name,
+                'base_currency': p.base_currency,
+                'is_archived': p.is_archived,
+                'customer': {
+                    'id': str(owner.id) if owner else None,
+                    'full_name': owner.full_name if owner else '',
+                    'email': owner.email if owner else '',
+                    'is_active': owner.is_active if owner else False,
+                },
+                'total_investment_count': getattr(p, 'total_investment_count', row['total_investment_count']),
+                'active_investment_count': getattr(p, 'active_investment_count', row['active_investment_count']),
+                'closed_investment_count': getattr(p, 'closed_investment_count', row['closed_investment_count']),
+                'hidden_investment_count': getattr(p, 'hidden_investment_count', hidden_counts.get(pid, 0)),
+                'current_valuation': row['current_valuation'],
+                'unconverted_holdings_count': row['unconverted_holdings_count'],
+                'created_at': p.created_at.isoformat() if p.created_at else None,
+                'updated_at': p.updated_at.isoformat() if p.updated_at else None,
+            })
+        return enriched
+
+    @classmethod
+    def get_portfolio_detail_payload(cls, portfolio: Portfolio) -> Dict[str, Any]:
+        eff_date = timezone.now().astimezone(MARKET_TZ).date()
+        dst = (portfolio.base_currency or REPORTING_CURRENCY).upper()
+        inv_rows = list(
+            Investment.objects.using('default')
+            .filter(portfolio=portfolio)
+            .values('category', 'currency', 'is_active', 'is_visible', 'current_value')
+        )
+
+        pair_cache: Dict[str, Any] = {dst: (Decimal('1.000000'), 'SAME_CURRENCY')}
+        for row in inv_rows:
+            src = (row['currency'] or dst).upper()
+            if src not in pair_cache:
+                pair_cache[src] = FXConversionService.get_rate(src, dst, eff_date, max_staleness_days=365)
+
+        total_count = len(inv_rows)
+        active_count = 0
+        closed_count = 0
+        visible_count = 0
+        hidden_count = 0
+        active_val = Decimal('0.00')
+        closed_val = Decimal('0.00')
+        unconverted_count = 0
+        missing_val_count = 0
+        missing_fx_currencies = set()
+        cat_totals: Dict[str, Decimal] = {}
+        unconverted_by_currency: Dict[str, Dict[str, Any]] = {}
+
+        for row in inv_rows:
+            if row['is_visible']:
+                visible_count += 1
+            else:
+                hidden_count += 1
+
+            is_act = bool(row['is_active'])
+            if is_act:
+                active_count += 1
+            else:
+                closed_count += 1
+
+            raw_val = row['current_value']
+            if raw_val is None:
+                if is_act:
+                    missing_val_count += 1
+                continue
+
+            dec_val = to_decimal(raw_val)
+            src = (row['currency'] or dst).upper()
+            rate, fx_status = pair_cache.get(src, (None, 'MISSING'))
+            if rate is None or fx_status == 'MISSING':
+                unconverted_count += 1
+                missing_fx_currencies.add(src)
+                bucket = unconverted_by_currency.setdefault(
+                    src,
+                    {
+                        'currency': src,
+                        'active_amount': Decimal('0.00'),
+                        'closed_amount': Decimal('0.00'),
+                        'total_amount': Decimal('0.00'),
+                        'holdings_count': 0,
+                    },
+                )
+                bucket['holdings_count'] += 1
+                bucket['total_amount'] += dec_val
+                if is_act:
+                    bucket['active_amount'] += dec_val
+                else:
+                    bucket['closed_amount'] += dec_val
+                continue
+
+            conv = dec_val * rate
+            if is_act:
+                active_val += conv
+                cat = row['category']
+                cat_totals[cat] = cat_totals.get(cat, Decimal('0.00')) + conv
+            else:
+                closed_val += conv
+
+        total_val = active_val + closed_val
+        cat_labels = dict(AssetCategory.choices)
+        category_allocation = []
+        for cat_key, cat_val in sorted(cat_totals.items(), key=lambda kv: kv[1], reverse=True):
+            pct = (
+                ((cat_val / active_val) * Decimal('100')).quantize(Decimal('0.01'))
+                if active_val > 0
+                else Decimal('0.00')
+            )
+            category_allocation.append({
+                'category': cat_key,
+                'label': cat_labels.get(cat_key, cat_key.replace('_', ' ').title()),
+                'market_value': str(quantize_currency(cat_val)),
+                'percentage': str(pct),
+            })
+
+        if total_count == 0:
+            valuation_status = 'NO_HOLDINGS'
+        elif unconverted_count > 0:
+            valuation_status = 'PARTIAL_FX'
+        elif missing_val_count > 0:
+            valuation_status = 'PARTIAL_VALUATION'
+        else:
+            valuation_status = 'COMPLETE'
+
+        unconverted_list = [
+            {
+                'currency': entry['currency'],
+                'active_amount': str(quantize_currency(entry['active_amount'])),
+                'closed_amount': str(quantize_currency(entry['closed_amount'])),
+                'total_amount': str(quantize_currency(entry['total_amount'])),
+                'holdings_count': entry['holdings_count'],
+            }
+            for entry in sorted(unconverted_by_currency.values(), key=lambda x: x['currency'])
+        ]
+
+        owner = portfolio.user
+        return {
+            'id': str(portfolio.id),
+            'name': portfolio.name,
+            'description': portfolio.description,
+            'base_currency': dst,
+            'is_archived': portfolio.is_archived,
+            'created_at': portfolio.created_at.isoformat() if portfolio.created_at else None,
+            'updated_at': portfolio.updated_at.isoformat() if portfolio.updated_at else None,
+            'owner': {
+                'id': str(owner.id),
+                'full_name': owner.full_name,
+                'email': owner.email,
+                'is_active': owner.is_active,
+                'is_demo': owner.is_demo,
+            },
+            'financial_summary': {
+                'total_current_valuation': str(quantize_currency(total_val)),
+                'active_valuation': str(quantize_currency(active_val)),
+                'closed_valuation': str(quantize_currency(closed_val)),
+                'valuation_currency': dst,
+                'valuation_status': valuation_status,
+                'total_investments': total_count,
+                'active_investments': active_count,
+                'closed_investments': closed_count,
+                'visible_investments': visible_count,
+                'hidden_investments': hidden_count,
+                'unconverted_holdings_count': unconverted_count,
+                'missing_fx_currencies': sorted(missing_fx_currencies),
+                'missing_valuation_count': missing_val_count,
+                'unconverted_currency_totals': unconverted_list,
+            },
+            'category_allocation': category_allocation,
+        }
+
+    @classmethod
+    def _set_portfolio_archived(
+        cls,
+        *,
+        actor: User,
+        portfolio_id: uuid.UUID,
+        archive: bool,
+        reason: str,
+    ) -> Dict[str, Any]:
+        clean_reason = sanitize_text_value(reason, max_length=MAX_AUDIT_REASON_LENGTH)
+        if not clean_reason:
+            raise ValidationError({'reason': 'A valid administrative reason is required.'})
+
+        with transaction.atomic(using='default'):
+            locked_actor = User.objects.using('default').select_for_update().get(pk=actor.pk)
+            AdminAuthorizationService.require_authorized_admin(locked_actor)
+
+            portfolio = (
+                Portfolio.objects.using('default')
+                .select_for_update()
+                .filter(pk=portfolio_id)
+                .first()
+            )
+            if portfolio is None:
+                raise LookupError('Portfolio not found.')
+
+            if archive and portfolio.is_archived:
+                raise ValidationError({'is_archived': 'Portfolio is already archived.'})
+            if not archive and not portfolio.is_archived:
+                raise ValidationError({'is_archived': 'Portfolio is already active.'})
+
+            previous_state = portfolio.is_archived
+            portfolio.is_archived = archive
+            portfolio.save(using='default', update_fields=['is_archived', 'updated_at'])
+
+            action = 'PORTFOLIO_ARCHIVED' if archive else 'PORTFOLIO_RESTORED'
+            audit = AdminAuditService.log_action(
+                actor=locked_actor,
+                action=action,
+                target_type='Portfolio',
+                target_id=str(portfolio.id),
+                changes={
+                    'is_archived': {
+                        'before': previous_state,
+                        'after': archive,
+                    }
+                },
+                reason=clean_reason,
+            )
+
+        return {
+            'id': str(portfolio.id),
+            'name': portfolio.name,
+            'is_archived': portfolio.is_archived,
+            'audit_id': str(audit.id),
+            'message': f"Portfolio {'archived' if archive else 'restored'} successfully.",
+        }
+
+    @classmethod
+    def archive_portfolio(cls, *, actor: User, portfolio_id: uuid.UUID, reason: str) -> Dict[str, Any]:
+        return cls._set_portfolio_archived(actor=actor, portfolio_id=portfolio_id, archive=True, reason=reason)
+
+    @classmethod
+    def restore_portfolio(cls, *, actor: User, portfolio_id: uuid.UUID, reason: str) -> Dict[str, Any]:
+        return cls._set_portfolio_archived(actor=actor, portfolio_id=portfolio_id, archive=False, reason=reason)
+
+    @classmethod
+    def get_investments_queryset(
+        cls,
+        params: Dict[str, Any],
+        *,
+        fixed_portfolio: Optional[Portfolio] = None,
+    ) -> QuerySet[Investment]:
+        qs = Investment.objects.using('default').select_related(
+            'user',
+            'portfolio',
+            'instrument',
+            'cash_detail',
+            'deposit_detail',
+            'bond_detail',
+            'equity_detail',
+            'mutual_fund_detail',
+            'gold_detail',
+            'real_estate_detail',
+            'crypto_detail',
+        )
+
+        if fixed_portfolio is not None:
+            qs = qs.filter(portfolio=fixed_portfolio)
+        else:
+            portfolio_id = (params.get('portfolio_id') or '').strip()
+            if portfolio_id:
+                parsed_pid = AdminUserManagementService.parse_uuid_or_raise(portfolio_id)
+                qs = qs.filter(portfolio_id=parsed_pid)
+
+        customer_id = (params.get('customer_id') or params.get('user_id') or '').strip()
+        if customer_id:
+            parsed_uid = AdminUserManagementService.parse_uuid_or_raise(customer_id)
+            qs = qs.filter(user_id=parsed_uid)
+
+        category = (params.get('category') or '').strip()
+        if category:
+            if category not in AssetCategory.values:
+                raise ValidationError({'category': f"Unsupported asset category '{category}'."})
+            qs = qs.filter(category=category)
+
+        is_active_raw = params.get('is_active') if params.get('is_active') not in (None, '') else params.get('lifecycle_status')
+        if is_active_raw not in (None, ''):
+            is_act = _parse_bool_param(is_active_raw, 'is_active', ('true', '1', 'active'), ('false', '0', 'closed'))
+            qs = qs.filter(is_active=is_act)
+
+        is_visible_raw = params.get('is_visible') if params.get('is_visible') not in (None, '') else params.get('visibility')
+        if is_visible_raw not in (None, ''):
+            is_vis = _parse_bool_param(is_visible_raw, 'is_visible', ('true', '1', 'visible'), ('false', '0', 'hidden'))
+            qs = qs.filter(is_visible=is_vis)
+
+        valuation_method = (params.get('valuation_method') or '').strip().upper()
+        if valuation_method:
+            if valuation_method not in ValuationMethod.values:
+                raise ValidationError({'valuation_method': f"Unsupported valuation method '{valuation_method}'."})
+            qs = qs.filter(valuation_method=valuation_method)
+
+        currency = (params.get('currency') or '').strip().upper()
+        if currency:
+            if currency not in SUPPORTED_CURRENCIES:
+                raise ValidationError({'currency': f"Unsupported currency '{currency}'."})
+            qs = qs.filter(currency=currency)
+
+        search = AdminUserManagementService.validate_search_term(params.get('search'))
+        if search:
+            norm = search.lower()
+            qs = qs.filter(
+                Q(display_name__icontains=search)
+                | Q(user__full_name__icontains=search)
+                | Q(user__email__icontains=norm)
+                | Q(portfolio__name__icontains=search)
+            )
+
+        ordering = (params.get('ordering') or '-created_at').strip()
+        if ordering not in ALLOWED_ADMIN_INVESTMENT_ORDERINGS:
+            raise ValidationError({'ordering': f"Unsupported investment ordering '{ordering}'."})
+
+        if ordering in ('acquisition_date', '-acquisition_date'):
+            qs = qs.annotate(
+                effective_acquisition_date=Coalesce(
+                    'acquisition_date',
+                    'real_estate_detail__acquisition_date',
+                    'deposit_detail__start_date',
+                    'bond_detail__purchase_date',
+                    'equity_detail__purchase_date',
+                    'mutual_fund_detail__purchase_date',
+                    'gold_detail__purchase_date',
+                    'crypto_detail__purchase_date',
+                    'cash_detail__balance_date',
+                )
+            )
+            expr = (
+                F('effective_acquisition_date').desc(nulls_last=True)
+                if ordering.startswith('-')
+                else F('effective_acquisition_date').asc(nulls_last=True)
+            )
+            return qs.order_by(expr, 'id')
+
+        return qs.order_by(ordering, 'id')
+
+    @classmethod
+    def get_investment_detail_payload(cls, inv: Investment) -> Dict[str, Any]:
+        acq_date, details = extract_investment_details_and_date(inv)
+        serialized_details = {
+            k: (v.isoformat() if hasattr(v, 'isoformat') else v)
+            for k, v in details.items()
+        }
+
+        latest_val = (
+            InvestmentValuation.objects.using('default')
+            .filter(investment=inv)
+            .order_by('-valuation_date', '-created_at')
+            .first()
+        )
+        valuations_qs = (
+            InvestmentValuation.objects.using('default')
+            .filter(investment=inv)
+            .select_related('created_by')
+            .order_by('-valuation_date', '-created_at')
+        )
+        transactions_qs = (
+            InvestmentTransaction.objects.using('default')
+            .filter(investment=inv)
+            .order_by('-transaction_date', '-created_at')
+        )
+        valuation_count = valuations_qs.count()
+        transaction_count = transactions_qs.count()
+
+        valuations_data = [
+            {
+                'id': str(v.id),
+                'valuation_date': v.valuation_date.isoformat() if v.valuation_date else None,
+                'amount': str(v.amount),
+                'currency': v.currency,
+                'valuation_method': v.valuation_method,
+                'source': v.source,
+                'notes': v.notes,
+                'created_at': v.created_at.isoformat() if v.created_at else None,
+            }
+            for v in valuations_qs[:50]
+        ]
+
+        transactions_data = [
+            {
+                'id': str(tx.id),
+                'transaction_type': tx.transaction_type,
+                'transaction_date': tx.transaction_date.isoformat() if tx.transaction_date else None,
+                'units': str(tx.units) if tx.units is not None else None,
+                'price_per_unit': str(tx.price_per_unit) if tx.price_per_unit is not None else None,
+                'amount': str(tx.amount),
+                'gross_amount': str(tx.gross_amount) if tx.gross_amount is not None else None,
+                'fees': str(tx.fees),
+                'taxes': str(tx.taxes),
+                'currency': tx.currency,
+                'notes': tx.notes,
+                'reversal_of_id': str(tx.reversal_of_id) if tx.reversal_of_id else None,
+                'created_at': tx.created_at.isoformat() if tx.created_at else None,
+            }
+            for tx in transactions_qs[:50]
+        ]
+
+        is_consistent = (
+            (inv.is_active and inv.closed_date is None and not inv.closure_reason)
+            or (not inv.is_active and inv.closed_date is not None and bool(inv.closure_reason))
+        )
+
+        owner = inv.user
+        portfolio = inv.portfolio
+        instrument_summary = None
+        if inv.instrument_id:
+            try:
+                inst = inv.instrument
+                if inst:
+                    instrument_summary = f"{inst.symbol} - {inst.name} ({inst.asset_class})"
+            except Exception:
+                instrument_summary = f"Instrument ({inv.instrument_id})"
+
+        return {
+            'id': str(inv.id),
+            'display_name': inv.display_name,
+            'category': inv.category,
+            'asset_type': inv.asset_type,
+            'currency': inv.currency,
+            'notes': inv.notes,
+            'valuation_method': inv.valuation_method,
+            'initial_value': str(inv.initial_value) if inv.initial_value is not None else None,
+            'current_value': str(inv.current_value) if inv.current_value is not None else None,
+            'is_active': inv.is_active,
+            'is_visible': inv.is_visible,
+            'acquisition_date': acq_date.isoformat() if acq_date else None,
+            'closed_date': inv.closed_date.isoformat() if inv.closed_date else None,
+            'closure_reason': inv.closure_reason,
+            'lifecycle_consistent': is_consistent,
+            'created_at': inv.created_at.isoformat() if inv.created_at else None,
+            'updated_at': inv.updated_at.isoformat() if inv.updated_at else None,
+            'instrument_summary': instrument_summary,
+            'owner': {
+                'id': str(owner.id),
+                'full_name': owner.full_name,
+                'email': owner.email,
+                'is_active': owner.is_active,
+                'is_demo': owner.is_demo,
+            },
+            'portfolio': {
+                'id': str(portfolio.id),
+                'name': portfolio.name,
+                'base_currency': portfolio.base_currency,
+                'is_archived': portfolio.is_archived,
+            },
+            'latest_valuation': {
+                'id': str(latest_val.id),
+                'valuation_date': latest_val.valuation_date.isoformat() if latest_val.valuation_date else None,
+                'amount': str(latest_val.amount),
+                'currency': latest_val.currency,
+                'valuation_method': latest_val.valuation_method,
+                'source': latest_val.source,
+                'created_at': latest_val.created_at.isoformat() if latest_val.created_at else None,
+            } if latest_val else None,
+            'asset_details': serialized_details,
+            'valuation_count': valuation_count,
+            'transaction_count': transaction_count,
+            'valuations': valuations_data,
+            'transactions': transactions_data,
+        }
+
+    @classmethod
+    def _lock_investment_and_actor(cls, *, actor: User, investment_id: uuid.UUID) -> tuple[User, Investment]:
+        locked_actor = User.objects.using('default').select_for_update().get(pk=actor.pk)
+        AdminAuthorizationService.require_authorized_admin(locked_actor)
+
+        # Lock only the core Investment row (avoid LEFT OUTER JOIN with nullable detail relations under PostgreSQL FOR UPDATE).
+        inv = (
+            Investment.objects.using('default')
+            .select_for_update()
+            .filter(pk=investment_id)
+            .first()
+        )
+        if inv is None:
+            raise LookupError('Investment not found.')
+        return locked_actor, inv
+
+    @classmethod
+    def close_investment(
+        cls,
+        *,
+        actor: User,
+        investment_id: uuid.UUID,
+        closed_date: date,
+        reason: str,
+    ) -> Dict[str, Any]:
+        clean_reason = sanitize_text_value(reason, max_length=MAX_AUDIT_REASON_LENGTH)
+        if not clean_reason:
+            raise ValidationError({'reason': 'A non-empty closure reason is required.'})
+        if closed_date is None:
+            raise ValidationError({'closed_date': 'Closure date is required.'})
+        if closed_date > timezone.now().astimezone(MARKET_TZ).date():
+            raise ValidationError({'closed_date': 'Closure date cannot be in the future.'})
+
+        with transaction.atomic(using='default'):
+            locked_actor, inv = cls._lock_investment_and_actor(actor=actor, investment_id=investment_id)
+            if not inv.is_active:
+                raise ValidationError({'is_active': 'Investment is already closed.'})
+
+            acq_date = resolve_acquisition_date(inv)
+            if acq_date is not None and closed_date < acq_date:
+                raise ValidationError(
+                    {'closed_date': f"Closure date cannot precede acquisition date ({acq_date.isoformat()})."}
+                )
+
+            before = {
+                'is_active': inv.is_active,
+                'closed_date': inv.closed_date.isoformat() if inv.closed_date else None,
+                'closure_reason': inv.closure_reason,
+                'is_visible': inv.is_visible,
+            }
+
+            inv.is_active = False
+            inv.closed_date = closed_date
+            inv.closure_reason = clean_reason
+            inv.save(using='default', update_fields=['is_active', 'closed_date', 'closure_reason', 'updated_at'])
+
+            audit = AdminAuditService.log_action(
+                actor=locked_actor,
+                action='INVESTMENT_CLOSED',
+                target_type='Investment',
+                target_id=str(inv.id),
+                changes={
+                    'before': before,
+                    'after': {
+                        'is_active': inv.is_active,
+                        'closed_date': inv.closed_date.isoformat(),
+                        'closure_reason': inv.closure_reason,
+                        'is_visible': inv.is_visible,
+                    },
+                },
+                reason=clean_reason,
+            )
+
+        return {
+            'id': str(inv.id),
+            'is_active': inv.is_active,
+            'is_visible': inv.is_visible,
+            'closed_date': inv.closed_date.isoformat(),
+            'closure_reason': inv.closure_reason,
+            'audit_id': str(audit.id),
+            'message': 'Investment closed successfully.',
+        }
+
+    @classmethod
+    def reopen_investment(
+        cls,
+        *,
+        actor: User,
+        investment_id: uuid.UUID,
+        reason: str,
+    ) -> Dict[str, Any]:
+        clean_reason = sanitize_text_value(reason, max_length=MAX_AUDIT_REASON_LENGTH)
+        if not clean_reason:
+            raise ValidationError({'reason': 'A non-empty reopening reason is required.'})
+
+        with transaction.atomic(using='default'):
+            locked_actor, inv = cls._lock_investment_and_actor(actor=actor, investment_id=investment_id)
+            if inv.is_active:
+                raise ValidationError({'is_active': 'Investment is already active.'})
+
+            before = {
+                'is_active': inv.is_active,
+                'closed_date': inv.closed_date.isoformat() if inv.closed_date else None,
+                'closure_reason': inv.closure_reason,
+                'is_visible': inv.is_visible,
+            }
+
+            inv.is_active = True
+            inv.closed_date = None
+            inv.closure_reason = None
+            inv.save(using='default', update_fields=['is_active', 'closed_date', 'closure_reason', 'updated_at'])
+
+            audit = AdminAuditService.log_action(
+                actor=locked_actor,
+                action='INVESTMENT_REOPENED',
+                target_type='Investment',
+                target_id=str(inv.id),
+                changes={
+                    'before': before,
+                    'after': {
+                        'is_active': inv.is_active,
+                        'closed_date': None,
+                        'closure_reason': None,
+                        'is_visible': inv.is_visible,
+                    },
+                },
+                reason=clean_reason,
+            )
+
+        return {
+            'id': str(inv.id),
+            'is_active': inv.is_active,
+            'is_visible': inv.is_visible,
+            'closed_date': None,
+            'closure_reason': None,
+            'audit_id': str(audit.id),
+            'message': 'Investment reopened successfully.',
+        }
+
+    @classmethod
+    def _set_investment_visibility(
+        cls,
+        *,
+        actor: User,
+        investment_id: uuid.UUID,
+        visible: bool,
+        reason: str,
+    ) -> Dict[str, Any]:
+        clean_reason = sanitize_text_value(reason, max_length=MAX_AUDIT_REASON_LENGTH)
+        if not clean_reason:
+            raise ValidationError({'reason': 'A non-empty visibility reason is required.'})
+
+        with transaction.atomic(using='default'):
+            locked_actor, inv = cls._lock_investment_and_actor(actor=actor, investment_id=investment_id)
+            if not visible and not inv.is_visible:
+                raise ValidationError({'is_visible': 'Investment is already hidden from customer view.'})
+            if visible and inv.is_visible:
+                raise ValidationError({'is_visible': 'Investment is already visible to customers.'})
+
+            previous_vis = inv.is_visible
+            inv.is_visible = visible
+            inv.save(using='default', update_fields=['is_visible', 'updated_at'])
+
+            action = 'INVESTMENT_VISIBILITY_RESTORED' if visible else 'INVESTMENT_HIDDEN'
+            audit = AdminAuditService.log_action(
+                actor=locked_actor,
+                action=action,
+                target_type='Investment',
+                target_id=str(inv.id),
+                changes={
+                    'before': {'is_visible': previous_vis, 'is_active': inv.is_active},
+                    'after': {'is_visible': inv.is_visible, 'is_active': inv.is_active},
+                },
+                reason=clean_reason,
+            )
+
+        return {
+            'id': str(inv.id),
+            'is_active': inv.is_active,
+            'is_visible': inv.is_visible,
+            'audit_id': str(audit.id),
+            'message': (
+                'Investment visibility restored to customer.'
+                if visible
+                else 'Investment hidden from customer interface.'
+            ),
+        }
+
+    @classmethod
+    def hide_investment(cls, *, actor: User, investment_id: uuid.UUID, reason: str) -> Dict[str, Any]:
+        return cls._set_investment_visibility(actor=actor, investment_id=investment_id, visible=False, reason=reason)
+
+    @classmethod
+    def restore_investment_visibility(cls, *, actor: User, investment_id: uuid.UUID, reason: str) -> Dict[str, Any]:
+        return cls._set_investment_visibility(actor=actor, investment_id=investment_id, visible=True, reason=reason)

@@ -1,4 +1,5 @@
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from drf_spectacular.utils import OpenApiResponse, extend_schema
 from rest_framework import generics, status
 from rest_framework.response import Response
@@ -35,7 +36,7 @@ class InvestmentListCreateView(generics.ListCreateAPIView):
 
     def get_queryset(self):
         user = self.request.user
-        qs = Investment.objects.filter(user=user)
+        qs = Investment.objects.filter(user=user, is_visible=True)
 
         portfolio_id = self.kwargs.get('portfolio_id') or self.request.query_params.get('portfolio_id')
         if portfolio_id:
@@ -53,7 +54,7 @@ class InvestmentListCreateView(generics.ListCreateAPIView):
 
         include_archived = self.request.query_params.get('include_archived', '').lower() in ('true', '1', 't')
         if not include_archived:
-            qs = qs.filter(is_active=True)
+            qs = qs.filter(is_active=True, portfolio__is_archived=False)
 
         return qs.select_related('portfolio').order_by('-created_at')
 
@@ -112,7 +113,7 @@ class InvestmentDetailView(generics.RetrieveUpdateDestroyAPIView):
 
     def get_queryset(self):
         user = self.request.user
-        qs = Investment.objects.filter(user=user)
+        qs = Investment.objects.filter(user=user, is_visible=True)
 
         portfolio_id = self.kwargs.get('portfolio_id')
         if portfolio_id:
@@ -147,6 +148,11 @@ class InvestmentDetailView(generics.RetrieveUpdateDestroyAPIView):
     )
     def patch(self, request, *args, **kwargs):
         instance = self.get_object()
+        if instance.portfolio.is_archived:
+            return Response(
+                {'detail': 'Investments inside an archived portfolio cannot be modified.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         serializer = self.get_serializer(instance, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
         updated_instance = serializer.save()
@@ -170,6 +176,11 @@ class InvestmentDetailView(generics.RetrieveUpdateDestroyAPIView):
     )
     def delete(self, request, *args, **kwargs):
         instance = self.get_object()
+        if instance.portfolio.is_archived:
+            return Response(
+                {'detail': 'Investments inside an archived portfolio cannot be modified or deleted.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         has_transactions = instance.transactions.exists()
         has_valuations = instance.valuations.exists()
         archive_requested = request.query_params.get('archive', '').lower() in ('true', '1', 't')
@@ -177,7 +188,11 @@ class InvestmentDetailView(generics.RetrieveUpdateDestroyAPIView):
         if has_transactions or has_valuations:
             if archive_requested or not instance.is_active:
                 instance.is_active = False
-                instance.save(update_fields=['is_active'])
+                if instance.closed_date is None:
+                    instance.closed_date = timezone.now().date()
+                if not instance.closure_reason:
+                    instance.closure_reason = 'Archived by account owner'
+                instance.save(update_fields=['is_active', 'closed_date', 'closure_reason', 'updated_at'])
                 return Response(
                     {'status': 'archived', 'message': 'Investment holding archived successfully.'},
                     status=status.HTTP_200_OK,

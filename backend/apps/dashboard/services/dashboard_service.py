@@ -136,7 +136,7 @@ class DashboardService:
         and recent_portfolios.
         """
         selected_portfolio = cls.resolve_portfolio_scope(user, portfolio_id)
-        user_portfolios = Portfolio.objects.filter(user=user).order_by('-updated_at')
+        user_portfolios = Portfolio.objects.filter(user=user, is_archived=False).order_by('-updated_at')
         total_portfolios_count = user_portfolios.count()
 
         recent = [
@@ -150,8 +150,8 @@ class DashboardService:
             for p in user_portfolios[:5]
         ]
 
-        # Scope investments
-        inv_qs = Investment.objects.filter(user=user, is_active=True).select_related(
+        # Scope investments (exclude admin-hidden investments cleanly at query level)
+        inv_qs = Investment.objects.filter(user=user, is_active=True, is_visible=True).select_related(
             'portfolio', 'instrument', 'instrument__reference_data',
             'equity_detail', 'mutual_fund_detail', 'bond_detail', 'deposit_detail',
             'real_estate_detail', 'gold_detail', 'crypto_detail', 'cash_detail',
@@ -159,6 +159,8 @@ class DashboardService:
 
         if selected_portfolio:
             inv_qs = inv_qs.filter(portfolio=selected_portfolio)
+        else:
+            inv_qs = inv_qs.filter(portfolio__is_archived=False)
 
         investments = list(inv_qs)
         active_investment_count = len(investments)
@@ -324,10 +326,12 @@ class DashboardService:
         and reports completeness metrics explicitly.
         """
         selected_portfolio = cls.resolve_portfolio_scope(user, portfolio_id)
-        inv_qs = Investment.objects.filter(user=user, is_active=True).select_related('portfolio')
+        inv_qs = Investment.objects.filter(user=user, is_active=True, is_visible=True).select_related('portfolio')
 
         if selected_portfolio:
             inv_qs = inv_qs.filter(portfolio=selected_portfolio)
+        else:
+            inv_qs = inv_qs.filter(portfolio__is_archived=False)
 
         if currency:
             inv_qs = inv_qs.filter(currency=currency.upper())
@@ -468,7 +472,7 @@ class DashboardService:
         Includes calculated gain/loss, valuation timestamp, and market-price freshness.
         """
         selected_portfolio = cls.resolve_portfolio_scope(user, portfolio_id)
-        inv_qs = Investment.objects.filter(user=user).select_related(
+        inv_qs = Investment.objects.filter(user=user, is_visible=True).select_related(
             'portfolio', 'instrument', 'instrument__reference_data',
             'equity_detail', 'mutual_fund_detail', 'bond_detail', 'deposit_detail',
             'real_estate_detail', 'gold_detail', 'crypto_detail', 'cash_detail',
@@ -476,6 +480,8 @@ class DashboardService:
 
         if selected_portfolio:
             inv_qs = inv_qs.filter(portfolio=selected_portfolio)
+        else:
+            inv_qs = inv_qs.filter(portfolio__is_archived=False)
 
         if is_active is not None:
             inv_qs = inv_qs.filter(is_active=is_active)
@@ -595,12 +601,17 @@ class DashboardService:
         Uses canonical transaction amounts, gross amounts, fees, and taxes.
         """
         selected_portfolio = cls.resolve_portfolio_scope(user, portfolio_id)
-        tx_qs = InvestmentTransaction.objects.filter(user=user).select_related(
+        tx_qs = InvestmentTransaction.objects.filter(
+            user=user,
+            investment__is_visible=True,
+        ).select_related(
             'investment', 'portfolio'
         ).order_by('-transaction_date', '-created_at')
 
         if selected_portfolio:
             tx_qs = tx_qs.filter(portfolio=selected_portfolio)
+        else:
+            tx_qs = tx_qs.filter(portfolio__is_archived=False)
 
         bounded_limit = min(max(1, limit), 50)
         transactions = list(tx_qs[:bounded_limit])
@@ -641,12 +652,14 @@ class DashboardService:
         with clear user-facing diagnostic explanations.
         """
         selected_portfolio = cls.resolve_portfolio_scope(user, portfolio_id)
-        inv_qs = Investment.objects.filter(user=user, is_active=True).select_related(
+        inv_qs = Investment.objects.filter(user=user, is_active=True, is_visible=True).select_related(
             'portfolio', 'instrument'
         ).prefetch_related('valuations')
 
         if selected_portfolio:
             inv_qs = inv_qs.filter(portfolio=selected_portfolio)
+        else:
+            inv_qs = inv_qs.filter(portfolio__is_archived=False)
 
         investments = list(inv_qs)
 

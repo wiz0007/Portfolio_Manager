@@ -30,7 +30,12 @@ class InvestmentTransactionListCreateView(generics.ListCreateAPIView):
 
     def get_investment(self):
         inv_id = self.kwargs.get('investment_id')
-        return get_object_or_404(Investment, id=inv_id, user=self.request.user)
+        return get_object_or_404(
+            Investment.objects.select_related('portfolio'),
+            id=inv_id,
+            user=self.request.user,
+            is_visible=True,
+        )
 
     def get_serializer_context(self):
         ctx = super().get_serializer_context()
@@ -55,7 +60,17 @@ class InvestmentTransactionListCreateView(generics.ListCreateAPIView):
         req_hash = hashlib.sha256(canonical_payload.encode('utf-8')).hexdigest()
 
         with transaction.atomic(using='default'):
-            locked_inv = Investment.objects.select_for_update().get(id=inv_id, user=request.user)
+            locked_inv = get_object_or_404(
+                Investment.objects.select_for_update().select_related('portfolio'),
+                id=inv_id,
+                user=request.user,
+                is_visible=True,
+            )
+            if locked_inv.portfolio.is_archived:
+                return Response(
+                    {'detail': 'Transactions cannot be recorded on an archived portfolio.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
 
             # 1. Concurrency-safe durable idempotency re-check after acquiring row-level lock
             if idem_key:
@@ -121,10 +136,16 @@ class InvestmentTransactionReverseView(generics.GenericAPIView):
     def post(self, request, investment_id, transaction_id):
         with transaction.atomic(using='default'):
             locked_inv = get_object_or_404(
-                Investment.objects.select_for_update(),
+                Investment.objects.select_for_update().select_related('portfolio'),
                 id=investment_id,
                 user=request.user,
+                is_visible=True,
             )
+            if locked_inv.portfolio.is_archived:
+                return Response(
+                    {'detail': 'Transactions cannot be reversed on an archived portfolio.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
             target_tx = get_object_or_404(
                 InvestmentTransaction.objects.select_for_update(),
                 id=transaction_id,

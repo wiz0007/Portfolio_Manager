@@ -46,10 +46,11 @@ class PortfolioSerializer(serializers.ModelSerializer):
             'name',
             'description',
             'base_currency',
+            'is_archived',
             'created_at',
             'updated_at',
         )
-        read_only_fields = ('id', 'created_at', 'updated_at')
+        read_only_fields = ('id', 'is_archived', 'created_at', 'updated_at')
 
     def validate_name(self, value: str) -> str:
         trimmed = value.strip()

@@ -29,6 +29,7 @@ class BaseInvestmentScopedView(APIView):
             return Investment.objects.select_related('portfolio', 'instrument').get(
                 id=investment_id,
                 portfolio__user=self.request.user,
+                is_visible=True,
             )
         except (Investment.DoesNotExist, ValueError):
             raise NotFound(detail="Investment not found.")
@@ -43,6 +44,11 @@ class InvestmentCalculateValuationView(BaseInvestmentScopedView):
 
     def post(self, request, investment_id):
         investment = self.get_investment(investment_id)
+        if investment.portfolio.is_archived:
+            return Response(
+                {'detail': 'Valuations cannot be modified on an archived portfolio.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         snapshot = ValuationOrchestrator.calculate_and_record(
             investment=investment,
             user=request.user,
@@ -65,6 +71,11 @@ class InvestmentValuationListCreateView(BaseInvestmentScopedView):
 
     def post(self, request, investment_id):
         investment = self.get_investment(investment_id)
+        if investment.portfolio.is_archived:
+            return Response(
+                {'detail': 'Valuations cannot be recorded on an archived portfolio.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         input_serializer = ManualValuationCreateSerializer(data=request.data)
         input_serializer.is_valid(raise_exception=True)
 

@@ -150,6 +150,10 @@ class InvestmentCreateSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError(
                     {'portfolio': 'Portfolio not found or unauthorized.'}
                 )
+            if portfolio.is_archived:
+                raise serializers.ValidationError(
+                    {'portfolio': 'Cannot add investments to an archived portfolio.'}
+                )
 
         category = attrs.get('category')
         asset_type = attrs.get('asset_type')

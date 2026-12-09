@@ -17,7 +17,11 @@ class PortfolioListCreateView(generics.ListCreateAPIView):
     serializer_class = PortfolioSerializer
 
     def get_queryset(self):
-        return Portfolio.objects.filter(user=self.request.user).order_by('-created_at')
+        qs = Portfolio.objects.filter(user=self.request.user)
+        include_archived = self.request.query_params.get('include_archived', '').lower() in ('true', '1', 't')
+        if not include_archived:
+            qs = qs.filter(is_archived=False)
+        return qs.order_by('-created_at')
 
     def perform_create(self, serializer):
         serializer.save(user=self.request.user)
@@ -84,6 +88,15 @@ class PortfolioDetailView(generics.RetrieveUpdateDestroyAPIView):
     def patch(self, request, *args, **kwargs):
         return super().patch(request, *args, **kwargs)
 
+    def update(self, request, *args, **kwargs):
+        instance = self.get_object()
+        if instance.is_archived:
+            return Response(
+                {'detail': 'Archived portfolios are read-only and cannot be modified.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        return super().update(request, *args, **kwargs)
+
     @extend_schema(
         summary="Delete Portfolio",
         description="Deletes a portfolio owned by the authenticated user.",
@@ -95,6 +108,11 @@ class PortfolioDetailView(generics.RetrieveUpdateDestroyAPIView):
     )
     def delete(self, request, *args, **kwargs):
         instance = self.get_object()
+        if instance.is_archived:
+            return Response(
+                {'detail': 'Archived portfolios are read-only and cannot be deleted.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         if instance.investments.exists() or instance.investment_transactions.exists():
             return Response(
                 {'detail': 'A portfolio containing investments or financial transactions cannot be deleted. Archive functionality must be used instead.'},

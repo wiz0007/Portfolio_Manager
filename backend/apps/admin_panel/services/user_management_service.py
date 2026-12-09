@@ -30,6 +30,7 @@ from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from apps.admin_panel.models import MAX_AUDIT_REASON_LENGTH
+from apps.admin_panel.services.asset_detail_mapper import extract_investment_details_and_date
 from apps.admin_panel.services.audit_service import AdminAuditService, sanitize_text_value
 from apps.admin_panel.services.authorization_service import AdminAuthorizationService
 from apps.analytics.services.financial_math import quantize_currency, to_decimal
@@ -594,6 +595,7 @@ class AdminUserManagementService:
                 'name': p.name,
                 'description': p.description,
                 'base_currency': p.base_currency,
+                'is_archived': p.is_archived,
                 'created_at': p.created_at,
                 'updated_at': p.updated_at,
                 'total_investment_count': st['total'],
@@ -611,95 +613,8 @@ class AdminUserManagementService:
 
     @staticmethod
     def extract_investment_details(inv: Investment) -> Tuple[Optional[date], Dict[str, Any]]:
-        """Extract actual acquisition date and category-specific detail fields safely."""
-        cat = inv.category
-        try:
-            if cat == 'cash' and hasattr(inv, 'cash_detail') and inv.cash_detail:
-                d = inv.cash_detail
-                return d.balance_date, {
-                    'bank_name': d.bank_name,
-                    'account_type': d.account_type,
-                    'balance_date': d.balance_date,
-                    'interest_rate_pct': str(d.interest_rate_pct),
-                }
-            if cat == 'fixed_income':
-                if hasattr(inv, 'bond_detail') and inv.bond_detail:
-                    d = inv.bond_detail
-                    return d.purchase_date, {
-                        'bond_name': d.bond_name,
-                        'issuer_name': d.issuer_name,
-                        'bond_type': d.bond_type,
-                        'quantity': str(d.quantity),
-                        'coupon_rate_pct': str(d.coupon_rate_pct),
-                        'purchase_date': d.purchase_date,
-                        'maturity_date': d.maturity_date,
-                    }
-                if hasattr(inv, 'deposit_detail') and inv.deposit_detail:
-                    d = inv.deposit_detail
-                    return d.start_date, {
-                        'institution_name': d.institution_name,
-                        'deposit_type': d.deposit_type,
-                        'principal_amount': str(d.principal_amount),
-                        'interest_rate_pct': str(d.interest_rate_pct),
-                        'start_date': d.start_date,
-                        'maturity_date': d.maturity_date,
-                    }
-            if cat == 'equity' and hasattr(inv, 'equity_detail') and inv.equity_detail:
-                d = inv.equity_detail
-                return d.purchase_date, {
-                    'symbol': d.symbol,
-                    'company_name': d.company_name,
-                    'exchange': d.exchange,
-                    'quantity': str(d.quantity),
-                    'average_buy_price': str(d.average_buy_price),
-                    'purchase_date': d.purchase_date,
-                }
-            if cat == 'mutual_funds' and hasattr(inv, 'mutual_fund_detail') and inv.mutual_fund_detail:
-                d = inv.mutual_fund_detail
-                return d.purchase_date, {
-                    'scheme_name': d.scheme_name,
-                    'amc_name': d.amc_name,
-                    'plan': d.plan,
-                    'units': str(d.units),
-                    'average_purchase_nav': str(d.average_purchase_nav),
-                    'purchase_date': d.purchase_date,
-                    'is_sip': d.is_sip,
-                }
-            if cat == 'gold' and hasattr(inv, 'gold_detail') and inv.gold_detail:
-                d = inv.gold_detail
-                return d.purchase_date, {
-                    'item_name': d.item_name,
-                    'gold_type': d.gold_type,
-                    'weight_grams': str(d.weight_grams) if d.weight_grams is not None else None,
-                    'purity_karat': str(d.purity_karat) if d.purity_karat is not None else None,
-                    'purchase_date': d.purchase_date,
-                    'maturity_date': d.maturity_date,
-                }
-            if cat == 'real_estate' and hasattr(inv, 'real_estate_detail') and inv.real_estate_detail:
-                d = inv.real_estate_detail
-                return d.acquisition_date, {
-                    'property_name': d.property_name,
-                    'property_type': d.property_type,
-                    'city': d.city,
-                    'state': d.state,
-                    'area': str(d.area) if d.area is not None else None,
-                    'area_unit': d.area_unit,
-                    'ownership_percentage': str(d.ownership_percentage),
-                    'acquisition_date': d.acquisition_date,
-                }
-            if cat == 'crypto' and hasattr(inv, 'crypto_detail') and inv.crypto_detail:
-                d = inv.crypto_detail
-                return d.purchase_date, {
-                    'symbol': d.symbol,
-                    'token_name': d.token_name,
-                    'network': d.network,
-                    'quantity': str(d.quantity),
-                    'purchase_price_per_token': str(d.purchase_price_per_token),
-                    'purchase_date': d.purchase_date,
-                }
-        except Exception:
-            pass
-        return None, {}
+        """Extract actual acquisition date and masked category-specific detail fields safely."""
+        return extract_investment_details_and_date(inv)
 
     @classmethod
     def invalidate_user_sessions(cls, user_id: uuid.UUID) -> int:

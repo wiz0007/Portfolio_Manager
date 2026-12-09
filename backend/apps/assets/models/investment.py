@@ -66,7 +66,11 @@ class Investment(models.Model):
     asset_type = models.CharField(max_length=60, db_index=True)
     display_name = models.CharField(max_length=200)
     currency = models.CharField(max_length=10, default='INR')
-    is_active = models.BooleanField(default=True)
+    is_active = models.BooleanField(default=True, db_index=True)
+    is_visible = models.BooleanField(default=True, db_index=True)
+    acquisition_date = models.DateField(null=True, blank=True, db_index=True)
+    closed_date = models.DateField(null=True, blank=True)
+    closure_reason = models.TextField(null=True, blank=True, default=None)
     notes = models.TextField(blank=True, default='')
 
     valuation_method = models.CharField(
@@ -97,14 +101,37 @@ class Investment(models.Model):
             models.Index(fields=['portfolio', 'category'], name='inv_portfolio_cat_idx'),
             models.Index(fields=['user', 'asset_type'], name='inv_user_type_idx'),
             models.Index(fields=['user', '-created_at'], name='inv_user_created_idx'),
+            models.Index(fields=['user', 'is_visible', 'is_active'], name='inv_user_vis_act_idx'),
         ]
 
     def clean(self):
         super().clean()
+        from django.core.exceptions import ValidationError
+
+        if self.closure_reason is not None and not str(self.closure_reason).strip():
+            self.closure_reason = None
+
         if self.portfolio_id and self.user_id:
             if hasattr(self, 'portfolio') and self.portfolio and self.portfolio.user_id != self.user_id:
-                from django.core.exceptions import ValidationError
                 raise ValidationError({'portfolio': 'Investment portfolio must belong to the investment owner.'})
+
+        if self.is_active:
+            if self.closed_date is not None or self.closure_reason is not None:
+                raise ValidationError(
+                    {'closed_date': 'Active investments cannot have a closure date or closure reason.'}
+                )
+        else:
+            has_date = self.closed_date is not None
+            has_reason = self.closure_reason is not None
+            if has_date != has_reason:
+                raise ValidationError(
+                    {'closure_reason': 'Closure date and closure reason must both be provided or both be empty.'}
+                )
+            if self.closed_date is not None and self.acquisition_date is not None:
+                if self.closed_date < self.acquisition_date:
+                    raise ValidationError(
+                        {'closed_date': 'Closure date cannot precede acquisition date.'}
+                    )
 
     def save(self, *args, **kwargs):
         self.clean()
