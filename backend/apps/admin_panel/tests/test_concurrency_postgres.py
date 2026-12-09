@@ -11,7 +11,7 @@ import unittest
 from decimal import Decimal
 
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.db import close_old_connections, connection, connections
+from django.db import DatabaseError, close_old_connections, connection, connections
 from django.test import TransactionTestCase, override_settings
 from django.utils import timezone
 from rest_framework import status
@@ -41,6 +41,17 @@ from apps.valuation.services.valuation_orchestrator import ValuationOrchestrator
 )
 class AdminPostgresConcurrencyTests(TransactionTestCase):
     databases = {'default', 'market_data'}
+
+    def _fixture_teardown(self):
+        if connection.vendor == 'postgresql':
+            with connections['default'].cursor() as cursor:
+                cursor.execute("SET portfoliomanager.allow_test_truncate = 'on'")
+        try:
+            super()._fixture_teardown()
+        finally:
+            if connection.vendor == 'postgresql':
+                with connections['default'].cursor() as cursor:
+                    cursor.execute("RESET portfoliomanager.allow_test_truncate")
 
     def setUp(self):
         now = timezone.now()
@@ -428,3 +439,8 @@ class AdminPostgresConcurrencyTests(TransactionTestCase):
         self.assertFalse(self.customer.is_active)
         # Even if login committed first during the race, customer access post-race must fail cleanly.
         self.assertIn(cust_client.get('/api/v1/portfolios/').status_code, (401, 403))
+
+    def test_c15_postgres_audit_truncate_trigger_blocks_direct_truncate(self):
+        with self.assertRaises(DatabaseError):
+            with connections['default'].cursor() as cursor:
+                cursor.execute('TRUNCATE TABLE admin_audit_logs;')
