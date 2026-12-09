@@ -19,3 +19,30 @@ def pytest_collection_modifyitems(items):
                     serialized_rollback=serialized_rollback,
                 )
             )
+
+
+@pytest.fixture(autouse=True, scope='session')
+def _allow_django_flush_in_test_transactions():
+    """
+    Allow Django TransactionTestCase._fixture_teardown (sqlflush TRUNCATE) across
+    test_* databases without weakening runtime or test-body audit truncate blocks.
+    """
+    from django.db import connection, connections
+    from django.test import TransactionTestCase
+
+    orig_teardown = TransactionTestCase._fixture_teardown
+
+    def _wrapped_teardown(self, *args, **kwargs):
+        if connection.vendor == 'postgresql':
+            with connections['default'].cursor() as cursor:
+                cursor.execute("SET portfoliomanager.allow_test_truncate = 'on'")
+        try:
+            return orig_teardown(self, *args, **kwargs)
+        finally:
+            if connection.vendor == 'postgresql':
+                with connections['default'].cursor() as cursor:
+                    cursor.execute("RESET portfoliomanager.allow_test_truncate")
+
+    TransactionTestCase._fixture_teardown = _wrapped_teardown
+    yield
+    TransactionTestCase._fixture_teardown = orig_teardown

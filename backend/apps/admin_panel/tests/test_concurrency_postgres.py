@@ -42,17 +42,6 @@ from apps.valuation.services.valuation_orchestrator import ValuationOrchestrator
 class AdminPostgresConcurrencyTests(TransactionTestCase):
     databases = {'default', 'market_data'}
 
-    def _fixture_teardown(self):
-        if connection.vendor == 'postgresql':
-            with connections['default'].cursor() as cursor:
-                cursor.execute("SET portfoliomanager.allow_test_truncate = 'on'")
-        try:
-            super()._fixture_teardown()
-        finally:
-            if connection.vendor == 'postgresql':
-                with connections['default'].cursor() as cursor:
-                    cursor.execute("RESET portfoliomanager.allow_test_truncate")
-
     def setUp(self):
         now = timezone.now()
         self.password = 'StrongPass123!'
@@ -148,10 +137,11 @@ class AdminPostgresConcurrencyTests(TransactionTestCase):
             lambda: AdminUserManagementService.update_user_status(
                 actor=self.staff, target_user_id=self.customer.id, is_active=False, reason='Lock customer'
             ),
-            lambda: AdminAllowlistService.set_entry_enabled(
+            lambda: AdminAllowlistService.update_entry(
                 actor=self.super1, entry_id=entry.id, is_enabled=False, reason='Offboard staff'
             ),
         )
+        self.assertIsNone(errors[1])
         entry.refresh_from_db()
         self.customer.refresh_from_db()
         self.assertFalse(entry.is_enabled)
