@@ -29,6 +29,8 @@ vi.mock('@/features/admin/api/portfoliosAssetsApi', () => ({
     restorePortfolio: vi.fn(),
     getInvestments: vi.fn(),
     getInvestmentDetail: vi.fn(),
+    getInvestmentTransactions: vi.fn(),
+    getInvestmentValuations: vi.fn(),
     closeInvestment: vi.fn(),
     reopenInvestment: vi.fn(),
     hideInvestment: vi.fn(),
@@ -380,5 +382,147 @@ describe('Admin Portfolios & Investments Pages (Sprint 3)', () => {
       );
     });
     expect(screen.getByText('Investment hidden from customer interface.')).toBeInTheDocument();
+  }, 15000);
+
+  it('distinguishes reporting FX basis in portfolio listing', async () => {
+    (portfoliosAssetsApi.getPortfolios as any).mockResolvedValueOnce({
+      count: 1,
+      next: null,
+      previous: null,
+      results: [
+        {
+          id: 'pf-usd',
+          name: 'US Tech Sleeve',
+          base_currency: 'USD',
+          is_archived: false,
+          customer: { id: 'u-1', full_name: 'Alice Investor', email: 'alice@example.com', is_active: true },
+          total_investment_count: 1,
+          active_investment_count: 1,
+          closed_investment_count: 0,
+          hidden_investment_count: 0,
+          current_valuation: '10000.00',
+          unconverted_holdings_count: 0,
+          reporting_currency: 'INR',
+          reporting_valuation: '840000.00',
+          reporting_unconverted_holdings_count: 0,
+          created_at: '2024-01-01T00:00:00Z',
+          updated_at: '2026-05-01T00:00:00Z',
+        },
+      ],
+    });
+
+    renderAdminPortfoliosApp('/admin-panel/portfolios');
+    await waitFor(() => {
+      expect(screen.getByText('US Tech Sleeve')).toBeInTheDocument();
+    });
+    expect(screen.getByText(/Active holdings in USD \(INR 840000.00\)/i)).toBeInTheDocument();
+  }, 15000);
+
+  it('supports paginated investment history (>50 records) across transactions and valuations', async () => {
+    (portfoliosAssetsApi.getInvestmentDetail as any).mockResolvedValue({
+      id: 'inv-big',
+      display_name: 'Frequent SIP Fund',
+      category: 'mutual_funds',
+      asset_type: 'mutual_fund',
+      currency: 'INR',
+      notes: '',
+      valuation_method: 'NAV',
+      initial_value: '50000.00',
+      current_value: '75000.00',
+      is_active: true,
+      is_visible: true,
+      acquisition_date: '2021-01-01',
+      closed_date: null,
+      closure_reason: null,
+      lifecycle_consistent: true,
+      created_at: '2021-01-01T00:00:00Z',
+      updated_at: '2026-05-01T00:00:00Z',
+      instrument_summary: null,
+      owner: { id: 'u-1', full_name: 'Alice Investor', email: 'alice@example.com', is_active: true },
+      portfolio: { id: 'pf-1', name: 'Alice Growth', base_currency: 'INR', is_archived: false },
+      latest_valuation: null,
+      asset_details: { masked_folio_number: '******9999' },
+      valuation_count: 65,
+      transaction_count: 65,
+      preview_limit: 50,
+      has_more_valuations: true,
+      has_more_transactions: true,
+      valuations: [],
+      transactions: [],
+    });
+
+    (portfoliosAssetsApi.getInvestmentTransactions as any)
+      .mockResolvedValueOnce({
+        count: 65,
+        next: 'page=2',
+        previous: null,
+        results: [
+          {
+            id: 'tx-page-1',
+            transaction_type: 'BUY',
+            transaction_date: '2026-05-01',
+            units: '10.0000',
+            price_per_unit: '100.0000',
+            amount: '1000.00',
+            gross_amount: '1000.00',
+            fees: '0.00',
+            taxes: '0.00',
+            currency: 'INR',
+            notes: 'Latest SIP installment',
+            reversal_of_id: null,
+            created_at: '2026-05-01T00:00:00Z',
+          },
+        ],
+      })
+      .mockResolvedValueOnce({
+        count: 65,
+        next: 'page=3',
+        previous: 'page=1',
+        results: [
+          {
+            id: 'tx-page-2',
+            transaction_type: 'BUY',
+            transaction_date: '2025-05-01',
+            units: '12.0000',
+            price_per_unit: '90.0000',
+            amount: '1080.00',
+            gross_amount: '1080.00',
+            fees: '0.00',
+            taxes: '0.00',
+            currency: 'INR',
+            notes: 'Older SIP page 2 installment',
+            reversal_of_id: null,
+            created_at: '2025-05-01T00:00:00Z',
+          },
+        ],
+      });
+
+    (portfoliosAssetsApi.getInvestmentValuations as any).mockResolvedValueOnce({
+      count: 65,
+      next: 'page=2',
+      previous: null,
+      results: [
+        {
+          id: 'val-page-1',
+          valuation_date: '2026-05-01',
+          amount: '75000.00',
+          currency: 'INR',
+          valuation_method: 'NAV',
+          source: 'MFAPI',
+          notes: 'Latest NAV snapshot',
+          created_at: '2026-05-01T00:00:00Z',
+        },
+      ],
+    });
+
+    renderAdminPortfoliosApp('/admin-panel/investments/inv-big');
+    expect(await screen.findByText('Latest SIP installment')).toBeInTheDocument();
+    expect(screen.getByText(/Transactions page 1 of 4 \(65 total\)/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    expect(await screen.findByText('Older SIP page 2 installment')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Valuation History \(65\)/i }));
+    expect(await screen.findByText('Latest NAV snapshot')).toBeInTheDocument();
   }, 15000);
 });

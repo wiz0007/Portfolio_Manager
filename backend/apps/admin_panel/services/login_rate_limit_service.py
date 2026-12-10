@@ -1,13 +1,18 @@
 """Atomic database-backed brute-force rate limiter for Django Admin login (/admin/login/)."""
+import ipaddress
+import logging
 from datetime import timedelta
-from typing import Optional, Tuple
+from typing import Iterable, Optional, Tuple
 
 from django.conf import settings
 from django.db import IntegrityError, transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from apps.admin_panel.models import AdminLoginRateLimit
 from apps.admin_panel.services.authorization_service import AdminAuthorizationService
+
+logger = logging.getLogger(__name__)
 
 
 class AdminLoginRateLimitService:
@@ -38,14 +43,85 @@ class AdminLoginRateLimitService:
         idx = min(max(violation_count - 1, 0), len(cls.PROGRESSIVE_COOLDOWNS) - 1)
         return timedelta(seconds=cls.PROGRESSIVE_COOLDOWNS[idx])
 
+    RETENTION_DAYS = 7
+
     @staticmethod
-    def extract_client_ip(request) -> str:
-        xff = request.META.get('HTTP_X_FORWARDED_FOR', '').strip()
-        if xff:
-            first_hop = xff.split(',')[0].strip()
-            if first_hop:
-                return first_hop[:64]
-        return (request.META.get('REMOTE_ADDR') or 'unknown')[:64]
+    def _parse_ip(raw_ip: Optional[str]) -> Optional[ipaddress.IPv4Address | ipaddress.IPv6Address]:
+        if not raw_ip or not isinstance(raw_ip, str):
+            return None
+        cleaned = raw_ip.strip()
+        if not cleaned or len(cleaned) > 64:
+            return None
+        # Strip optional brackets on IPv6 literals if present
+        if cleaned.startswith('[') and ']' in cleaned:
+            cleaned = cleaned[1:cleaned.index(']')]
+        try:
+            return ipaddress.ip_address(cleaned)
+        except ValueError:
+            return None
+
+    @classmethod
+    def _parse_trusted_proxies(cls, raw_proxies: Optional[Iterable[str]] = None):
+        raw = getattr(settings, 'ADMIN_TRUSTED_PROXIES', ()) if raw_proxies is None else raw_proxies
+        if isinstance(raw, str):
+            candidates = [part.strip() for part in raw.split(',') if part.strip()]
+        elif isinstance(raw, (list, tuple, set, frozenset)):
+            candidates = [str(part).strip() for part in raw if str(part).strip()]
+        else:
+            candidates = []
+
+        networks = []
+        for entry in candidates:
+            try:
+                networks.append(ipaddress.ip_network(entry, strict=False))
+            except ValueError:
+                logger.warning("Ignored invalid ADMIN_TRUSTED_PROXIES network entry.")
+        return tuple(networks)
+
+    @classmethod
+    def _is_trusted_proxy(
+        cls,
+        ip_obj: Optional[ipaddress.IPv4Address | ipaddress.IPv6Address],
+        trusted_networks,
+    ) -> bool:
+        if ip_obj is None or not trusted_networks:
+            return False
+        return any(ip_obj in net for net in trusted_networks)
+
+    @classmethod
+    def extract_client_ip(cls, request) -> str:
+        """
+        Resolve client IP safely without trusting arbitrary X-Forwarded-For headers.
+        Only walks X-Forwarded-For from right to left when REMOTE_ADDR belongs to an
+        explicitly configured trusted proxy in `ADMIN_TRUSTED_PROXIES`.
+        """
+        remote_raw = (request.META.get('REMOTE_ADDR') or '').strip()
+        remote_ip = cls._parse_ip(remote_raw)
+        trusted_networks = cls._parse_trusted_proxies()
+
+        if remote_ip is None:
+            return 'unknown'
+
+        if not cls._is_trusted_proxy(remote_ip, trusted_networks):
+            return str(remote_ip)[:64]
+
+        xff = (request.META.get('HTTP_X_FORWARDED_FOR') or '').strip()
+        if not xff:
+            return str(remote_ip)[:64]
+
+        hops = [hop.strip() for hop in xff.split(',') if hop.strip()]
+        last_valid_trusted = remote_ip
+        for raw_hop in reversed(hops):
+            hop_ip = cls._parse_ip(raw_hop)
+            if hop_ip is None:
+                # Malformed forwarded hop breaks trust chain; fail safe to last valid hop
+                return str(last_valid_trusted)[:64]
+            if cls._is_trusted_proxy(hop_ip, trusted_networks):
+                last_valid_trusted = hop_ip
+                continue
+            return str(hop_ip)[:64]
+
+        return str(last_valid_trusted)[:64]
 
     @classmethod
     def _build_buckets(cls, client_ip: Optional[str], submitted_email: Optional[str]):
@@ -150,3 +226,31 @@ class AdminLoginRateLimitService:
         buckets = cls._build_buckets(client_ip, submitted_email)
         keys = [k for k, _ in buckets]
         AdminLoginRateLimit.objects.using('default').filter(bucket_key__in=keys).delete()
+        cls.cleanup_expired_buckets()
+
+    @classmethod
+    def cleanup_expired_buckets(
+        cls,
+        *,
+        now=None,
+        retention_days: Optional[int] = None,
+    ) -> int:
+        """Delete stale rate-limit records beyond configured retention to bound table growth."""
+        check_now = now or timezone.now()
+        days = (
+            int(retention_days)
+            if retention_days is not None
+            else int(getattr(settings, 'ADMIN_LOGIN_RATE_LIMIT_RETENTION_DAYS', cls.RETENTION_DAYS))
+        )
+        cutoff = check_now - timedelta(days=max(days, 1))
+        deleted_count, _ = (
+            AdminLoginRateLimit.objects.using('default')
+            .filter(
+                window_started_at__lt=cutoff,
+            )
+            .filter(
+                Q(blocked_until__isnull=True) | Q(blocked_until__lte=cutoff)
+            )
+            .delete()
+        )
+        return deleted_count

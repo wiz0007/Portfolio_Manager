@@ -19,6 +19,7 @@ from apps.assets.models import (
     RealEstateDetail,
 )
 from apps.market_data.models.instrument import Instrument
+from apps.portfolios.models import Portfolio
 
 from .detail_validators import (
     IMMUTABLE_RELATIONSHIP_FIELDS,
@@ -238,7 +239,17 @@ class InvestmentCreateSerializer(serializers.ModelSerializer):
                 )
             validated_data['display_name'] = display_name
 
-        with transaction.atomic():
+        with transaction.atomic(using='default'):
+            locked_portfolio = Portfolio.objects.select_for_update().filter(
+                pk=portfolio.pk,
+                user=user,
+            ).first()
+            if locked_portfolio is None:
+                raise serializers.ValidationError({'portfolio': 'Portfolio not found or unauthorized.'})
+            if locked_portfolio.is_archived:
+                raise serializers.ValidationError({'portfolio': 'Cannot add investments to an archived portfolio.'})
+
+            validated_data['portfolio'] = locked_portfolio
             investment = Investment.objects.create(
                 user=user,
                 **validated_data
@@ -579,13 +590,24 @@ class InvestmentUpdateSerializer(serializers.ModelSerializer):
 
     def validate(self, attrs):
         check_no_immutable_fields(self.initial_data, is_creation=False)
+        instance = getattr(self, 'instance', None)
+        if instance is not None and not instance.is_active:
+            if attrs.get('is_active') is True:
+                raise serializers.ValidationError(
+                    {'is_active': 'Closed investments must be reopened through administrative review.'}
+                )
+            restricted = {'current_value', 'valuation_method'} & set(attrs.keys())
+            if restricted or self.initial_data.get('details') is not None:
+                raise serializers.ValidationError(
+                    {'is_active': 'Closed investments cannot have financial values modified.'}
+                )
+
         details = self.initial_data.get('details')
         if details is not None:
             if not isinstance(details, dict):
                 raise serializers.ValidationError({'details': 'Details must be an object.'})
             check_no_immutable_fields(details, is_creation=False)
             # Revalidate using category-specific validator in update mode
-            instance = getattr(self, 'instance', None)
             if instance:
                 validator_cls = get_detail_validator(instance.category, instance.asset_type, is_creation=False)
                 if validator_cls:
@@ -599,10 +621,18 @@ class InvestmentUpdateSerializer(serializers.ModelSerializer):
         details_data = getattr(self, '_validated_details', None) or validated_data.pop('details', None)
         validated_data.pop('details', None)
 
-        with transaction.atomic():
+        with transaction.atomic(using='default'):
             old_current_val = instance.current_value
+            transitioning_to_closed = (
+                instance.is_active and validated_data.get('is_active') is False
+            )
             for attr, value in validated_data.items():
                 setattr(instance, attr, value)
+            if transitioning_to_closed:
+                if instance.closed_date is None:
+                    instance.closed_date = timezone.now().date()
+                if not instance.closure_reason:
+                    instance.closure_reason = 'Closed by account owner'
             instance.save()
 
             # Record new valuation snapshot if current_value was explicitly modified

@@ -1,4 +1,5 @@
 import { apiClient } from '@/services/api/client';
+import { buildQuery } from './queryUtils';
 import {
   AdminUserActivityResponse,
   AdminUserDetail,
@@ -10,17 +11,6 @@ import {
   UpdateUserStatusPayload,
   UpdateUserStatusResponse,
 } from '../types/adminUser';
-
-function buildQuery(params: Record<string, string | number | undefined | null>): string {
-  const sp = new URLSearchParams();
-  Object.entries(params).forEach(([k, v]) => {
-    if (v !== undefined && v !== null && String(v).trim() !== '') {
-      sp.set(k, String(v));
-    }
-  });
-  const qs = sp.toString();
-  return qs ? `?${qs}` : '';
-}
 
 export const usersApi = {
   getUsers(params: AdminUsersQueryParams = {}): Promise<PaginatedResponse<AdminUserListItem>> {

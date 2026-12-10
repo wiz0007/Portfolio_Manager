@@ -290,5 +290,16 @@ DEMO_SEED_ENABLED = os.getenv('DEMO_SEED_ENABLED', 'False').lower() in ('true', 
 # Dual-Source Admin Allowlist (Source A: Environment Allowlist, fails closed when empty)
 ADMIN_ALLOWED_EMAILS = os.getenv('ADMIN_ALLOWED_EMAILS', '')
 
+# Trusted reverse-proxy IPs/CIDRs allowed to supply X-Forwarded-For for admin rate limiting.
+# Empty by default so untrusted clients cannot spoof rate-limit IP buckets via X-Forwarded-For.
+ADMIN_TRUSTED_PROXIES = [
+    entry.strip()
+    for entry in os.getenv('ADMIN_TRUSTED_PROXIES', '').split(',')
+    if entry.strip()
+]
+ADMIN_LOGIN_RATE_LIMIT_RETENTION_DAYS = int(
+    os.getenv('ADMIN_LOGIN_RATE_LIMIT_RETENTION_DAYS', '7')
+)
+
 
 

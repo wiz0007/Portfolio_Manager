@@ -6,16 +6,18 @@ FX-normalized summaries with unconverted currency disclosure, normalized
 acquisition-date resolution, audited portfolio archival/restoration, and
 atomic investment lifecycle & visibility operations.
 """
+import logging
 import uuid
 from datetime import date
 from decimal import Decimal
 from typing import Any, Dict, Iterable, List, Optional
 
-from django.core.exceptions import ValidationError
+from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.db import transaction
 from django.db.models import (
     Case,
     Count,
+    DateField,
     DecimalField,
     F,
     IntegerField,
@@ -23,7 +25,6 @@ from django.db.models import (
     Q,
     QuerySet,
     Subquery,
-    Sum,
     Value,
     When,
 )
@@ -50,6 +51,8 @@ from apps.assets.models.valuations import InvestmentValuation
 from apps.portfolios.models import Portfolio
 from apps.portfolios.models.portfolio import SUPPORTED_CURRENCIES
 from apps.users.models import User
+
+logger = logging.getLogger(__name__)
 
 ALLOWED_ADMIN_PORTFOLIO_ORDERINGS = {
     'created_at',
@@ -92,58 +95,46 @@ def _parse_bool_param(raw: Any, field_name: str, true_aliases=('true', '1', 'act
 class AdminPortfolioAssetService:
     """Queries and mutates administrative portfolio & investment views safely."""
 
+    HISTORY_PREVIEW_LIMIT = 50
+
     @classmethod
-    def _build_portfolio_fx_valuation_expr(cls, portfolio_qs: QuerySet[Portfolio]):
-        """Build a SQL Subquery expression converting active holdings into each portfolio's base_currency."""
+    def _annotate_investment_reporting_value(cls, inv_qs: QuerySet[Investment]) -> QuerySet[Investment]:
+        """
+        Annotate investments with `effective_reporting_value` normalized into REPORTING_CURRENCY.
+        Investments with null current_value or missing FX rate receive NULL so global sorting
+        never equates unconvertible currencies with zero and always orders incomplete items last.
+        """
         eff_date = timezone.now().astimezone(MARKET_TZ).date()
-        pairs = list(
-            Investment.objects.using('default')
-            .filter(
-                portfolio_id__in=portfolio_qs.order_by().values('id'),
-                is_active=True,
-                current_value__isnull=False,
-            )
-            .values_list('currency', 'portfolio__base_currency')
+        currencies = list(
+            inv_qs.order_by()
+            .filter(current_value__isnull=False)
+            .values_list('currency', flat=True)
             .distinct()
         )
+        fx_cache = AdminUserManagementService._build_fx_rate_cache(
+            currencies, REPORTING_CURRENCY, eff_date
+        )
         whens = []
-        for raw_src, raw_dst in pairs:
-            dst = (raw_dst or REPORTING_CURRENCY).upper().strip()
-            src = (raw_src or dst).upper().strip()
-            if src == dst:
-                rate, st = Decimal('1.000000'), 'SAME_CURRENCY'
-            else:
-                rate, st = FXConversionService.get_rate(src, dst, eff_date, max_staleness_days=365)
-            if rate is not None and st != 'MISSING':
+        for raw_curr in currencies:
+            norm_curr = (raw_curr or REPORTING_CURRENCY).upper().strip()
+            rate, fx_status = fx_cache.get(norm_curr, (None, 'MISSING'))
+            if rate is not None and fx_status != 'MISSING':
                 whens.append(
                     When(
-                        currency=raw_src,
-                        portfolio__base_currency=raw_dst,
-                        then=F('current_value') * Value(rate, output_field=DecimalField(max_digits=20, decimal_places=6)),
+                        currency=raw_curr,
+                        current_value__isnull=False,
+                        then=F('current_value') * Value(
+                            rate, output_field=DecimalField(max_digits=20, decimal_places=6)
+                        ),
                     )
                 )
 
-        if not whens:
-            return Value(Decimal('0.00'), output_field=DecimalField(max_digits=20, decimal_places=4))
-
-        converted_expr = Case(
-            *whens,
-            default=Value(Decimal('0.00'), output_field=DecimalField(max_digits=20, decimal_places=4)),
-            output_field=DecimalField(max_digits=20, decimal_places=4),
-        )
-        val_sq = Subquery(
-            Investment.objects.using('default')
-            .filter(portfolio_id=OuterRef('pk'), is_active=True, current_value__isnull=False)
-            .order_by()
-            .values('portfolio_id')
-            .annotate(total=Sum(converted_expr))
-            .values('total')[:1],
-            output_field=DecimalField(max_digits=20, decimal_places=4),
-        )
-        return Coalesce(
-            val_sq,
-            Value(Decimal('0.00'), output_field=DecimalField(max_digits=20, decimal_places=4)),
-            output_field=DecimalField(max_digits=20, decimal_places=4),
+        return inv_qs.annotate(
+            effective_reporting_value=Case(
+                *whens,
+                default=Value(None),
+                output_field=DecimalField(max_digits=20, decimal_places=4),
+            )
         )
 
     @classmethod
@@ -235,9 +226,9 @@ class AdminPortfolioAssetService:
 
         qs = cls._annotate_portfolio_counts(qs)
         if ordering in ('current_valuation', '-current_valuation'):
-            qs = qs.annotate(computed_valuation=cls._build_portfolio_fx_valuation_expr(qs))
+            qs = AdminUserManagementService.build_portfolio_reporting_valuation_annotations(qs)
             sql_order = '-computed_valuation' if ordering.startswith('-') else 'computed_valuation'
-            return qs.order_by(sql_order, 'id')
+            return qs.order_by('sort_missing_fx_bucket', sql_order, 'id')
 
         if ordering in ('investment_count', '-investment_count'):
             sql_order = '-total_investment_count' if ordering.startswith('-') else 'total_investment_count'
@@ -284,6 +275,9 @@ class AdminPortfolioAssetService:
                 'hidden_investment_count': getattr(p, 'hidden_investment_count', hidden_counts.get(pid, 0)),
                 'current_valuation': row['current_valuation'],
                 'unconverted_holdings_count': row['unconverted_holdings_count'],
+                'reporting_currency': row['reporting_currency'],
+                'reporting_valuation': row['reporting_valuation'],
+                'reporting_unconverted_holdings_count': row['reporting_unconverted_holdings_count'],
                 'created_at': p.created_at.isoformat() if p.created_at else None,
                 'updated_at': p.updated_at.isoformat() if p.updated_at else None,
             })
@@ -582,17 +576,25 @@ class AdminPortfolioAssetService:
             raise ValidationError({'ordering': f"Unsupported investment ordering '{ordering}'."})
 
         if ordering in ('acquisition_date', '-acquisition_date'):
+            # Category-aware SQL Case matching extract_investment_details_and_date 1:1
+            # (strictly excluding CashAccountDetail.balance_date).
             qs = qs.annotate(
                 effective_acquisition_date=Coalesce(
                     'acquisition_date',
-                    'real_estate_detail__acquisition_date',
-                    'deposit_detail__start_date',
-                    'bond_detail__purchase_date',
-                    'equity_detail__purchase_date',
-                    'mutual_fund_detail__purchase_date',
-                    'gold_detail__purchase_date',
-                    'crypto_detail__purchase_date',
-                    'cash_detail__balance_date',
+                    Case(
+                        When(
+                            category=AssetCategory.FIXED_INCOME,
+                            then=Coalesce('bond_detail__purchase_date', 'deposit_detail__start_date'),
+                        ),
+                        When(category=AssetCategory.EQUITY, then=F('equity_detail__purchase_date')),
+                        When(category=AssetCategory.MUTUAL_FUNDS, then=F('mutual_fund_detail__purchase_date')),
+                        When(category=AssetCategory.GOLD, then=F('gold_detail__purchase_date')),
+                        When(category=AssetCategory.REAL_ESTATE, then=F('real_estate_detail__acquisition_date')),
+                        When(category=AssetCategory.CRYPTO, then=F('crypto_detail__purchase_date')),
+                        default=Value(None),
+                        output_field=DateField(),
+                    ),
+                    output_field=DateField(),
                 )
             )
             expr = (
@@ -602,7 +604,63 @@ class AdminPortfolioAssetService:
             )
             return qs.order_by(expr, 'id')
 
+        if ordering in ('current_value', '-current_value'):
+            qs = cls._annotate_investment_reporting_value(qs)
+            expr = (
+                F('effective_reporting_value').desc(nulls_last=True)
+                if ordering.startswith('-')
+                else F('effective_reporting_value').asc(nulls_last=True)
+            )
+            return qs.order_by(expr, 'id')
+
         return qs.order_by(ordering, 'id')
+
+    @classmethod
+    def get_investment_valuations_queryset(cls, inv: Investment) -> QuerySet[InvestmentValuation]:
+        return (
+            InvestmentValuation.objects.using('default')
+            .filter(investment=inv)
+            .order_by('-valuation_date', '-created_at', '-id')
+        )
+
+    @classmethod
+    def get_investment_transactions_queryset(cls, inv: Investment) -> QuerySet[InvestmentTransaction]:
+        return (
+            InvestmentTransaction.objects.using('default')
+            .filter(investment=inv)
+            .order_by('-transaction_date', '-created_at', '-id')
+        )
+
+    @staticmethod
+    def serialize_valuation_row(v: InvestmentValuation) -> Dict[str, Any]:
+        return {
+            'id': str(v.id),
+            'valuation_date': v.valuation_date.isoformat() if v.valuation_date else None,
+            'amount': str(v.amount),
+            'currency': v.currency,
+            'valuation_method': v.valuation_method,
+            'source': v.source,
+            'notes': v.notes,
+            'created_at': v.created_at.isoformat() if v.created_at else None,
+        }
+
+    @staticmethod
+    def serialize_transaction_row(tx: InvestmentTransaction) -> Dict[str, Any]:
+        return {
+            'id': str(tx.id),
+            'transaction_type': tx.transaction_type,
+            'transaction_date': tx.transaction_date.isoformat() if tx.transaction_date else None,
+            'units': str(tx.units) if tx.units is not None else None,
+            'price_per_unit': str(tx.price_per_unit) if tx.price_per_unit is not None else None,
+            'amount': str(tx.amount),
+            'gross_amount': str(tx.gross_amount) if tx.gross_amount is not None else None,
+            'fees': str(tx.fees),
+            'taxes': str(tx.taxes),
+            'currency': tx.currency,
+            'notes': tx.notes,
+            'reversal_of_id': str(tx.reversal_of_id) if tx.reversal_of_id else None,
+            'created_at': tx.created_at.isoformat() if tx.created_at else None,
+        }
 
     @classmethod
     def get_investment_detail_payload(cls, inv: Investment) -> Dict[str, Any]:
@@ -612,58 +670,15 @@ class AdminPortfolioAssetService:
             for k, v in details.items()
         }
 
-        latest_val = (
-            InvestmentValuation.objects.using('default')
-            .filter(investment=inv)
-            .order_by('-valuation_date', '-created_at')
-            .first()
-        )
-        valuations_qs = (
-            InvestmentValuation.objects.using('default')
-            .filter(investment=inv)
-            .select_related('created_by')
-            .order_by('-valuation_date', '-created_at')
-        )
-        transactions_qs = (
-            InvestmentTransaction.objects.using('default')
-            .filter(investment=inv)
-            .order_by('-transaction_date', '-created_at')
-        )
+        valuations_qs = cls.get_investment_valuations_queryset(inv).select_related('created_by')
+        transactions_qs = cls.get_investment_transactions_queryset(inv)
+        latest_val = valuations_qs.first()
         valuation_count = valuations_qs.count()
         transaction_count = transactions_qs.count()
+        limit = cls.HISTORY_PREVIEW_LIMIT
 
-        valuations_data = [
-            {
-                'id': str(v.id),
-                'valuation_date': v.valuation_date.isoformat() if v.valuation_date else None,
-                'amount': str(v.amount),
-                'currency': v.currency,
-                'valuation_method': v.valuation_method,
-                'source': v.source,
-                'notes': v.notes,
-                'created_at': v.created_at.isoformat() if v.created_at else None,
-            }
-            for v in valuations_qs[:50]
-        ]
-
-        transactions_data = [
-            {
-                'id': str(tx.id),
-                'transaction_type': tx.transaction_type,
-                'transaction_date': tx.transaction_date.isoformat() if tx.transaction_date else None,
-                'units': str(tx.units) if tx.units is not None else None,
-                'price_per_unit': str(tx.price_per_unit) if tx.price_per_unit is not None else None,
-                'amount': str(tx.amount),
-                'gross_amount': str(tx.gross_amount) if tx.gross_amount is not None else None,
-                'fees': str(tx.fees),
-                'taxes': str(tx.taxes),
-                'currency': tx.currency,
-                'notes': tx.notes,
-                'reversal_of_id': str(tx.reversal_of_id) if tx.reversal_of_id else None,
-                'created_at': tx.created_at.isoformat() if tx.created_at else None,
-            }
-            for tx in transactions_qs[:50]
-        ]
+        valuations_data = [cls.serialize_valuation_row(v) for v in valuations_qs[:limit]]
+        transactions_data = [cls.serialize_transaction_row(tx) for tx in transactions_qs[:limit]]
 
         is_consistent = (
             (inv.is_active and inv.closed_date is None and not inv.closure_reason)
@@ -678,7 +693,8 @@ class AdminPortfolioAssetService:
                 inst = inv.instrument
                 if inst:
                     instrument_summary = f"{inst.symbol} - {inst.name} ({inst.asset_class})"
-            except Exception:
+            except (ObjectDoesNotExist, AttributeError):
+                logger.warning("Missing instrument relation on investment_id=%s", inv.id)
                 instrument_summary = f"Instrument ({inv.instrument_id})"
 
         return {
@@ -725,6 +741,9 @@ class AdminPortfolioAssetService:
             'asset_details': serialized_details,
             'valuation_count': valuation_count,
             'transaction_count': transaction_count,
+            'preview_limit': limit,
+            'has_more_valuations': valuation_count > limit,
+            'has_more_transactions': transaction_count > limit,
             'valuations': valuations_data,
             'transactions': transactions_data,
         }
@@ -733,6 +752,15 @@ class AdminPortfolioAssetService:
     def _lock_investment_and_actor(cls, *, actor: User, investment_id: uuid.UUID) -> tuple[User, Investment]:
         locked_actor = User.objects.using('default').select_for_update().get(pk=actor.pk)
         AdminAuthorizationService.require_authorized_admin(locked_actor)
+
+        ref_pid = (
+            Investment.objects.using('default')
+            .filter(pk=investment_id)
+            .values_list('portfolio_id', flat=True)
+            .first()
+        )
+        if ref_pid is not None:
+            Portfolio.objects.using('default').select_for_update().filter(pk=ref_pid).first()
 
         # Lock only the core Investment row (avoid LEFT OUTER JOIN with nullable detail relations under PostgreSQL FOR UPDATE).
         inv = (

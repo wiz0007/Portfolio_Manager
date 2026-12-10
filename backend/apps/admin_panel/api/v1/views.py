@@ -47,18 +47,6 @@ class AdminStandardPagination(PageNumberPagination):
         return val
 
 
-def _resolve_target_user_or_error(user_id: str) -> tuple[User | None, Response | None]:
-    try:
-        parsed = AdminUserManagementService.parse_uuid_or_raise(user_id)
-    except DjangoValidationError as exc:
-        return None, Response({'detail': exc.messages[0]}, status=status.HTTP_400_BAD_REQUEST)
-
-    target = User.objects.using('default').filter(pk=parsed).first()
-    if target is None:
-        return None, Response({'detail': 'User not found.'}, status=status.HTTP_404_NOT_FOUND)
-    return target, None
-
-
 class AdminBaseAPIView(APIView):
     authentication_classes = [EnforcedSessionAuthentication]
     permission_classes = [IsAdminStaffUser]
@@ -122,7 +110,7 @@ class AdminUserDetailView(AdminBaseAPIView):
     """Return profile, activity timestamps, portfolio summary, and allocation for one user."""
 
     def get(self, request, user_id: str):
-        target, err_resp = _resolve_target_user_or_error(user_id)
+        target, err_resp = _resolve_model_or_error(User.objects.using('default'), user_id, 'User')
         if err_resp is not None:
             return err_resp
         AdminAuditService.log_read_access(
@@ -142,7 +130,7 @@ class AdminUserPortfoliosView(AdminBaseAPIView):
     pagination_class = AdminStandardPagination
 
     def get(self, request, user_id: str):
-        target, err_resp = _resolve_target_user_or_error(user_id)
+        target, err_resp = _resolve_model_or_error(User.objects.using('default'), user_id, 'User')
         if err_resp is not None:
             return err_resp
 
@@ -171,7 +159,7 @@ class AdminUserInvestmentsView(AdminBaseAPIView):
     pagination_class = AdminStandardPagination
 
     def get(self, request, user_id: str):
-        target, err_resp = _resolve_target_user_or_error(user_id)
+        target, err_resp = _resolve_model_or_error(User.objects.using('default'), user_id, 'User')
         if err_resp is not None:
             return err_resp
 
@@ -237,7 +225,7 @@ class AdminUserActivityView(AdminBaseAPIView):
     """Return user activity timestamps and administrative status-change audit history."""
 
     def get(self, request, user_id: str):
-        target, err_resp = _resolve_target_user_or_error(user_id)
+        target, err_resp = _resolve_model_or_error(User.objects.using('default'), user_id, 'User')
         if err_resp is not None:
             return err_resp
 
@@ -274,28 +262,22 @@ class AdminUserStatusUpdateView(AdminBaseAPIView):
     """Controlled transactional activation/deactivation of user accounts."""
 
     def patch(self, request, user_id: str):
-        target, err_resp = _resolve_target_user_or_error(user_id)
+        target, err_resp = _resolve_model_or_error(User.objects.using('default'), user_id, 'User')
         if err_resp is not None:
             return err_resp
 
         serializer = AdminUserStatusUpdateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
-        try:
-            result = AdminUserManagementService.update_user_status(
+        return _run_admin_mutation(
+            lambda: AdminUserManagementService.update_user_status(
                 actor=request.user,
                 target_user_id=target.id,
                 is_active=serializer.validated_data['is_active'],
                 reason=serializer.validated_data['reason'],
-            )
-        except DjangoValidationError as exc:
-            raise DRFValidationError(exc.message_dict if hasattr(exc, 'message_dict') else exc.messages)
-        except DjangoPermissionDenied as exc:
-            return Response({'detail': str(exc)}, status=status.HTTP_403_FORBIDDEN)
-        except LookupError:
-            return Response({'detail': 'User not found.'}, status=status.HTTP_404_NOT_FOUND)
-
-        return Response(result, status=status.HTTP_200_OK)
+            ),
+            'User',
+        )
 
 
 def _resolve_model_or_error(queryset, raw_id: str, label: str):
@@ -607,3 +589,59 @@ class AdminInvestmentRestoreVisibilityView(AdminBaseAPIView):
             ),
             'Investment',
         )
+
+
+class AdminInvestmentTransactionsView(AdminBaseAPIView):
+    """Paginated read-only transaction history for a specific investment."""
+
+    pagination_class = AdminStandardPagination
+
+    def get(self, request, investment_id: str):
+        inv, err = _resolve_model_or_error(Investment.objects.using('default'), investment_id, 'Investment')
+        if err is not None:
+            return err
+
+        qs = AdminPortfolioAssetService.get_investment_transactions_queryset(inv)
+        paginator = self.pagination_class()
+        page = paginator.paginate_queryset(qs, request, view=self)
+        AdminAuditService.log_read_access(
+            actor=request.user,
+            action='ADMIN_INVESTMENT_TRANSACTIONS_VIEWED',
+            target_type='Investment',
+            target_id=str(inv.id),
+            surface='REACT_API',
+            metadata={
+                'page': request.query_params.get('page', '1'),
+                'result_count': len(page) if page is not None else 0,
+            },
+        )
+        rows = [AdminPortfolioAssetService.serialize_transaction_row(tx) for tx in page]
+        return paginator.get_paginated_response(rows)
+
+
+class AdminInvestmentValuationsView(AdminBaseAPIView):
+    """Paginated read-only valuation history for a specific investment."""
+
+    pagination_class = AdminStandardPagination
+
+    def get(self, request, investment_id: str):
+        inv, err = _resolve_model_or_error(Investment.objects.using('default'), investment_id, 'Investment')
+        if err is not None:
+            return err
+
+        qs = AdminPortfolioAssetService.get_investment_valuations_queryset(inv)
+        paginator = self.pagination_class()
+        page = paginator.paginate_queryset(qs, request, view=self)
+        AdminAuditService.log_read_access(
+            actor=request.user,
+            action='ADMIN_INVESTMENT_VALUATIONS_VIEWED',
+            target_type='Investment',
+            target_id=str(inv.id),
+            surface='REACT_API',
+            metadata={
+                'page': request.query_params.get('page', '1'),
+                'result_count': len(page) if page is not None else 0,
+            },
+        )
+        rows = [AdminPortfolioAssetService.serialize_valuation_row(v) for v in page]
+        return paginator.get_paginated_response(rows)

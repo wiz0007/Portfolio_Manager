@@ -1,3 +1,4 @@
+from django.db import transaction
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from drf_spectacular.utils import OpenApiResponse, extend_schema
@@ -135,6 +136,42 @@ class InvestmentDetailView(generics.RetrieveUpdateDestroyAPIView):
     def get(self, request, *args, **kwargs):
         return super().get(request, *args, **kwargs)
 
+    def _lock_portfolio_and_investment(self, request):
+        """
+        Lock Portfolio before Investment so customer operations strictly match the
+        global Portfolio -> Investment lock ordering without TOCTOU races or deadlocks.
+        """
+        inv_id = self.kwargs.get(self.lookup_field)
+        portfolio_id_kw = self.kwargs.get('portfolio_id')
+        if portfolio_id_kw:
+            locked_portfolio = get_object_or_404(
+                Portfolio.objects.select_for_update(),
+                id=portfolio_id_kw,
+                user=request.user,
+            )
+        else:
+            ref_pid = (
+                Investment.objects.filter(id=inv_id, user=request.user, is_visible=True)
+                .values_list('portfolio_id', flat=True)
+                .first()
+            )
+            if ref_pid is None:
+                get_object_or_404(Investment, id=inv_id, user=request.user, is_visible=True)
+            locked_portfolio = get_object_or_404(
+                Portfolio.objects.select_for_update(),
+                id=ref_pid,
+                user=request.user,
+            )
+
+        locked_instance = get_object_or_404(
+            Investment.objects.select_for_update(),
+            id=inv_id,
+            user=request.user,
+            portfolio=locked_portfolio,
+            is_visible=True,
+        )
+        return locked_portfolio, locked_instance
+
     @extend_schema(
         summary="Update Investment",
         description="Modifies editable investment fields and nested child attributes.",
@@ -147,17 +184,18 @@ class InvestmentDetailView(generics.RetrieveUpdateDestroyAPIView):
         tags=["Investments"],
     )
     def patch(self, request, *args, **kwargs):
-        instance = self.get_object()
-        if instance.portfolio.is_archived:
-            return Response(
-                {'detail': 'Investments inside an archived portfolio cannot be modified.'},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        serializer = self.get_serializer(instance, data=request.data, partial=True)
-        serializer.is_valid(raise_exception=True)
-        updated_instance = serializer.save()
-        detail_serializer = InvestmentDetailSerializer(updated_instance, context={'request': request})
-        return Response(detail_serializer.data, status=status.HTTP_200_OK)
+        with transaction.atomic(using='default'):
+            locked_portfolio, instance = self._lock_portfolio_and_investment(request)
+            if locked_portfolio.is_archived:
+                return Response(
+                    {'detail': 'Investments inside an archived portfolio cannot be modified.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            serializer = self.get_serializer(instance, data=request.data, partial=True)
+            serializer.is_valid(raise_exception=True)
+            updated_instance = serializer.save()
+            detail_serializer = InvestmentDetailSerializer(updated_instance, context={'request': request})
+            return Response(detail_serializer.data, status=status.HTTP_200_OK)
 
     @extend_schema(
         summary="Delete or Archive Investment",
@@ -175,39 +213,40 @@ class InvestmentDetailView(generics.RetrieveUpdateDestroyAPIView):
         tags=["Investments"],
     )
     def delete(self, request, *args, **kwargs):
-        instance = self.get_object()
-        if instance.portfolio.is_archived:
-            return Response(
-                {'detail': 'Investments inside an archived portfolio cannot be modified or deleted.'},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        has_transactions = instance.transactions.exists()
-        has_valuations = instance.valuations.exists()
-        archive_requested = request.query_params.get('archive', '').lower() in ('true', '1', 't')
-
-        if has_transactions or has_valuations:
-            if archive_requested or not instance.is_active:
-                instance.is_active = False
-                if instance.closed_date is None:
-                    instance.closed_date = timezone.now().date()
-                if not instance.closure_reason:
-                    instance.closure_reason = 'Archived by account owner'
-                instance.save(update_fields=['is_active', 'closed_date', 'closure_reason', 'updated_at'])
+        with transaction.atomic(using='default'):
+            locked_portfolio, instance = self._lock_portfolio_and_investment(request)
+            if locked_portfolio.is_archived:
                 return Response(
-                    {'status': 'archived', 'message': 'Investment holding archived successfully.'},
-                    status=status.HTTP_200_OK,
+                    {'detail': 'Investments inside an archived portfolio cannot be modified or deleted.'},
+                    status=status.HTTP_400_BAD_REQUEST,
                 )
-            return Response(
-                {
-                    'error': 'PROTECTED_FINANCIAL_HISTORY',
-                    'detail': (
-                        'Cannot permanently delete an investment holding with existing transaction or valuation history. '
-                        'Please archive the holding instead by confirming archive (?archive=true).'
-                    ),
-                    'can_archive': True,
-                },
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+            has_transactions = instance.transactions.exists()
+            has_valuations = instance.valuations.exists()
+            archive_requested = request.query_params.get('archive', '').lower() in ('true', '1', 't')
 
-        # No financial history: safe to delete child records and holding
-        return super().delete(request, *args, **kwargs)
+            if has_transactions or has_valuations:
+                if archive_requested or not instance.is_active:
+                    instance.is_active = False
+                    if instance.closed_date is None:
+                        instance.closed_date = timezone.now().date()
+                    if not instance.closure_reason:
+                        instance.closure_reason = 'Archived by account owner'
+                    instance.save(update_fields=['is_active', 'closed_date', 'closure_reason', 'updated_at'])
+                    return Response(
+                        {'status': 'archived', 'message': 'Investment holding archived successfully.'},
+                        status=status.HTTP_200_OK,
+                    )
+                return Response(
+                    {
+                        'error': 'PROTECTED_FINANCIAL_HISTORY',
+                        'detail': (
+                            'Cannot permanently delete an investment holding with existing transaction or valuation history. '
+                            'Please archive the holding instead by confirming archive (?archive=true).'
+                        ),
+                        'can_archive': True,
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            instance.delete()
+            return Response(status=status.HTTP_204_NO_CONTENT)

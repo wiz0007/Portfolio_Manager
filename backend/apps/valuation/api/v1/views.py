@@ -1,5 +1,6 @@
 from decimal import Decimal
 
+from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import status
 from rest_framework.exceptions import NotFound
 from rest_framework.response import Response
@@ -44,15 +45,15 @@ class InvestmentCalculateValuationView(BaseInvestmentScopedView):
 
     def post(self, request, investment_id):
         investment = self.get_investment(investment_id)
-        if investment.portfolio.is_archived:
-            return Response(
-                {'detail': 'Valuations cannot be modified on an archived portfolio.'},
-                status=status.HTTP_400_BAD_REQUEST,
+        try:
+            snapshot = ValuationOrchestrator.calculate_and_record(
+                investment=investment,
+                user=request.user,
+                enforce_active_lifecycle=True,
             )
-        snapshot = ValuationOrchestrator.calculate_and_record(
-            investment=investment,
-            user=request.user,
-        )
+        except DjangoValidationError as exc:
+            detail = exc.messages[0] if getattr(exc, 'messages', None) else str(exc)
+            return Response({'detail': detail}, status=status.HTTP_400_BAD_REQUEST)
         serializer = ValuationSnapshotSerializer(snapshot)
         return Response(serializer.data, status=status.HTTP_201_CREATED)
 
@@ -71,23 +72,23 @@ class InvestmentValuationListCreateView(BaseInvestmentScopedView):
 
     def post(self, request, investment_id):
         investment = self.get_investment(investment_id)
-        if investment.portfolio.is_archived:
-            return Response(
-                {'detail': 'Valuations cannot be recorded on an archived portfolio.'},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
         input_serializer = ManualValuationCreateSerializer(data=request.data)
         input_serializer.is_valid(raise_exception=True)
 
         data = input_serializer.validated_data
-        snapshot = ValuationOrchestrator.record_manual_valuation(
-            investment=investment,
-            amount=data['amount'],
-            valuation_date=data['valuation_date'],
-            user=request.user,
-            notes=data.get('notes', ''),
-            valuation_method=data.get('valuation_method', 'MANUAL'),
-        )
+        try:
+            snapshot = ValuationOrchestrator.record_manual_valuation(
+                investment=investment,
+                amount=data['amount'],
+                valuation_date=data['valuation_date'],
+                user=request.user,
+                notes=data.get('notes', ''),
+                valuation_method=data.get('valuation_method', 'MANUAL'),
+                enforce_active_lifecycle=True,
+            )
+        except DjangoValidationError as exc:
+            detail = exc.messages[0] if getattr(exc, 'messages', None) else str(exc)
+            return Response({'detail': detail}, status=status.HTTP_400_BAD_REQUEST)
 
         serializer = ValuationSnapshotSerializer(snapshot)
         return Response(serializer.data, status=status.HTTP_201_CREATED)

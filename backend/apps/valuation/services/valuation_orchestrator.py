@@ -3,11 +3,13 @@ from decimal import Decimal
 from typing import Any, Dict, Optional
 from zoneinfo import ZoneInfo
 
+from django.core.exceptions import ValidationError
 from django.db import transaction
 
 from apps.assets.models.investment import Investment
 from apps.assets.models.valuations import InvestmentValuation
 from apps.market_data.services.price_resolver import PriceResolver
+from apps.portfolios.models import Portfolio
 from apps.valuation.services.asset_valuation import (
     ValuationStatus,
     get_valuation_strategy,
@@ -27,6 +29,20 @@ class ValuationOrchestrator:
     """
 
     @classmethod
+    def _lock_portfolio_and_investment(cls, investment: Investment, *, enforce_active_lifecycle: bool) -> Investment:
+        Portfolio.objects.select_for_update().filter(pk=investment.portfolio_id).first()
+        locked_inv = Investment.objects.select_for_update().get(id=investment.id)
+        if enforce_active_lifecycle:
+            if not locked_inv.is_visible:
+                raise ValidationError({'investment': 'Investment is not available for customer valuation.'})
+            locked_portfolio = Portfolio.objects.get(pk=locked_inv.portfolio_id)
+            if locked_portfolio.is_archived:
+                raise ValidationError({'portfolio': 'Valuations cannot be modified on an archived portfolio.'})
+            if not locked_inv.is_active:
+                raise ValidationError({'is_active': 'Valuations cannot be modified on a closed investment.'})
+        return locked_inv
+
+    @classmethod
     @transaction.atomic
     def calculate_and_record(
         cls,
@@ -34,15 +50,17 @@ class ValuationOrchestrator:
         user=None,
         as_of: Optional[datetime] = None,
         idempotency_key: Optional[str] = None,
+        enforce_active_lifecycle: bool = False,
     ) -> Optional[InvestmentValuation]:
         """
         Executes the asset's deterministic valuation strategy and atomically persists
         an immutable valuation snapshot while updating Investment.current_value only
         if the snapshot date is >= latest recorded valuation date.
         """
-        # Lock first so the strategy, idempotency check and current-value update all
-        # operate against one stable investment row.
-        locked_inv = Investment.objects.select_for_update().get(id=investment.id)
+        # Lock Portfolio -> Investment so lifecycle transitions serialize deterministically.
+        locked_inv = cls._lock_portfolio_and_investment(
+            investment, enforce_active_lifecycle=enforce_active_lifecycle
+        )
         if idempotency_key:
             existing_event_snapshot = locked_inv.valuations.filter(
                 metadata__market_data_event_id=str(idempotency_key)
@@ -129,6 +147,7 @@ class ValuationOrchestrator:
         user=None,
         notes: str = '',
         valuation_method: str = 'MANUAL',
+        enforce_active_lifecycle: bool = False,
     ) -> InvestmentValuation:
         """
         Records a user-specified valuation snapshot and updates Investment.current_value
@@ -136,7 +155,9 @@ class ValuationOrchestrator:
         """
         dec_amount = quantize_currency(to_decimal(amount))
 
-        locked_inv = Investment.objects.select_for_update().get(id=investment.id)
+        locked_inv = cls._lock_portfolio_and_investment(
+            investment, enforce_active_lifecycle=enforce_active_lifecycle
+        )
         latest_existing = locked_inv.valuations.order_by('-valuation_date', '-created_at').first()
 
         snapshot = InvestmentValuation.objects.create(

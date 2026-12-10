@@ -18,6 +18,9 @@ export interface AdminPortfolioListItem {
   hidden_investment_count: number;
   current_valuation: string;
   unconverted_holdings_count: number;
+  reporting_currency?: string;
+  reporting_valuation?: string | null;
+  reporting_unconverted_holdings_count?: number;
   created_at: string | null;
   updated_at: string | null;
 }
@@ -175,6 +178,9 @@ export interface AdminInvestmentDetail {
   asset_details: Record<string, unknown>;
   valuation_count: number;
   transaction_count: number;
+  preview_limit?: number;
+  has_more_valuations?: boolean;
+  has_more_transactions?: boolean;
   valuations: AdminInvestmentValuationRecord[];
   transactions: AdminInvestmentTransactionRecord[];
 }
