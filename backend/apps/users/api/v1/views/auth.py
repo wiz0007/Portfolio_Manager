@@ -319,11 +319,28 @@ class PasswordResetConfirmView(APIView):
         serializer = PasswordResetConfirmSerializer(data=request.data, context={'reset_user': reset_user})
         serializer.is_valid(raise_exception=True)
 
-        PasswordResetService.confirm_password_reset(
-            user=serializer.validated_data['user'],
-            new_password=serializer.validated_data['new_password'],
-            request=request,
-        )
+        from django.core.exceptions import ValidationError as DjangoValidationError
+
+        try:
+            PasswordResetService.confirm_password_reset_by_token(
+                uid=serializer.validated_data['uid'],
+                token=serializer.validated_data['token'],
+                new_password=serializer.validated_data['new_password'],
+                request=request,
+            )
+        except DjangoValidationError as exc:
+            if getattr(exc, 'code', None) == 'invalid_or_expired_token':
+                return Response(
+                    {
+                        "detail": "Password reset link is invalid or has expired.",
+                        "code": "invalid_or_expired_token",
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            return Response(
+                {"new_password": list(exc.messages)},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
         return Response(
             {"detail": "Password has been reset successfully."},

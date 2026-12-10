@@ -101,19 +101,21 @@ class AdminPortfolioAssetService:
     def _annotate_investment_reporting_value(cls, inv_qs: QuerySet[Investment]) -> QuerySet[Investment]:
         """
         Annotate investments with `effective_reporting_value` normalized into REPORTING_CURRENCY.
-        Investments with null current_value or missing FX rate receive NULL so global sorting
-        never equates unconvertible currencies with zero and always orders incomplete items last.
+        Investments with missing valuation (`current_value is None` or `0` without any snapshot)
+        or missing/expired FX rate receive NULL so global sorting always orders incomplete items last.
         """
         eff_date = timezone.now().astimezone(MARKET_TZ).date()
+        missing_val_q = AdminUserManagementService._missing_valuation_q()
         currencies = list(
             inv_qs.order_by()
-            .filter(current_value__isnull=False)
+            .exclude(missing_val_q)
             .values_list('currency', flat=True)
             .distinct()
         )
         fx_cache = AdminUserManagementService._build_fx_rate_cache(
             currencies, REPORTING_CURRENCY, eff_date
         )
+        valued_sq = InvestmentValuation.objects.using('default').values('investment_id')
         whens = []
         for raw_curr in currencies:
             norm_curr = (raw_curr or REPORTING_CURRENCY).upper().strip()
@@ -121,8 +123,8 @@ class AdminPortfolioAssetService:
             if rate is not None and fx_status != 'MISSING':
                 whens.append(
                     When(
-                        currency=raw_curr,
-                        current_value__isnull=False,
+                        Q(currency=raw_curr) & Q(current_value__isnull=False)
+                        & (Q(current_value__gt=0) | Q(pk__in=Subquery(valued_sq))),
                         then=F('current_value') * Value(
                             rate, output_field=DecimalField(max_digits=20, decimal_places=6)
                         ),
@@ -228,7 +230,7 @@ class AdminPortfolioAssetService:
         if ordering in ('current_valuation', '-current_valuation'):
             qs = AdminUserManagementService.build_portfolio_reporting_valuation_annotations(qs)
             sql_order = '-computed_valuation' if ordering.startswith('-') else 'computed_valuation'
-            return qs.order_by('sort_missing_fx_bucket', sql_order, 'id')
+            return qs.order_by('sort_completeness_bucket', sql_order, 'id')
 
         if ordering in ('investment_count', '-investment_count'):
             sql_order = '-total_investment_count' if ordering.startswith('-') else 'total_investment_count'
@@ -245,13 +247,20 @@ class AdminPortfolioAssetService:
         base_rows = AdminUserManagementService.serialize_portfolio_page(portfolio_list)
         by_pid = {row['id']: row for row in base_rows}
 
-        hidden_counts = {
-            str(row['portfolio_id']): row['c']
-            for row in Investment.objects.using('default')
-            .filter(portfolio_id__in=[p.id for p in portfolio_list], is_visible=False)
-            .values('portfolio_id')
-            .annotate(c=Count('id'))
-        }
+        missing_hidden_pids = [
+            p.id for p in portfolio_list if not hasattr(p, 'hidden_investment_count')
+        ]
+        hidden_counts = (
+            {
+                str(row['portfolio_id']): row['c']
+                for row in Investment.objects.using('default')
+                .filter(portfolio_id__in=missing_hidden_pids, is_visible=False)
+                .values('portfolio_id')
+                .annotate(c=Count('id'))
+            }
+            if missing_hidden_pids
+            else {}
+        )
 
         enriched: List[Dict[str, Any]] = []
         for p in portfolio_list:
@@ -274,7 +283,14 @@ class AdminPortfolioAssetService:
                 'closed_investment_count': getattr(p, 'closed_investment_count', row['closed_investment_count']),
                 'hidden_investment_count': getattr(p, 'hidden_investment_count', hidden_counts.get(pid, 0)),
                 'current_valuation': row['current_valuation'],
+                'active_valuation': row['active_valuation'],
+                'closed_valuation': row['closed_valuation'],
+                'total_recorded_valuation': row['total_recorded_valuation'],
+                'valuation_status': row['valuation_status'],
                 'unconverted_holdings_count': row['unconverted_holdings_count'],
+                'missing_valuation_count': row['missing_valuation_count'],
+                'unverified_valuation_count': row['unverified_valuation_count'],
+                'stale_fx_holdings_count': row['stale_fx_holdings_count'],
                 'reporting_currency': row['reporting_currency'],
                 'reporting_valuation': row['reporting_valuation'],
                 'reporting_unconverted_holdings_count': row['reporting_unconverted_holdings_count'],
@@ -290,14 +306,15 @@ class AdminPortfolioAssetService:
         inv_rows = list(
             Investment.objects.using('default')
             .filter(portfolio=portfolio)
-            .values('category', 'currency', 'is_active', 'is_visible', 'current_value')
+            .values('id', 'category', 'currency', 'is_active', 'is_visible', 'current_value')
         )
+        snapshot_inv_ids = AdminUserManagementService._get_snapshot_investment_ids(r['id'] for r in inv_rows)
 
         pair_cache: Dict[str, Any] = {dst: (Decimal('1.000000'), 'SAME_CURRENCY')}
         for row in inv_rows:
             src = (row['currency'] or dst).upper()
             if src not in pair_cache:
-                pair_cache[src] = FXConversionService.get_rate(src, dst, eff_date, max_staleness_days=365)
+                pair_cache[src] = FXConversionService.get_rate(src, dst, eff_date)
 
         total_count = len(inv_rows)
         active_count = 0
@@ -308,7 +325,10 @@ class AdminPortfolioAssetService:
         closed_val = Decimal('0.00')
         unconverted_count = 0
         missing_val_count = 0
+        unverified_val_count = 0
+        stale_fx_count = 0
         missing_fx_currencies = set()
+        stale_fx_currencies = set()
         cat_totals: Dict[str, Decimal] = {}
         unconverted_by_currency: Dict[str, Dict[str, Any]] = {}
 
@@ -324,13 +344,16 @@ class AdminPortfolioAssetService:
             else:
                 closed_count += 1
 
-            raw_val = row['current_value']
-            if raw_val is None:
+            has_snap = row['id'] in snapshot_inv_ids
+            val_state = AdminUserManagementService.classify_valuation_state(row['current_value'], has_snap)
+            if val_state == 'MISSING_VALUATION':
                 if is_act:
                     missing_val_count += 1
                 continue
+            if is_act and val_state == 'UNVERIFIED':
+                unverified_val_count += 1
 
-            dec_val = to_decimal(raw_val)
+            dec_val = to_decimal(row['current_value'])
             src = (row['currency'] or dst).upper()
             rate, fx_status = pair_cache.get(src, (None, 'MISSING'))
             if rate is None or fx_status == 'MISSING':
@@ -353,6 +376,9 @@ class AdminPortfolioAssetService:
                 else:
                     bucket['closed_amount'] += dec_val
                 continue
+            if fx_status == 'STALE':
+                stale_fx_count += 1
+                stale_fx_currencies.add(src)
 
             conv = dec_val * rate
             if is_act:
@@ -416,6 +442,7 @@ class AdminPortfolioAssetService:
             },
             'financial_summary': {
                 'total_current_valuation': str(quantize_currency(total_val)),
+                'total_recorded_valuation': str(quantize_currency(total_val)),
                 'active_valuation': str(quantize_currency(active_val)),
                 'closed_valuation': str(quantize_currency(closed_val)),
                 'valuation_currency': dst,
@@ -427,7 +454,15 @@ class AdminPortfolioAssetService:
                 'hidden_investments': hidden_count,
                 'unconverted_holdings_count': unconverted_count,
                 'missing_fx_currencies': sorted(missing_fx_currencies),
+                'stale_fx_holdings_count': stale_fx_count,
+                'stale_fx_currencies': sorted(stale_fx_currencies),
+                'fx_freshness_status': (
+                    'MISSING'
+                    if unconverted_count > 0
+                    else ('STALE' if stale_fx_count > 0 else ('NOT_APPLICABLE' if total_count == 0 else 'EXACT'))
+                ),
                 'missing_valuation_count': missing_val_count,
+                'unverified_valuation_count': unverified_val_count,
                 'unconverted_currency_totals': unconverted_list,
             },
             'category_allocation': category_allocation,
@@ -577,14 +612,22 @@ class AdminPortfolioAssetService:
 
         if ordering in ('acquisition_date', '-acquisition_date'):
             # Category-aware SQL Case matching extract_investment_details_and_date 1:1
-            # (strictly excluding CashAccountDetail.balance_date).
+            # (strictly excluding CashAccountDetail.balance_date, and never falling back
+            # to deposit_detail__start_date when a bond_detail record exists).
             qs = qs.annotate(
                 effective_acquisition_date=Coalesce(
                     'acquisition_date',
                     Case(
                         When(
                             category=AssetCategory.FIXED_INCOME,
-                            then=Coalesce('bond_detail__purchase_date', 'deposit_detail__start_date'),
+                            bond_detail__isnull=False,
+                            then=F('bond_detail__purchase_date'),
+                        ),
+                        When(
+                            category=AssetCategory.FIXED_INCOME,
+                            bond_detail__isnull=True,
+                            deposit_detail__isnull=False,
+                            then=F('deposit_detail__start_date'),
                         ),
                         When(category=AssetCategory.EQUITY, then=F('equity_detail__purchase_date')),
                         When(category=AssetCategory.MUTUAL_FUNDS, then=F('mutual_fund_detail__purchase_date')),
@@ -640,6 +683,8 @@ class AdminPortfolioAssetService:
             'currency': v.currency,
             'valuation_method': v.valuation_method,
             'source': v.source,
+            'source_reference': v.source_reference or '',
+            'observed_at': v.observed_at.isoformat() if v.observed_at else None,
             'notes': v.notes,
             'created_at': v.created_at.isoformat() if v.created_at else None,
         }
@@ -656,9 +701,11 @@ class AdminPortfolioAssetService:
             'gross_amount': str(tx.gross_amount) if tx.gross_amount is not None else None,
             'fees': str(tx.fees),
             'taxes': str(tx.taxes),
+            'net_cash_flow': str(tx.net_cash_flow) if tx.net_cash_flow is not None else None,
             'currency': tx.currency,
             'notes': tx.notes,
             'reversal_of_id': str(tx.reversal_of_id) if tx.reversal_of_id else None,
+            'reversal_reason': sanitize_text_value(tx.reversal_reason, max_length=500) if tx.reversal_of_id else '',
             'created_at': tx.created_at.isoformat() if tx.created_at else None,
         }
 
@@ -796,10 +843,7 @@ class AdminPortfolioAssetService:
                 raise ValidationError({'is_active': 'Investment is already closed.'})
 
             acq_date = resolve_acquisition_date(inv)
-            if acq_date is not None and closed_date < acq_date:
-                raise ValidationError(
-                    {'closed_date': f"Closure date cannot precede acquisition date ({acq_date.isoformat()})."}
-                )
+            inv.assert_valid_closure_date(closed_date, acquisition_date=acq_date)
 
             before = {
                 'is_active': inv.is_active,

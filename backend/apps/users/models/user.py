@@ -11,6 +11,8 @@ from django.db import models
 from django.utils import timezone
 from django.utils.crypto import salted_hmac
 
+from apps.users.validators import validate_user_password
+
 
 class UserManager(BaseUserManager):
     """Custom manager for the User model with email as unique identifier."""
@@ -23,7 +25,8 @@ class UserManager(BaseUserManager):
             raise ValueError("Demo accounts cannot have staff or superuser privileges.")
         email = self.normalize_email(email)
         user = self.model(email=email, full_name=full_name, **extra_fields)
-        if password:
+        if password is not None and password != "":
+            validate_user_password(password, user=user)
             user.set_password(password)
         else:
             user.set_unusable_password()

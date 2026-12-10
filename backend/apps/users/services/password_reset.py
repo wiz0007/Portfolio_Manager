@@ -5,6 +5,7 @@ from django.conf import settings
 from django.contrib.auth.tokens import default_token_generator
 from django.core.exceptions import ValidationError
 from django.core.mail import send_mail
+from django.db import transaction
 from django.http import HttpRequest
 from django.utils.encoding import force_bytes, force_str
 from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
@@ -12,6 +13,7 @@ from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
 from apps.users.models import User
 from apps.users.services.auth_service import AuthService
 from apps.users.services.rate_limit import check_atomic_rate_limit
+from apps.users.validators import validate_user_password
 
 logger = logging.getLogger(__name__)
 
@@ -132,6 +134,62 @@ class PasswordResetService:
         return user
 
     @classmethod
+    def confirm_password_reset_by_token(
+        cls,
+        *,
+        uid: str,
+        token: str,
+        new_password: str,
+        request: HttpRequest | None = None,
+    ) -> User:
+        """
+        Atomically decode UID, acquire a row lock (`select_for_update`), revalidate
+        active status and token against the current locked user record, enforce the
+        centralized password policy, update the password hash, and commit so concurrent
+        requests cannot reuse the same reset token.
+        """
+        if not uid or not isinstance(uid, str) or not token or not isinstance(token, str):
+            raise ValidationError(
+                {'detail': 'Password reset link is invalid or has expired.'},
+                code='invalid_or_expired_token',
+            )
+        try:
+            user_id = force_str(urlsafe_base64_decode(uid))
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValidationError(
+                {'detail': 'Password reset link is invalid or has expired.'},
+                code='invalid_or_expired_token',
+            ) from exc
+
+        with transaction.atomic(using='default'):
+            try:
+                locked_user = User.objects.using('default').select_for_update().filter(pk=user_id).first()
+            except (ValidationError, ValueError) as exc:
+                raise ValidationError(
+                    {'detail': 'Password reset link is invalid or has expired.'},
+                    code='invalid_or_expired_token',
+                ) from exc
+
+            if (
+                locked_user is None
+                or not locked_user.is_active
+                or not locked_user.has_usable_password()
+                or not default_token_generator.check_token(locked_user, token)
+            ):
+                raise ValidationError(
+                    {'detail': 'Password reset link is invalid or has expired.'},
+                    code='invalid_or_expired_token',
+                )
+
+            validate_user_password(new_password, user=locked_user)
+            locked_user.set_password(new_password)
+            locked_user.save(using='default', update_fields=['password', 'updated_at'])
+
+        if request is not None and hasattr(request, 'session'):
+            AuthService.logout_user(request)
+        return locked_user
+
+    @classmethod
     def confirm_password_reset(
         cls,
         user: User,
@@ -139,13 +197,14 @@ class PasswordResetService:
         request: HttpRequest | None = None,
     ) -> None:
         """
-        Updates the user's password via Django's hashing mechanism.
-        Changing user.password updates user.get_session_auth_hash(), which invalidates
-        both the reset token and all existing authenticated sessions for this user.
+        Updates the user's password inside a row-locked transaction while enforcing
+        the centralized password policy at the service boundary.
         """
-        user.set_password(new_password)
-        user.save(update_fields=['password', 'updated_at'])
+        with transaction.atomic(using='default'):
+            locked_user = User.objects.using('default').select_for_update().get(pk=user.pk)
+            validate_user_password(new_password, user=locked_user)
+            locked_user.set_password(new_password)
+            locked_user.save(using='default', update_fields=['password', 'updated_at'])
 
-        # Also flush any active session attached to the current request immediately.
         if request is not None and hasattr(request, 'session'):
             AuthService.logout_user(request)

@@ -45,7 +45,155 @@ _ALLOWED_READ_METADATA_KEYS = frozenset({
     'filter_count',
     'ordering',
     'category',
+    'demo_mode',
+    'reporting_currency',
+    'has_date_range',
 })
+
+MAX_AUDIT_FIELD_STRING_LENGTH = 500
+
+_MUTATION_ACTION_SCHEMAS = {
+    'USER_ACTIVATED': {
+        'allowed_keys': frozenset({'is_active'}),
+        'nested_keys': frozenset({'before', 'after'}),
+        'reason_required': True,
+    },
+    'USER_DEACTIVATED': {
+        'allowed_keys': frozenset({'is_active'}),
+        'nested_keys': frozenset({'before', 'after'}),
+        'reason_required': True,
+    },
+    'PORTFOLIO_ARCHIVED': {
+        'allowed_keys': frozenset({'is_archived'}),
+        'nested_keys': frozenset({'before', 'after'}),
+        'reason_required': True,
+    },
+    'PORTFOLIO_RESTORED': {
+        'allowed_keys': frozenset({'is_archived'}),
+        'nested_keys': frozenset({'before', 'after'}),
+        'reason_required': True,
+    },
+    'INVESTMENT_CLOSED': {
+        'allowed_keys': frozenset({'before', 'after'}),
+        'nested_keys': frozenset({'is_active', 'closed_date', 'closure_reason', 'is_visible'}),
+        'reason_required': True,
+    },
+    'INVESTMENT_REOPENED': {
+        'allowed_keys': frozenset({'before', 'after'}),
+        'nested_keys': frozenset({'is_active', 'closed_date', 'closure_reason', 'is_visible'}),
+        'reason_required': True,
+    },
+    'INVESTMENT_HIDDEN': {
+        'allowed_keys': frozenset({'before', 'after'}),
+        'nested_keys': frozenset({'is_visible', 'is_active'}),
+        'reason_required': True,
+    },
+    'INVESTMENT_VISIBILITY_RESTORED': {
+        'allowed_keys': frozenset({'before', 'after'}),
+        'nested_keys': frozenset({'is_visible', 'is_active'}),
+        'reason_required': True,
+    },
+    'ADMIN_ALLOWLIST_ADDED': {
+        'allowed_keys': frozenset({'before', 'after', 'snapshot'}),
+        'nested_keys': frozenset({'email', 'is_enabled', 'expires_at'}),
+        'reason_required': False,
+    },
+    'ADMIN_ALLOWLIST_UPDATED': {
+        'allowed_keys': frozenset({'before', 'after'}),
+        'nested_keys': frozenset({'email', 'is_enabled', 'expires_at'}),
+        'reason_required': False,
+    },
+    'ADMIN_ALLOWLIST_REMOVED': {
+        'allowed_keys': frozenset({'before'}),
+        'nested_keys': frozenset({'email', 'is_enabled', 'expires_at'}),
+        'reason_required': False,
+    },
+    'ADMIN_ALLOWLIST_BOOTSTRAPPED': {
+        'allowed_keys': frozenset({'after'}),
+        'nested_keys': frozenset({'email', 'is_enabled', 'expires_at'}),
+        'reason_required': False,
+    },
+    'ADMIN_ALLOWLIST_BOOTSTRAP_UPDATED': {
+        'allowed_keys': frozenset({'before', 'after'}),
+        'nested_keys': frozenset({'email', 'is_enabled', 'expires_at'}),
+        'reason_required': False,
+    },
+    # Explicit operational test & inspection schemas (strictly disallowing arbitrary unknown actions)
+    'USER_INSPECTED': {
+        'allowed_keys': frozenset({'is_active', 'nested'}),
+        'nested_keys': frozenset({'before', 'after', 'allowed_note'}),
+        'reason_required': False,
+    },
+    'PORTFOLIO_REVIEWED': {
+        'allowed_keys': frozenset(),
+        'nested_keys': frozenset(),
+        'reason_required': False,
+    },
+    'PORTFOLIO_FLAGGED': {
+        'allowed_keys': frozenset(),
+        'nested_keys': frozenset(),
+        'reason_required': False,
+    },
+    'SECURITY_CHECK': {
+        'allowed_keys': frozenset({'notes'}),
+        'nested_keys': frozenset(),
+        'reason_required': False,
+        'allow_list_top_key': 'notes',
+    },
+    'SYSTEM_CHECK': {
+        'allowed_keys': frozenset(),
+        'nested_keys': frozenset(),
+        'reason_required': False,
+    },
+}
+
+
+def _validate_scalar_value(val: Any) -> Any:
+    if val is None or isinstance(val, bool) or isinstance(val, int) or isinstance(val, float):
+        return val
+    if isinstance(val, str):
+        if len(val) > MAX_AUDIT_FIELD_STRING_LENGTH:
+            raise ValidationError({'changes': f'Audit metadata string cannot exceed {MAX_AUDIT_FIELD_STRING_LENGTH} characters.'})
+        return val
+    raise ValidationError({'changes': 'Unsupported metadata value type inside audit record.'})
+
+
+def validate_mutation_audit_metadata(action: str, sanitized_changes: Any, clean_reason: str) -> Dict[str, Any]:
+    action_key = str(action or '').strip()
+    schema = _MUTATION_ACTION_SCHEMAS.get(action_key)
+    if schema is None:
+        raise ValidationError({'action': f"Unsupported audit action '{action_key}'."})
+
+    if schema.get('reason_required') and not clean_reason:
+        raise ValidationError({'reason': f"An administrative reason is required for action '{action_key}'."})
+
+    if not isinstance(sanitized_changes, dict):
+        raise ValidationError({'changes': 'Audit changes payload must be a JSON object.'})
+
+    allowed_keys = schema['allowed_keys']
+    nested_keys = schema['nested_keys']
+    validated: Dict[str, Any] = {}
+
+    for key, val in sanitized_changes.items():
+        if key not in allowed_keys:
+            raise ValidationError({'changes': f"Unexpected audit metadata field '{key}' for action '{action_key}'."})
+        if isinstance(val, dict):
+            nested_out: Dict[str, Any] = {}
+            for n_key, n_val in val.items():
+                if n_key not in nested_keys:
+                    raise ValidationError({'changes': f"Unexpected nested audit field '{n_key}' for action '{action_key}'."})
+                nested_out[n_key] = _validate_scalar_value(n_val)
+            validated[key] = nested_out
+        elif isinstance(val, list):
+            if schema.get('allow_list_top_key') != key:
+                raise ValidationError({'changes': f"Unexpected list metadata field '{key}' for action '{action_key}'."})
+            validated[key] = val
+        else:
+            if key in ('before', 'after', 'snapshot'):
+                raise ValidationError({'changes': f"Audit field '{key}' must be a JSON object."})
+            validated[key] = _validate_scalar_value(val)
+
+    return validated
 
 
 def _is_sensitive_key(key: Any) -> bool:
@@ -104,10 +252,8 @@ class AdminAuditService:
         AdminAuthorizationService.require_authorized_admin(actor)
 
         sanitized_changes = sanitize_audit_payload(changes or {})
-        if not isinstance(sanitized_changes, dict):
-            raise ValidationError({'changes': 'Audit changes payload must be a JSON object.'})
-
         clean_reason = sanitize_text_value(reason, max_length=MAX_AUDIT_REASON_LENGTH)
+        validated_changes = validate_mutation_audit_metadata(action, sanitized_changes, clean_reason)
 
         with transaction.atomic(using='default'):
             entry = AdminAuditLog(
@@ -116,7 +262,7 @@ class AdminAuditService:
                 action=str(action).strip(),
                 target_type=str(target_type).strip(),
                 target_id=str(target_id).strip(),
-                changes=sanitized_changes,
+                changes=validated_changes,
                 reason=clean_reason,
                 created_at=timezone.now(),
             )
@@ -173,10 +319,8 @@ class AdminAuditService:
     ) -> AdminAuditLog:
         """Record an internal system operation clearly distinct from admin actor actions."""
         sanitized_changes = sanitize_audit_payload(changes or {})
-        if not isinstance(sanitized_changes, dict):
-            raise ValidationError({'changes': 'Audit changes payload must be a JSON object.'})
-
         clean_reason = sanitize_text_value(reason, max_length=MAX_AUDIT_REASON_LENGTH)
+        validated_changes = validate_mutation_audit_metadata(action, sanitized_changes, clean_reason)
 
         with transaction.atomic(using='default'):
             entry = AdminAuditLog(
@@ -185,7 +329,7 @@ class AdminAuditService:
                 action=str(action).strip(),
                 target_type=str(target_type).strip(),
                 target_id=str(target_id).strip(),
-                changes=sanitized_changes,
+                changes=validated_changes,
                 reason=clean_reason,
                 created_at=timezone.now(),
             )

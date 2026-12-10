@@ -2,7 +2,9 @@ import uuid
 
 from django.conf import settings
 from django.db import models
+from django.db.models import Q
 
+from .immutability import ImmutableFinancialManager
 from .investment import Investment
 
 
@@ -38,6 +40,8 @@ class InvestmentValuation(models.Model):
 
     created_at = models.DateTimeField(auto_now_add=True)
 
+    objects = ImmutableFinancialManager()
+
     class Meta:
         db_table = 'investment_valuations'
         ordering = ['-valuation_date', '-created_at']
@@ -46,16 +50,25 @@ class InvestmentValuation(models.Model):
             models.Index(fields=['investment', 'source', '-created_at'], name='inv_val_src_created_idx'),
             models.Index(fields=['investment', 'valuation_method'], name='inv_val_meth_idx'),
         ]
+        constraints = [
+            models.CheckConstraint(condition=Q(amount__gte=0), name='inv_val_amount_non_negative'),
+        ]
+
+    def _prepare_immutable_insert(self):
+        from decimal import Decimal
+
+        from django.core.exceptions import ValidationError
+
+        if self.amount is None or self.amount < 0:
+            raise ValidationError({'amount': 'Valuation amount cannot be negative.'})
+        if isinstance(self.amount, Decimal):
+            self.amount = self.amount.quantize(Decimal('0.0001'))
 
     def save(self, *args, **kwargs):
         if not self._state.adding and self.pk:
             from django.core.exceptions import ValidationError
             raise ValidationError("Valuation snapshots are immutable point-in-time audit records and cannot be modified.")
-        if self.amount is None or self.amount < 0:
-            raise ValidationError({'amount': 'Valuation amount cannot be negative.'})
-        from decimal import Decimal
-        if self.amount is not None and isinstance(self.amount, Decimal):
-            self.amount = self.amount.quantize(Decimal('0.0001'))
+        self._prepare_immutable_insert()
         self.full_clean()
         super().save(*args, **kwargs)
 

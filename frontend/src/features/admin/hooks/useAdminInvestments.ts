@@ -64,7 +64,9 @@ export function useAdminInvestmentTransactions(
       ),
     enabled: Boolean(investmentId) && enabled,
     placeholderData: (previousData, previousQuery) =>
-      previousQuery?.state.status === 'error' ? undefined : previousData,
+      previousQuery?.queryKey?.[1] === investmentId && previousQuery?.state.status !== 'error'
+        ? previousData
+        : undefined,
     staleTime: 15 * 1000,
     gcTime: 60 * 1000,
     retry: false,
@@ -87,7 +89,9 @@ export function useAdminInvestmentValuations(
       ),
     enabled: Boolean(investmentId) && enabled,
     placeholderData: (previousData, previousQuery) =>
-      previousQuery?.state.status === 'error' ? undefined : previousData,
+      previousQuery?.queryKey?.[1] === investmentId && previousQuery?.state.status !== 'error'
+        ? previousData
+        : undefined,
     staleTime: 15 * 1000,
     gcTime: 60 * 1000,
     retry: false,

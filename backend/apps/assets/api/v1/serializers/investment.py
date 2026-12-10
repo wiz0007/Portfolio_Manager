@@ -633,6 +633,10 @@ class InvestmentUpdateSerializer(serializers.ModelSerializer):
                     instance.closed_date = timezone.now().date()
                 if not instance.closure_reason:
                     instance.closure_reason = 'Closed by account owner'
+                try:
+                    instance.assert_valid_closure_date(instance.closed_date)
+                except Exception as exc:
+                    raise serializers.ValidationError({'closed_date': str(exc)}) from exc
             instance.save()
 
             # Record new valuation snapshot if current_value was explicitly modified

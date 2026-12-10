@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ArrowLeft, Eye, EyeOff, Lock, Unlock } from 'lucide-react';
 import { ApiClientError } from '@/services/api/client';
@@ -26,6 +26,15 @@ export const AdminInvestmentDetailPage: React.FC = () => {
   const [actionMode, setActionMode] = useState<ActionMode>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
+
+  useEffect(() => {
+    setHistoryTab('transactions');
+    setTxPage(1);
+    setValPage(1);
+    setActionMode(null);
+    setActionError(null);
+    setActionSuccess(null);
+  }, [investmentId]);
 
   const detailQuery = useAdminInvestmentDetail(investmentId);
   const txPaginationNeeded = Boolean(detailQuery.data?.has_more_transactions || txPage > 1);
@@ -419,8 +428,10 @@ export const AdminInvestmentDetailPage: React.FC = () => {
                           <th className="py-2 pr-4 text-left">Date</th>
                           <th className="py-2 pr-4 text-left">Type</th>
                           <th className="py-2 pr-4 text-right">Units</th>
-                          <th className="py-2 pr-4 text-right">Amount</th>
-                          <th className="py-2 text-left">Notes</th>
+                          <th className="py-2 pr-4 text-right">Gross / Amount</th>
+                          <th className="py-2 pr-4 text-right">Fees / Taxes</th>
+                          <th className="py-2 pr-4 text-right">Net Cash Flow</th>
+                          <th className="py-2 text-left">Notes / Reversal</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-theme-border">
@@ -430,9 +441,28 @@ export const AdminInvestmentDetailPage: React.FC = () => {
                             <td className="py-2 pr-4 font-medium text-theme-text">{tx.transaction_type}</td>
                             <td className="py-2 pr-4 text-right tabular-nums text-theme-text">{tx.units ?? '—'}</td>
                             <td className="py-2 pr-4 text-right tabular-nums font-semibold text-theme-text">
-                              {tx.currency} {tx.amount}
+                              <div>{tx.currency} {tx.amount}</div>
+                              {tx.gross_amount ? (
+                                <div className="text-[11px] font-normal text-theme-text-muted">
+                                  Gross: {tx.currency} {tx.gross_amount}
+                                </div>
+                              ) : null}
                             </td>
-                            <td className="py-2 text-theme-text-muted">{tx.notes || '—'}</td>
+                            <td className="py-2 pr-4 text-right tabular-nums text-theme-text-muted">
+                              Fees: {tx.fees || '0.00'} · Tax: {tx.taxes || '0.00'}
+                            </td>
+                            <td className="py-2 pr-4 text-right tabular-nums text-theme-text">
+                              {tx.net_cash_flow ? `${tx.currency} ${tx.net_cash_flow}` : '—'}
+                            </td>
+                            <td className="py-2 text-theme-text-muted">
+                              <div>{tx.notes || '—'}</div>
+                              {tx.reversal_of_id ? (
+                                <div className="text-[11px] text-amber-500">
+                                  Reversal of {tx.reversal_of_id}
+                                  {tx.reversal_reason ? ` (${tx.reversal_reason})` : ''}
+                                </div>
+                              ) : null}
+                            </td>
                           </tr>
                         ))}
                       </tbody>
@@ -498,7 +528,8 @@ export const AdminInvestmentDetailPage: React.FC = () => {
                         <th className="py-2 pr-4 text-left">Valuation Date</th>
                         <th className="py-2 pr-4 text-right">Amount</th>
                         <th className="py-2 pr-4 text-left">Method</th>
-                        <th className="py-2 pr-4 text-left">Source</th>
+                        <th className="py-2 pr-4 text-left">Source / Reference</th>
+                        <th className="py-2 pr-4 text-left">Observed At</th>
                         <th className="py-2 text-left">Notes</th>
                       </tr>
                     </thead>
@@ -510,7 +541,15 @@ export const AdminInvestmentDetailPage: React.FC = () => {
                             {val.currency} {val.amount}
                           </td>
                           <td className="py-2 pr-4 text-theme-text">{val.valuation_method}</td>
-                          <td className="py-2 pr-4 text-theme-text-muted">{val.source}</td>
+                          <td className="py-2 pr-4 text-theme-text-muted">
+                            <div>{val.source}</div>
+                            {val.source_reference ? (
+                              <div className="text-[11px] text-theme-text-muted/80">{val.source_reference}</div>
+                            ) : null}
+                          </td>
+                          <td className="py-2 pr-4 text-theme-text-muted">
+                            {val.observed_at ? formatExactTimestamp(val.observed_at) : '—'}
+                          </td>
                           <td className="py-2 text-theme-text-muted">{val.notes || '—'}</td>
                         </tr>
                       ))}

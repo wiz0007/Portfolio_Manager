@@ -2,9 +2,11 @@ import uuid
 
 from django.conf import settings
 from django.db import models
+from django.db.models import Q
 
 from apps.portfolios.models import Portfolio
 
+from .immutability import ImmutableFinancialManager
 from .investment import Investment
 
 
@@ -77,12 +79,25 @@ class InvestmentTransaction(models.Model):
 
     created_at = models.DateTimeField(auto_now_add=True)
 
+    objects = ImmutableFinancialManager()
+
     class Meta:
         db_table = 'investment_transactions'
         ordering = ['-transaction_date', '-created_at']
         indexes = [
             models.Index(fields=['investment', '-transaction_date'], name='inv_tx_inv_date_idx'),
             models.Index(fields=['portfolio', '-transaction_date'], name='inv_tx_port_date_idx'),
+        ]
+        constraints = [
+            models.CheckConstraint(condition=Q(amount__gte=0), name='inv_tx_amount_non_negative'),
+            models.CheckConstraint(
+                condition=Q(gross_amount__isnull=True) | Q(gross_amount__gte=0),
+                name='inv_tx_gross_non_negative',
+            ),
+            models.CheckConstraint(condition=Q(fees__gte=0), name='inv_tx_fees_non_negative'),
+            models.CheckConstraint(condition=Q(taxes__gte=0), name='inv_tx_taxes_non_negative'),
+            models.CheckConstraint(condition=Q(units__gte=0), name='inv_tx_units_non_negative'),
+            models.CheckConstraint(condition=Q(price_per_unit__gte=0), name='inv_tx_price_non_negative'),
         ]
 
     def clean(self):
@@ -122,13 +137,8 @@ class InvestmentTransaction(models.Model):
         if errors:
             raise ValidationError(errors)
 
-    def save(self, *args, **kwargs):
+    def _prepare_immutable_insert(self):
         from decimal import Decimal
-
-        from django.core.exceptions import ValidationError
-
-        if not self._state.adding and self.pk:
-            raise ValidationError("Existing investment transaction records are immutable and cannot be modified.")
 
         if self.gross_amount is None:
             self.gross_amount = self.amount or Decimal('0')
@@ -155,6 +165,13 @@ class InvestmentTransaction(models.Model):
             if val is not None and isinstance(val, Decimal):
                 setattr(self, field, val.quantize(FOUR_PLACES))
 
+    def save(self, *args, **kwargs):
+        from django.core.exceptions import ValidationError
+
+        if not self._state.adding and self.pk:
+            raise ValidationError("Existing investment transaction records are immutable and cannot be modified.")
+
+        self._prepare_immutable_insert()
         self.full_clean()
         super().save(*args, **kwargs)
 

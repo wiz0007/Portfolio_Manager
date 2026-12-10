@@ -102,7 +102,7 @@ jobs:
           node-version: 20
 
       - name: Install Dependencies
-        run: npm install
+        run: npm ci
 
       - name: TypeScript Type Checking
         run: npm run typecheck

@@ -137,6 +137,32 @@ class Investment(models.Model):
         self.clean()
         super().save(*args, **kwargs)
 
+    def assert_valid_closure_date(self, candidate_date, *, acquisition_date=None) -> None:
+        """
+        Validate that `candidate_date` does not precede the known acquisition date,
+        latest recorded transaction date, or latest recorded pre-closure valuation date.
+        """
+        from django.core.exceptions import ValidationError
+        from django.db.models import Max
+
+        eff_acq = acquisition_date if acquisition_date is not None else self.acquisition_date
+        if eff_acq is not None and candidate_date < eff_acq:
+            raise ValidationError(
+                {'closed_date': f"Closure date cannot precede acquisition date ({eff_acq.isoformat()})."}
+            )
+
+        if self.pk:
+            latest_tx = self.transactions.aggregate(d=Max('transaction_date'))['d']
+            if latest_tx is not None and candidate_date < latest_tx:
+                raise ValidationError(
+                    {'closed_date': f"Closure date cannot precede latest transaction date ({latest_tx.isoformat()})."}
+                )
+            latest_val = self.valuations.aggregate(d=Max('valuation_date'))['d']
+            if latest_val is not None and candidate_date < latest_val:
+                raise ValidationError(
+                    {'closed_date': f"Closure date cannot precede latest valuation date ({latest_val.isoformat()})."}
+                )
+
     def __str__(self) -> str:
         return f"{self.display_name} ({self.asset_type}) - {self.currency} {self.current_value}"
 

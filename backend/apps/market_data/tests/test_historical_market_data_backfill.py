@@ -85,7 +85,7 @@ class TestHistoricalDataTrustAndIntegrity:
     """Tests guaranteeing that verified and synthetic data never mix and series are clean."""
 
     def test_trust_class_separation_no_synthetic_mixing(self, sample_equity, django_user_model):
-        operator = django_user_model.objects.create_user(email='op1@pm.local', password='password123')
+        operator = django_user_model.objects.create_user(email='op1@pm.local', password='StrongOpPass123!')
         today = date.today() - timedelta(days=1)
 
         # 1. Create verified observations
@@ -127,7 +127,7 @@ class TestHistoricalDataTrustAndIntegrity:
         assert all(p.price >= Decimal('1500.0000') for p in res.points)
 
     def test_historical_deduplication_one_point_per_date(self, sample_equity, django_user_model):
-        operator = django_user_model.objects.create_user(email='op2@pm.local', password='password123')
+        operator = django_user_model.objects.create_user(email='op2@pm.local', password='StrongOpPass123!')
         trading_day = date.today() - timedelta(days=2)
 
         # Two observations on the same trading day (e.g. initial and revised close)

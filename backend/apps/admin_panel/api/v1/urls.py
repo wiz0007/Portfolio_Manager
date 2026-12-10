@@ -1,6 +1,10 @@
 from django.urls import path
 
 from apps.admin_panel.api.v1.views import (
+    AdminDashboardAllocationView,
+    AdminDashboardGrowthView,
+    AdminDashboardMarketDataView,
+    AdminDashboardOverviewView,
     AdminInvestmentCloseView,
     AdminInvestmentDetailView,
     AdminInvestmentHideView,
@@ -27,6 +31,10 @@ app_name = 'admin_panel_api_v1'
 
 urlpatterns = [
     path('me/', AdminMeView.as_view(), name='admin-me'),
+    path('dashboard/overview/', AdminDashboardOverviewView.as_view(), name='admin-dashboard-overview'),
+    path('dashboard/asset-allocation/', AdminDashboardAllocationView.as_view(), name='admin-dashboard-allocation'),
+    path('dashboard/valuation-growth/', AdminDashboardGrowthView.as_view(), name='admin-dashboard-growth'),
+    path('dashboard/market-data/', AdminDashboardMarketDataView.as_view(), name='admin-dashboard-market-data'),
     path('users/', AdminUserListView.as_view(), name='admin-user-list'),
     path('users/<str:user_id>/', AdminUserDetailView.as_view(), name='admin-user-detail'),
     path('users/<str:user_id>/portfolios/', AdminUserPortfoliosView.as_view(), name='admin-user-portfolios'),
