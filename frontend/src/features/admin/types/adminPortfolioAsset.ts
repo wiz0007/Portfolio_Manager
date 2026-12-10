@@ -128,6 +128,8 @@ export interface AdminInvestmentValuationRecord {
   currency: string;
   valuation_method: string;
   source: string;
+  source_reference?: string | null;
+  observed_at?: string | null;
   notes?: string;
   created_at: string | null;
 }
@@ -142,9 +144,11 @@ export interface AdminInvestmentTransactionRecord {
   gross_amount: string | null;
   fees: string;
   taxes: string;
+  net_cash_flow?: string | null;
   currency: string;
   notes: string;
   reversal_of_id: string | null;
+  reversal_reason?: string | null;
   created_at: string | null;
 }
 

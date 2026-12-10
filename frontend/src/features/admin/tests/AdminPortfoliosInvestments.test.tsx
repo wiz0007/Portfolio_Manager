@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, fireEvent } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Link, Route, Routes } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ThemeProvider } from '@/app/providers';
 import { ApiClientError } from '@/services/api/client';
@@ -524,5 +524,156 @@ describe('Admin Portfolios & Investments Pages (Sprint 3)', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /Valuation History \(65\)/i }));
     expect(await screen.findByText('Latest NAV snapshot')).toBeInTheDocument();
+  }, 15000);
+
+  it('traverses >2 history pages and resets page/tab without stale placeholder bleed on investment switch', async () => {
+    const mkDetail = (id: string, name: string) => ({
+      id,
+      display_name: name,
+      category: 'MUTUAL_FUNDS',
+      asset_type: 'equity_mf',
+      currency: 'INR',
+      notes: '',
+      valuation_method: 'NAV',
+      initial_value: '50000.00',
+      current_value: '75000.00',
+      is_active: true,
+      is_visible: true,
+      acquisition_date: '2021-01-01',
+      closed_date: null,
+      closure_reason: null,
+      lifecycle_consistent: true,
+      created_at: '2021-01-01T00:00:00Z',
+      updated_at: '2026-05-01T00:00:00Z',
+      instrument_summary: null,
+      owner: { id: 'u-1', full_name: 'Alice Investor', email: 'alice@example.com', is_active: true },
+      portfolio: { id: 'pf-1', name: 'Alice Growth', base_currency: 'INR', is_archived: false },
+      latest_valuation: null,
+      asset_details: {},
+      valuation_count: 65,
+      transaction_count: 65,
+      preview_limit: 50,
+      has_more_valuations: true,
+      has_more_transactions: true,
+      valuations: [],
+      transactions: [],
+    });
+
+    (portfoliosAssetsApi.getInvestmentDetail as any).mockImplementation(async (id: string) =>
+      id === 'inv-1' ? mkDetail('inv-1', 'First Holding') : mkDetail('inv-2', 'Second Holding')
+    );
+
+    (portfoliosAssetsApi.getInvestmentTransactions as any).mockImplementation(
+      async (id: string, params: { page: number }) => {
+        if (id === 'inv-1') {
+          return {
+            count: 65,
+            next: params.page < 3 ? `page=${params.page + 1}` : null,
+            previous: params.page > 1 ? `page=${params.page - 1}` : null,
+            results: [
+              {
+                id: `${id}-tx-${params.page}`,
+                transaction_type: 'BUY',
+                transaction_date: '2026-05-01',
+                units: '10.0000',
+                price_per_unit: '100.0000',
+                amount: '1000.00',
+                gross_amount: '990.00',
+                fees: '5.00',
+                taxes: '5.00',
+                net_cash_flow: '1000.00',
+                currency: 'INR',
+                notes: `Inv1 Tx Page ${params.page}`,
+                reversal_of_id: params.page === 3 ? 'tx-orig-1' : null,
+                reversal_reason: params.page === 3 ? 'Duplicate entry corrected' : null,
+                created_at: '2026-05-01T00:00:00Z',
+              },
+            ],
+          };
+        }
+        return {
+          count: 65,
+          next: 'page=2',
+          previous: null,
+          results: [
+            {
+              id: 'inv-2-tx-1',
+              transaction_type: 'DEPOSIT',
+              transaction_date: '2026-06-01',
+              units: null,
+              price_per_unit: null,
+              amount: '500.00',
+              gross_amount: '500.00',
+              fees: '0.00',
+              taxes: '0.00',
+              net_cash_flow: '500.00',
+              currency: 'INR',
+              notes: 'Inv2 Fresh Page 1 Tx',
+              reversal_of_id: null,
+              created_at: '2026-06-01T00:00:00Z',
+            },
+          ],
+        };
+      }
+    );
+
+    (portfoliosAssetsApi.getInvestmentValuations as any).mockResolvedValue({
+      count: 65,
+      next: null,
+      previous: null,
+      results: [
+        {
+          id: 'inv-1-val-1',
+          valuation_date: '2026-05-01',
+          amount: '75000.00',
+          currency: 'INR',
+          valuation_method: 'NAV',
+          source: 'MFAPI',
+          source_reference: 'SCHEME-119551',
+          observed_at: '2026-05-01T18:30:00Z',
+          notes: 'Inv1 Verified NAV',
+          created_at: '2026-05-01T18:30:00Z',
+        },
+      ],
+    });
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ThemeProvider>
+          <MemoryRouter initialEntries={['/admin-panel/investments/inv-1']}>
+            <Link to="/admin-panel/investments/inv-2">Switch To Second</Link>
+            <Routes>
+              <Route path="/admin-panel" element={<AdminProtectedRoute />}>
+                <Route element={<AdminLayout />}>
+                  <Route path="investments/:investmentId" element={<AdminInvestmentDetailPage />} />
+                </Route>
+              </Route>
+            </Routes>
+          </MemoryRouter>
+        </ThemeProvider>
+      </QueryClientProvider>
+    );
+
+    expect(await screen.findByText('Inv1 Tx Page 1')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    expect(await screen.findByText('Inv1 Tx Page 2')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    expect(await screen.findByText('Inv1 Tx Page 3')).toBeInTheDocument();
+    expect(screen.getByText(/Duplicate entry corrected/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Valuation History \(65\)/i }));
+    expect(await screen.findByText('Inv1 Verified NAV')).toBeInTheDocument();
+    expect(screen.getByText('SCHEME-119551')).toBeInTheDocument();
+
+    // Switch route to inv-2: tab resets to Transactions and page resets to 1 without inv-1 bleed
+    fireEvent.click(screen.getByRole('link', { name: 'Switch To Second' }));
+    expect(await screen.findByText('Inv2 Fresh Page 1 Tx')).toBeInTheDocument();
+    expect(screen.getByText(/Transactions page 1 of 4/i)).toBeInTheDocument();
+    expect(screen.queryByText('Inv1 Tx Page 3')).not.toBeInTheDocument();
+    expect(portfoliosAssetsApi.getInvestmentTransactions).toHaveBeenLastCalledWith('inv-2', {
+      page: 1,
+      page_size: 20,
+    });
   }, 15000);
 });

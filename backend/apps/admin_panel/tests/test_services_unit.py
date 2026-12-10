@@ -23,6 +23,7 @@ from apps.admin_panel.services.audit_service import (
     AdminAuditService,
     sanitize_audit_payload,
     sanitize_text_value,
+    validate_mutation_audit_metadata,
 )
 from apps.admin_panel.services.authorization_service import (
     GENERIC_ADMIN_DENIAL_MESSAGE,
@@ -34,6 +35,7 @@ from apps.admin_panel.services.user_management_service import (
     AdminUserManagementService,
     compute_account_duration_label,
 )
+from apps.analytics.services.admin_analytics_service import AdminAnalyticsService
 from apps.users.models import User
 
 
@@ -324,3 +326,124 @@ class AuditAndUserServiceUnitTests(SimpleTestCase):
                 closed_date=timezone.now().date(),
                 reason='   ',
             )
+
+
+class ConsolidatedRectificationAndDashboardUnitTests(SimpleTestCase):
+    """Isolated unit tests for FX policy, valuation completeness, audit schema, staff guards, and dashboard helpers."""
+
+    def test_valuation_state_distinguishes_missing_unverified_and_verified_zero(self):
+        self.assertEqual(AdminUserManagementService.classify_valuation_state(None, False), 'MISSING_VALUATION')
+        self.assertEqual(AdminUserManagementService.classify_valuation_state(Decimal('0.00'), False), 'MISSING_VALUATION')
+        self.assertEqual(AdminUserManagementService.classify_valuation_state(Decimal('0.00'), True), 'VERIFIED')
+        self.assertEqual(AdminUserManagementService.classify_valuation_state(Decimal('150.00'), False), 'UNVERIFIED')
+
+        self.assertEqual(AdminAnalyticsService._classify_valuation(None, False), 'MISSING')
+        self.assertEqual(AdminAnalyticsService._classify_valuation(Decimal('0.00'), False), 'MISSING')
+        self.assertEqual(AdminAnalyticsService._classify_valuation(Decimal('0.00'), True), 'VERIFIED')
+        self.assertEqual(AdminAnalyticsService._classify_valuation(Decimal('150.00'), False), 'UNVERIFIED')
+
+    def test_dashboard_parameter_validation_and_mode_normalization(self):
+        self.assertEqual(AdminAnalyticsService.normalize_mode(), 'GENUINE_ONLY')
+        self.assertEqual(AdminAnalyticsService.normalize_mode(include_demo=True), 'COMBINED')
+        self.assertEqual(AdminAnalyticsService.normalize_mode(demo_mode='DEMO_ONLY'), 'DEMO_ONLY')
+        with self.assertRaises(ValueError):
+            AdminAnalyticsService.normalize_mode(demo_mode='INVALID_SCOPE')
+
+        self.assertEqual(AdminAnalyticsService.validate_reporting_currency('usd'), 'USD')
+        with self.assertRaises(ValueError):
+            AdminAnalyticsService.validate_reporting_currency('XYZ')
+
+        start_d, end_d = AdminAnalyticsService.validate_date_range(date(2026, 1, 1), date(2026, 2, 1))
+        self.assertEqual((start_d, end_d), (date(2026, 1, 1), date(2026, 2, 1)))
+        with self.assertRaises(ValueError):
+            AdminAnalyticsService.validate_date_range(date(2026, 3, 1), date(2026, 2, 1))
+        with self.assertRaises(ValueError):
+            AdminAnalyticsService.validate_date_range(date(2000, 1, 1), date(2026, 2, 1))
+
+    def test_analytics_fx_staleness_policy_uses_7_day_cutoff(self):
+        eff = date(2026, 12, 10)
+        with patch('apps.analytics.services.fx_service.FXConversionService.get_rate', return_value=(Decimal('84.000000'), 'EXACT')) as mock_get_rate:
+            amt, fx_status = AdminAnalyticsService._convert_to_reporting_currency(Decimal('100.00'), 'USD', 'INR', eff)
+        self.assertEqual(amt, Decimal('8400.00'))
+        self.assertEqual(fx_status, 'EXACT')
+        mock_get_rate.assert_called_once_with('USD', 'INR', eff, 7)
+
+        # Rate beyond 7-day threshold returns ('MISSING') and is excluded
+        with patch('apps.analytics.services.fx_service.FXConversionService.get_rate', return_value=(None, 'MISSING')):
+            missing_amt, missing_status = AdminAnalyticsService._convert_to_reporting_currency(Decimal('100.00'), 'JPY', 'INR', eff)
+        self.assertIsNone(missing_amt)
+        self.assertEqual(missing_status, 'MISSING')
+
+    def test_audit_mutation_metadata_strict_per_action_allowlist(self):
+        valid = validate_mutation_audit_metadata(
+            'USER_DEACTIVATED',
+            {
+                'is_active': {'before': True, 'after': False},
+            },
+            'Compliance hold',
+        )
+        self.assertEqual(valid['is_active'], {'before': True, 'after': False})
+
+        with self.assertRaises(ValidationError):
+            validate_mutation_audit_metadata('UNSUPPORTED_ADMIN_ACTION', {'surface': 'REACT_API'}, 'Valid')
+
+        with self.assertRaises(ValidationError):
+            validate_mutation_audit_metadata(
+                'USER_DEACTIVATED',
+                {'is_active': {'before': True}, 'unexpected_top': 'bad'},
+                'Valid',
+            )
+
+        with self.assertRaises(ValidationError):
+            validate_mutation_audit_metadata(
+                'USER_DEACTIVATED',
+                {'is_active': {'password_hash': 'secret'}},
+                'Valid',
+            )
+
+        with self.assertRaises(ValidationError):
+            validate_mutation_audit_metadata('INVESTMENT_CLOSED', {'before': 'not-a-dict'}, 'Valid')
+
+        with self.assertRaises(ValidationError):
+            validate_mutation_audit_metadata(
+                'USER_DEACTIVATED',
+                {'is_active': {'before': 'x' * 600}},
+                'Valid',
+            )
+
+    def test_staff_cannot_toggle_staff_or_superuser_account_status(self):
+        actor = SimpleNamespace(
+            id='11111111-1111-1111-1111-111111111111',
+            email='staff@example.com',
+            is_superuser=False,
+            is_staff=True,
+            is_active=True,
+            is_demo=False,
+        )
+        target_staff = SimpleNamespace(
+            id='22222222-2222-2222-2222-222222222222',
+            email='other.staff@example.com',
+            is_superuser=False,
+            is_staff=True,
+            is_active=True,
+            is_demo=False,
+        )
+
+        mock_qs = MagicMock()
+        mock_qs.__iter__.return_value = iter([actor, target_staff])
+        mock_manager = MagicMock()
+        mock_manager.filter.return_value.order_by.return_value.select_for_update.return_value = mock_qs
+
+        with patch('apps.admin_panel.services.user_management_service.AdminAuthorizationService.require_authorized_admin'), patch(
+            'apps.admin_panel.services.user_management_service.AdminAuthorizationService.require_authorized_superuser',
+            side_effect=PermissionDenied('Superuser privileges required.'),
+        ), patch('apps.admin_panel.services.user_management_service.transaction.atomic'), patch.object(
+            User.objects, 'using', return_value=mock_manager
+        ):
+            with self.assertRaises(PermissionDenied):
+                AdminUserManagementService.update_user_status(
+                    actor=actor,
+                    target_user_id=target_staff.id,
+                    is_active=False,
+                    reason='Attempt privilege change',
+                )

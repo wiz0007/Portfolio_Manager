@@ -226,11 +226,18 @@ class InvestmentDetailView(generics.RetrieveUpdateDestroyAPIView):
 
             if has_transactions or has_valuations:
                 if archive_requested or not instance.is_active:
+                    from django.core.exceptions import ValidationError as DjangoValidationError
+
                     instance.is_active = False
                     if instance.closed_date is None:
                         instance.closed_date = timezone.now().date()
                     if not instance.closure_reason:
                         instance.closure_reason = 'Archived by account owner'
+                    try:
+                        instance.assert_valid_closure_date(instance.closed_date)
+                    except DjangoValidationError as exc:
+                        detail = exc.messages[0] if getattr(exc, 'messages', None) else str(exc)
+                        return Response({'detail': detail}, status=status.HTTP_400_BAD_REQUEST)
                     instance.save(update_fields=['is_active', 'closed_date', 'closure_reason', 'updated_at'])
                     return Response(
                         {'status': 'archived', 'message': 'Investment holding archived successfully.'},

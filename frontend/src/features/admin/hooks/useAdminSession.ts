@@ -16,6 +16,12 @@ export const ADMIN_SENSITIVE_QUERY_KEYS = [
   'adminPortfolioInvestments',
   'adminInvestments',
   'adminInvestmentDetail',
+  'adminInvestmentTransactions',
+  'adminInvestmentValuations',
+  'adminDashboardOverview',
+  'adminDashboardAllocation',
+  'adminDashboardGrowth',
+  'adminDashboardMarketData',
 ] as const;
 
 export function isAuthFailure(error: unknown): boolean {

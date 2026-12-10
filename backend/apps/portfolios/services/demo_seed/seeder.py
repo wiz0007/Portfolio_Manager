@@ -399,7 +399,7 @@ class DemoPortfolioSeedService:
 
         user = User.objects.create_user(
             email=email,
-            password=password,
+            password=None,
             full_name=profile['full_name'],
             is_demo=True,
             is_active=True,
@@ -408,6 +408,8 @@ class DemoPortfolioSeedService:
             email_verified_at=dj_timezone.now(),
             date_joined=profile.get('date_joined', dj_timezone.now()),
         )
+        user.set_password(password)
+        user.save(using='default', update_fields=['password'])
         return user, True
 
     @classmethod

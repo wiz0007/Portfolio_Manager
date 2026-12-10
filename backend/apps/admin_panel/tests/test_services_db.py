@@ -3,7 +3,9 @@ from datetime import date, timedelta
 from decimal import Decimal
 from unittest.mock import patch
 
+from django.contrib.sessions.models import Session
 from django.core.exceptions import ValidationError
+from django.core.management import call_command
 from django.test import TestCase, override_settings
 from django.utils import timezone
 
@@ -13,12 +15,17 @@ from apps.admin_panel.services.login_rate_limit_service import AdminLoginRateLim
 from apps.admin_panel.services.portfolio_asset_service import AdminPortfolioAssetService
 from apps.admin_panel.services.user_management_service import AdminUserManagementService
 from apps.analytics.models.fx import FXRate
+from apps.analytics.services.admin_analytics_service import AdminAnalyticsService
 from apps.assets.api.v1.serializers.investment import InvestmentUpdateSerializer
-from apps.assets.models.details import CashAccountDetail, EquityDetail
+from apps.assets.models.details import BondDetail, CashAccountDetail, DepositDetail, EquityDetail
 from apps.assets.models.investment import AssetCategory, Investment
+from apps.assets.models.transactions import InvestmentTransaction
 from apps.assets.models.valuations import InvestmentValuation
+from apps.market_data.models import AssetClass, Instrument
 from apps.portfolios.models import Portfolio
-from apps.users.models import User
+from apps.users.models import SharedRateLimit, User
+from apps.users.services.password_reset import PasswordResetService
+from apps.users.services.rate_limit import check_atomic_rate_limit
 from apps.valuation.services.valuation_orchestrator import ValuationOrchestrator
 
 
@@ -234,3 +241,211 @@ class AdminServiceDatabaseTests(TestCase):
         self.assertFalse(AdminLoginRateLimit.objects.filter(pk=stale.pk).exists())
         self.assertTrue(AdminLoginRateLimit.objects.filter(pk=still_blocked.pk).exists())
         self.assertTrue(AdminLoginRateLimit.objects.filter(pk=fresh.pk).exists())
+
+    def test_financial_ledger_queryset_and_bulk_immutability_enforced(self):
+        p = Portfolio.objects.create(user=self.customer, name='Ledger Guard', base_currency='INR')
+        inv = Investment.objects.create(
+            user=self.customer, portfolio=p, category=AssetCategory.CASH,
+            asset_type='savings_account', display_name='Guard Cash', currency='INR',
+            current_value=Decimal('5000.00'), is_active=True,
+        )
+        tx = InvestmentTransaction.objects.create(
+            investment=inv, portfolio=p, user=self.customer, transaction_type='DEPOSIT',
+            transaction_date=date(2026, 1, 15), amount=Decimal('1000.0000'),
+            gross_amount=Decimal('1000.0000'), currency='INR',
+        )
+        val = InvestmentValuation.objects.create(
+            investment=inv, valuation_date=date(2026, 1, 15), amount=Decimal('5000.00'),
+            currency='INR', valuation_method='BANK_BALANCE', source='MANUAL', created_by=self.customer,
+        )
+
+        with self.assertRaises(ValidationError):
+            InvestmentTransaction.objects.filter(pk=tx.pk).update(amount=Decimal('1.0000'))
+        with self.assertRaises(ValidationError):
+            InvestmentTransaction.objects.filter(pk=tx.pk).delete()
+        with self.assertRaises(ValidationError):
+            InvestmentTransaction.objects.bulk_update([tx], ['amount'])
+        with self.assertRaises(ValidationError):
+            InvestmentTransaction.objects.bulk_create([], ignore_conflicts=True)
+
+        with self.assertRaises(ValidationError):
+            InvestmentValuation.objects.filter(pk=val.pk).update(amount=Decimal('1.00'))
+        with self.assertRaises(ValidationError):
+            InvestmentValuation.objects.filter(pk=val.pk).delete()
+        with self.assertRaises(ValidationError):
+            InvestmentValuation.objects.bulk_update([val], ['amount'])
+        with self.assertRaises(ValidationError):
+            InvestmentValuation.objects.bulk_create([], update_conflicts=True)
+
+    def test_fixed_income_bond_plus_deposit_sql_and_python_acquisition_parity(self):
+        p = Portfolio.objects.create(user=self.customer, name='FI Portfolio', base_currency='INR')
+        inv_both = Investment.objects.create(
+            user=self.customer, portfolio=p, category=AssetCategory.FIXED_INCOME,
+            asset_type='bond', display_name='Bond+Deposit', currency='INR',
+            current_value=Decimal('10000.00'), is_active=True,
+        )
+        BondDetail.objects.create(
+            investment=inv_both, bond_name='Sovereign Bond', issuer_name='RBI', bond_type='GOVERNMENT',
+            face_value=Decimal('1000.00'), purchase_price=Decimal('1000.00'), quantity=Decimal('10.0000'),
+            coupon_rate_pct=Decimal('7.10'), purchase_date=date(2022, 5, 1), maturity_date=date(2030, 5, 1),
+        )
+        DepositDetail.objects.create(
+            investment=inv_both, institution_name='SBI', deposit_type='FIXED_DEPOSIT',
+            principal_amount=Decimal('10000.00'), start_date=date(2024, 1, 1),
+            tenure_value=Decimal('5.00'), interest_rate_pct=Decimal('6.50'),
+        )
+        inv_dep = Investment.objects.create(
+            user=self.customer, portfolio=p, category=AssetCategory.FIXED_INCOME,
+            asset_type='fixed_deposit', display_name='Deposit Only', currency='INR',
+            current_value=Decimal('20000.00'), is_active=True,
+        )
+        DepositDetail.objects.create(
+            investment=inv_dep, institution_name='HDFC', deposit_type='FIXED_DEPOSIT',
+            principal_amount=Decimal('20000.00'), start_date=date(2023, 3, 15),
+            tenure_value=Decimal('3.00'), interest_rate_pct=Decimal('7.00'),
+        )
+
+        qs = list(AdminPortfolioAssetService.get_investments_queryset({'ordering': 'acquisition_date'}))
+        self.assertEqual([item.id for item in qs], [inv_both.id, inv_dep.id])
+        self.assertEqual(resolve_acquisition_date(inv_both), date(2022, 5, 1))
+        self.assertEqual(resolve_acquisition_date(inv_dep), date(2023, 3, 15))
+
+    def test_closure_date_rejects_dates_prior_to_latest_tx_or_val(self):
+        p = Portfolio.objects.create(user=self.customer, name='Closure History', base_currency='INR')
+        inv = Investment.objects.create(
+            user=self.customer, portfolio=p, category=AssetCategory.CASH,
+            asset_type='savings_account', display_name='Closure Check', currency='INR',
+            current_value=Decimal('5000.00'), is_active=True,
+            acquisition_date=date(2025, 1, 1),
+        )
+        InvestmentTransaction.objects.create(
+            investment=inv, portfolio=p, user=self.customer, transaction_type='DEPOSIT',
+            transaction_date=date(2026, 2, 10), amount=Decimal('500.0000'),
+            gross_amount=Decimal('500.0000'), currency='INR',
+        )
+        InvestmentValuation.objects.create(
+            investment=inv, valuation_date=date(2026, 3, 5), amount=Decimal('5500.00'),
+            currency='INR', valuation_method='BANK_BALANCE', source='MANUAL', created_by=self.customer,
+        )
+
+        with self.assertRaises(ValidationError):
+            AdminPortfolioAssetService.close_investment(
+                actor=self.staff, investment_id=inv.id,
+                closed_date=date(2026, 3, 1), reason='Before latest valuation',
+            )
+        with self.assertRaises(ValidationError):
+            inv.assert_valid_closure_date(date(2026, 2, 5))
+
+        res = AdminPortfolioAssetService.close_investment(
+            actor=self.staff, investment_id=inv.id,
+            closed_date=date(2026, 3, 5), reason='Valid closure on latest history date',
+        )
+        self.assertFalse(res['is_active'])
+
+    def test_user_manager_password_policy_atomic_reset_and_shared_rate_limit(self):
+        with self.assertRaises(ValidationError):
+            User.objects.create_user(email='weak@example.com', password='password123', full_name='Weak')
+
+        uid, token = PasswordResetService.generate_reset_credentials(self.customer)
+        with self.assertRaises(ValidationError):
+            PasswordResetService.confirm_password_reset_by_token(uid=uid, token=token, new_password='password123')
+
+        self.customer.refresh_from_db()
+        old_hash = self.customer.get_session_auth_hash()
+        PasswordResetService.confirm_password_reset_by_token(
+            uid=uid, token=token, new_password='VeryStrongResetPass#2026!'
+        )
+        self.customer.refresh_from_db()
+        self.assertNotEqual(self.customer.get_session_auth_hash(), old_hash)
+        self.assertTrue(self.customer.check_password('VeryStrongResetPass#2026!'))
+
+        # Token replay must fail after password & session_version changed
+        with self.assertRaises(ValidationError):
+            PasswordResetService.confirm_password_reset_by_token(
+                uid=uid, token=token, new_password='AnotherStrongPass#2026!'
+            )
+
+        allowed1 = check_atomic_rate_limit('test:bucket', max_requests=2, window_seconds=60, force_db=True)
+        allowed2 = check_atomic_rate_limit('test:bucket', max_requests=2, window_seconds=60, force_db=True)
+        blocked3 = check_atomic_rate_limit('test:bucket', max_requests=2, window_seconds=60, force_db=True)
+        self.assertTrue(allowed1)
+        self.assertTrue(allowed2)
+        self.assertFalse(blocked3)
+        self.assertEqual(SharedRateLimit.objects.get(bucket_key='test:bucket').attempt_count, 3)
+
+    def test_analytics_growth_baseline_incomplete_tiers_and_market_data_sync(self):
+        p = Portfolio.objects.create(user=self.customer, name='Growth Portfolio', base_currency='INR')
+        inv_inr = Investment.objects.create(
+            user=self.customer, portfolio=p, category=AssetCategory.EQUITY,
+            asset_type='listed_stock', display_name='Growth Stock', currency='INR',
+            current_value=Decimal('500000.00'), is_active=True,
+        )
+        InvestmentValuation.objects.create(
+            investment=inv_inr, valuation_date=date(2026, 1, 1), amount=Decimal('300000.00'),
+            currency='INR', valuation_method='MARKET_PRICE', source='MANUAL', created_by=self.customer,
+        )
+        InvestmentValuation.objects.create(
+            investment=inv_inr, valuation_date=date(2026, 2, 1), amount=Decimal('500000.00'),
+            currency='INR', valuation_method='MARKET_PRICE', source='MANUAL', created_by=self.customer,
+        )
+
+        # User with missing-FX holding must classify into 'incomplete' tier rather than 'under_5L'
+        p_jpy = Portfolio.objects.create(user=self.other, name='JPY Portfolio', base_currency='JPY')
+        Investment.objects.create(
+            user=self.other, portfolio=p_jpy, category=AssetCategory.CASH,
+            asset_type='savings_account', display_name='JPY Cash', currency='JPY',
+            current_value=Decimal('10000000.00'), is_active=True,
+        )
+
+        growth = AdminAnalyticsService.get_historical_portfolio_growth(
+            demo_mode='GENUINE_ONLY',
+            reporting_currency='INR',
+            start_date=date(2026, 1, 15),
+            end_date=date(2026, 2, 10),
+        )
+        self.assertEqual(growth['baseline_snapshot_count'], 1)
+        self.assertEqual(len(growth['series']), 1)
+        self.assertEqual(growth['series'][0]['date'], '2026-02-01')
+
+        dist = AdminAnalyticsService.get_user_portfolio_distribution(
+            demo_mode='GENUINE_ONLY',
+            reporting_currency='INR',
+            include_user_rows=False,
+        )
+        self.assertNotIn('users', dist)
+        self.assertEqual(dist['tier_distribution']['incomplete'], 1)
+
+        Instrument.objects.create(
+            symbol='INFY.NS', name='Infosys', asset_class=AssetClass.EQUITY,
+            currency='INR', exchange='NSE', is_active=True,
+        )
+        Instrument.objects.create(
+            symbol='TCS.NS', name='TCS', asset_class=AssetClass.EQUITY,
+            currency='INR', exchange='NSE', is_active=True,
+        )
+        sync = AdminAnalyticsService.get_market_data_sync_status(include_instruments=False)
+        self.assertEqual(sync['coverage_summary']['total_active_instruments'], 2)
+        self.assertNotIn('instruments', sync)
+
+    def test_cleanup_management_commands_dry_run_and_bounded_purge(self):
+        now = timezone.now()
+        AdminLoginRateLimit.objects.create(
+            bucket_key='ip:198.51.100.77',
+            bucket_type=AdminLoginRateLimit.BucketType.IP,
+            attempt_count=1,
+            window_started_at=now - timedelta(days=30),
+        )
+        Session.objects.create(
+            session_key='expired-session-key-1234',
+            session_data='dummy',
+            expire_date=now - timedelta(days=2),
+        )
+        call_command('cleanup_admin_rate_limits', '--dry-run')
+        call_command('cleanup_inactive_sessions', '--dry-run')
+        self.assertEqual(AdminLoginRateLimit.objects.count(), 1)
+        self.assertEqual(Session.objects.count(), 1)
+
+        call_command('cleanup_admin_rate_limits')
+        call_command('cleanup_inactive_sessions')
+        self.assertEqual(AdminLoginRateLimit.objects.count(), 0)
+        self.assertEqual(Session.objects.count(), 0)

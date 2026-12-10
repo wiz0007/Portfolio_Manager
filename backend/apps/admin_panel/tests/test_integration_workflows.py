@@ -2,12 +2,13 @@
 from datetime import date, timedelta
 from decimal import Decimal
 
-from django.test import TestCase, override_settings
+from django.test import Client, TestCase, override_settings
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APIClient
 
 from apps.admin_panel.models import AdminAuditLog, AdminEmailAllowlist
+from apps.admin_panel.services.allowlist_service import AdminAllowlistService
 from apps.assets.models.investment import AssetCategory, Investment
 from apps.assets.models.transactions import InvestmentTransaction
 from apps.assets.models.valuations import InvestmentValuation
@@ -302,3 +303,241 @@ class AdminIntegrationWorkflowAndRegressionTests(TestCase):
             ).status_code,
             200,
         )
+
+    def test_complete_history_page_traversal_over_all_pages_zero_gaps(self):
+        base_day = date(2025, 6, 1)
+        for idx in range(45):
+            InvestmentTransaction.objects.create(
+                investment=self.investment,
+                portfolio=self.portfolio,
+                user=self.customer,
+                transaction_type='DEPOSIT',
+                transaction_date=base_day + timedelta(days=idx),
+                amount=Decimal('50.0000'),
+                gross_amount=Decimal('50.0000'),
+                currency='INR',
+                notes=f'Traverse Tx #{idx}',
+            )
+            InvestmentValuation.objects.create(
+                investment=self.investment,
+                valuation_date=base_day + timedelta(days=idx),
+                amount=Decimal(str(5000 + idx)),
+                currency='INR',
+                valuation_method='BANK_BALANCE',
+                source='MANUAL',
+                source_reference=f'REF-{idx}',
+                created_by=self.customer,
+            )
+
+        tx_seen = []
+        for page in (1, 2, 3):
+            resp = self.admin_client.get(
+                f'/api/v1/admin/investments/{self.investment.id}/transactions/?page={page}&page_size=20'
+            )
+            self.assertEqual(resp.status_code, status.HTTP_200_OK)
+            if page == 1:
+                self.assertIn('net_cash_flow', resp.data['results'][0])
+            tx_seen.extend(row['id'] for row in resp.data['results'])
+        self.assertEqual(len(tx_seen), 45)
+        self.assertEqual(len(set(tx_seen)), 45)
+
+        val_seen = []
+        for page in (1, 2, 3):
+            resp = self.admin_client.get(
+                f'/api/v1/admin/investments/{self.investment.id}/valuations/?page={page}&page_size=20'
+            )
+            self.assertEqual(resp.status_code, status.HTTP_200_OK)
+            if page == 1:
+                self.assertIn('source_reference', resp.data['results'][0])
+                self.assertIn('observed_at', resp.data['results'][0])
+            val_seen.extend(row['id'] for row in resp.data['results'])
+        self.assertEqual(len(val_seen), 45)
+        self.assertEqual(len(set(val_seen)), 45)
+
+    def test_dashboard_api_endpoints_auth_privacy_validation_and_auditing(self):
+        demo_user = User.objects.create_user(
+            email='user1@gmail.com',
+            password=None,
+            full_name='Demo Investor',
+            is_demo=True,
+        )
+        demo_port = Portfolio.objects.create(user=demo_user, name='Demo Port', base_currency='INR')
+        Investment.objects.create(
+            user=demo_user, portfolio=demo_port, category=AssetCategory.GOLD,
+            asset_type='physical_gold', display_name='Demo Gold', currency='INR',
+            current_value=Decimal('500000.00'), is_active=True,
+        )
+
+        # Unauthenticated and customer access denied
+        anon = APIClient()
+        self.assertIn(anon.get('/api/v1/admin/dashboard/overview/').status_code, (401, 403))
+        cust = APIClient()
+        cust.force_authenticate(user=self.customer)
+        self.assertEqual(cust.get('/api/v1/admin/dashboard/overview/').status_code, 403)
+        self.assertEqual(cust.get('/api/v1/admin/dashboard/market-data/').status_code, 403)
+
+        # Authorized admin access to all 4 endpoints
+        ov = self.admin_client.get('/api/v1/admin/dashboard/overview/?demo_mode=GENUINE_ONLY&reporting_currency=INR')
+        self.assertEqual(ov.status_code, 200)
+        self.assertEqual(ov['Cache-Control'], 'private, no-store')
+        self.assertEqual(ov.data['demo_users'], 0)
+        self.assertFalse(ov.data['includes_demo_data'])
+        self.assertIn('tier_distribution', ov.data)
+        self.assertIn('portfolio_size_distribution', ov.data)
+        self.assertNotIn(self.customer.email, str(ov.data))
+
+        ov_comb = self.admin_client.get('/api/v1/admin/dashboard/overview/?demo_mode=COMBINED')
+        self.assertEqual(ov_comb.status_code, 200)
+        self.assertTrue(ov_comb.data['includes_demo_data'])
+        self.assertEqual(ov_comb.data['demo_users'], 1)
+
+        alloc = self.admin_client.get('/api/v1/admin/dashboard/asset-allocation/?demo_mode=COMBINED')
+        self.assertEqual(alloc.status_code, 200)
+        self.assertEqual(alloc['Cache-Control'], 'private, no-store')
+        self.assertEqual(alloc.data['denominator_scope'], 'CONVERTED_ACTIVE_HOLDINGS')
+
+        growth = self.admin_client.get('/api/v1/admin/dashboard/valuation-growth/?demo_mode=GENUINE_ONLY')
+        self.assertEqual(growth.status_code, 200)
+        self.assertEqual(growth['Cache-Control'], 'private, no-store')
+
+        mdata = self.admin_client.get('/api/v1/admin/dashboard/market-data/')
+        self.assertEqual(mdata.status_code, 200)
+        self.assertIn('coverage_summary', mdata.data)
+        self.assertIn('scheduler_jobs', mdata.data)
+
+        # Invalid parameters fail cleanly with HTTP 400
+        self.assertEqual(
+            self.admin_client.get('/api/v1/admin/dashboard/overview/?reporting_currency=ZZZ').status_code,
+            400,
+        )
+        self.assertEqual(
+            self.admin_client.get(
+                '/api/v1/admin/dashboard/valuation-growth/?start_date=2026-12-05&end_date=2026-12-01'
+            ).status_code,
+            400,
+        )
+
+        for action_name in (
+            'ADMIN_DASHBOARD_OVERVIEW_VIEWED',
+            'ADMIN_DASHBOARD_ALLOCATION_VIEWED',
+            'ADMIN_DASHBOARD_GROWTH_VIEWED',
+            'ADMIN_DASHBOARD_MARKET_DATA_VIEWED',
+        ):
+            self.assertTrue(AdminAuditLog.objects.filter(action=action_name, actor=self.staff).exists())
+
+    def test_staff_cannot_toggle_staff_or_superuser_status_via_api(self):
+        other_staff = User.objects.create_user(
+            email='staff2@example.com', password=self.password, full_name='Other Staff', is_staff=True
+        )
+        resp = self.admin_client.patch(
+            f'/api/v1/admin/users/{other_staff.id}/status/',
+            {'is_active': False, 'reason': 'Attempted peer deactivation'},
+            format='json',
+        )
+        self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
+
+        super_client = APIClient()
+        super_client.force_authenticate(user=self.superuser)
+        ok_resp = super_client.patch(
+            f'/api/v1/admin/users/{other_staff.id}/status/',
+            {'is_active': False, 'reason': 'Approved offboarding'},
+            format='json',
+        )
+        self.assertEqual(ok_resp.status_code, status.HTTP_200_OK)
+
+    def test_customer_idempotency_key_cross_investment_and_payload_conflict(self):
+        inv_b = Investment.objects.create(
+            user=self.customer,
+            portfolio=self.portfolio,
+            category=AssetCategory.CASH,
+            asset_type='savings_account',
+            display_name='Alice Secondary Savings',
+            currency='INR',
+            valuation_method='BANK_BALANCE',
+            initial_value=Decimal('5000.00'),
+            current_value=Decimal('5000.00'),
+            is_active=True,
+            is_visible=True,
+        )
+        cust_client = APIClient()
+        cust_client.force_authenticate(user=self.customer)
+        payload = {
+            'transaction_type': 'FEE',
+            'transaction_date': timezone.now().date().isoformat(),
+            'amount': '100.00',
+        }
+        headers = {'HTTP_IDEMPOTENCY_KEY': 'tx-idem-001'}
+
+        r1 = cust_client.post(f'/api/v1/investments/{self.investment.id}/transactions/', payload, format='json', **headers)
+        self.assertEqual(r1.status_code, status.HTTP_201_CREATED)
+
+        # Replay on same investment + same payload succeeds cleanly
+        r2 = cust_client.post(f'/api/v1/investments/{self.investment.id}/transactions/', payload, format='json', **headers)
+        self.assertEqual(r2.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(r1.data['id'], r2.data['id'])
+        self.assertEqual(InvestmentTransaction.objects.filter(investment=self.investment).count(), 1)
+
+        # Payload conflict -> 409
+        r_conflict = cust_client.post(
+            f'/api/v1/investments/{self.investment.id}/transactions/',
+            {**payload, 'amount': '200.00'},
+            format='json',
+            **headers,
+        )
+        self.assertEqual(r_conflict.status_code, status.HTTP_409_CONFLICT)
+
+        # Cross-investment key reuse with identical payload -> 409 and NO tx on inv_b
+        r_cross = cust_client.post(f'/api/v1/investments/{inv_b.id}/transactions/', payload, format='json', **headers)
+        self.assertEqual(r_cross.status_code, status.HTTP_409_CONFLICT)
+        self.assertEqual(InvestmentTransaction.objects.filter(investment=inv_b).count(), 0)
+
+    def test_full_stack_csrf_cookie_session_admin_workflow_and_revocation(self):
+        browser_client = Client(enforce_csrf_checks=True)
+        # Obtain CSRF cookie first as the React client does
+        csrf_init = browser_client.get('/api/v1/auth/csrf/')
+        self.assertEqual(csrf_init.status_code, 200)
+        csrf_token = csrf_init.cookies['csrftoken'].value
+
+        # 1. Login via real session cookie + CSRF header
+        login_resp = browser_client.post(
+            '/api/v1/auth/login/',
+            data={'email': self.staff.email, 'password': self.password},
+            content_type='application/json',
+            HTTP_X_CSRFTOKEN=csrf_token,
+        )
+        self.assertEqual(login_resp.status_code, 200)
+        csrf_token = browser_client.cookies.get('csrftoken', csrf_init.cookies['csrftoken']).value
+
+        # 2. Verify /me, genuine dashboard, portfolio, investment, paginated history
+        self.assertEqual(browser_client.get('/api/v1/admin/me/').status_code, 200)
+        ov_resp = browser_client.get('/api/v1/admin/dashboard/overview/?demo_mode=GENUINE_ONLY')
+        self.assertEqual(ov_resp.status_code, 200)
+        self.assertFalse(ov_resp.json()['includes_demo_data'])
+
+        port_resp = browser_client.get(f'/api/v1/admin/portfolios/{self.portfolio.id}/')
+        self.assertEqual(port_resp.status_code, 200)
+        inv_resp = browser_client.get(f'/api/v1/admin/investments/{self.investment.id}/')
+        self.assertEqual(inv_resp.status_code, 200)
+
+        # 3. Execute CSRF-protected admin closure mutation -> refresh persists state
+        close_resp = browser_client.post(
+            f'/api/v1/admin/investments/{self.investment.id}/close/',
+            data={'closed_date': timezone.now().date().isoformat(), 'reason': 'E2E verified closure'},
+            content_type='application/json',
+            HTTP_X_CSRFTOKEN=csrf_token,
+        )
+        self.assertEqual(close_resp.status_code, 200)
+        refreshed_inv = browser_client.get(f'/api/v1/admin/investments/{self.investment.id}/')
+        self.assertEqual(refreshed_inv.status_code, 200)
+        self.assertFalse(refreshed_inv.json()['is_active'])
+
+        # 4. Revoke DB allowlist mid-session -> immediate HTTP 403 rejection on reload
+        staff_entry = AdminEmailAllowlist.objects.get(normalized_email=self.staff.email)
+        AdminAllowlistService.update_entry(
+            actor=self.superuser,
+            entry_id=staff_entry.id,
+            is_enabled=False,
+            reason='Session revocation E2E check',
+        )
+        self.assertEqual(browser_client.get('/api/v1/admin/me/').status_code, 403)
+        self.assertEqual(browser_client.get('/api/v1/admin/dashboard/overview/').status_code, 403)

@@ -53,3 +53,19 @@ class RecordTransactionSerializer(serializers.ModelSerializer):
                 attrs['amount'] = attrs['gross_amount']
 
         return attrs
+
+
+class TransactionReversalInputSerializer(serializers.Serializer):
+    """Validates optional bounded string reason for transaction reversal."""
+
+    reason = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        default='User initiated transaction reversal',
+        max_length=500,
+        trim_whitespace=True,
+    )
+
+    def validate_reason(self, value):
+        cleaned = (value or '').strip()
+        return cleaned or 'User initiated transaction reversal'

@@ -1,6 +1,10 @@
-"""Administrative API views (Sprints 1-3: Foundation, User Management, Portfolio & Asset Management)."""
+"""Administrative API views (Sprints 1-4: Foundation, Users, Portfolios, Assets, Dashboard)."""
+import logging
+from datetime import date
+
 from django.core.exceptions import PermissionDenied as DjangoPermissionDenied
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db import DatabaseError
 from drf_spectacular.utils import extend_schema
 from rest_framework import status
 from rest_framework.exceptions import ValidationError as DRFValidationError
@@ -23,10 +27,13 @@ from apps.admin_panel.permissions import IsAdminStaffUser
 from apps.admin_panel.services.audit_service import AdminAuditService
 from apps.admin_panel.services.portfolio_asset_service import AdminPortfolioAssetService
 from apps.admin_panel.services.user_management_service import AdminUserManagementService
+from apps.analytics.services.admin_analytics_service import AdminAnalyticsService
 from apps.assets.models.investment import AssetCategory, Investment
 from apps.portfolios.models import Portfolio
 from apps.users.models import User
 from core.authentication import EnforcedSessionAuthentication
+
+logger = logging.getLogger(__name__)
 
 
 class AdminStandardPagination(PageNumberPagination):
@@ -301,7 +308,52 @@ def _run_admin_mutation(fn, not_found_label: str) -> Response:
         return Response({'detail': str(exc)}, status=status.HTTP_403_FORBIDDEN)
     except LookupError:
         return Response({'detail': f'{not_found_label} not found.'}, status=status.HTTP_404_NOT_FOUND)
+    except DatabaseError:
+        logger.exception("Database error during administrative operation on %s.", not_found_label)
+        return Response(
+            {'detail': 'Administrative operation could not be completed due to a database error.'},
+            status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        )
     return Response(result, status=status.HTTP_200_OK)
+
+
+def _parse_dashboard_params(request, *, include_dates: bool = False):
+    raw_mode = (request.query_params.get('demo_mode') or 'GENUINE_ONLY').strip()
+    try:
+        mode = AdminAnalyticsService.normalize_mode(demo_mode=raw_mode)
+    except ValueError as exc:
+        raise DRFValidationError({'demo_mode': str(exc)}) from exc
+
+    raw_curr = (request.query_params.get('reporting_currency') or 'INR').strip().upper()
+    try:
+        curr = AdminAnalyticsService.validate_reporting_currency(raw_curr)
+    except ValueError as exc:
+        raise DRFValidationError({'reporting_currency': str(exc)}) from exc
+
+    if not include_dates:
+        return mode, curr, None, None
+
+    start_raw = (request.query_params.get('start_date') or '').strip()
+    end_raw = (request.query_params.get('end_date') or '').strip()
+    start_d = None
+    end_d = None
+    if start_raw:
+        try:
+            start_d = date.fromisoformat(start_raw)
+        except ValueError as exc:
+            raise DRFValidationError({'start_date': 'Invalid start_date format. Use YYYY-MM-DD.'}) from exc
+    if end_raw:
+        try:
+            end_d = date.fromisoformat(end_raw)
+        except ValueError as exc:
+            raise DRFValidationError({'end_date': 'Invalid end_date format. Use YYYY-MM-DD.'}) from exc
+
+    try:
+        start_d, end_d = AdminAnalyticsService.validate_date_range(start_d, end_d)
+    except ValueError as exc:
+        raise DRFValidationError({'date_range': str(exc)}) from exc
+
+    return mode, curr, start_d, end_d
 
 
 class AdminPortfolioListView(AdminBaseAPIView):
@@ -645,3 +697,129 @@ class AdminInvestmentValuationsView(AdminBaseAPIView):
         )
         rows = [AdminPortfolioAssetService.serialize_valuation_row(v) for v in page]
         return paginator.get_paginated_response(rows)
+
+
+class AdminDashboardOverviewView(AdminBaseAPIView):
+    """Platform-wide user, portfolio, AUM, completeness, and wealth distribution overview."""
+
+    def get(self, request):
+        mode, curr, _, _ = _parse_dashboard_params(request)
+        try:
+            overview = AdminAnalyticsService.get_platform_overview(
+                demo_mode=mode,
+                reporting_currency=curr,
+            )
+            user_dist = AdminAnalyticsService.get_user_portfolio_distribution(
+                demo_mode=mode,
+                reporting_currency=curr,
+                include_user_rows=False,
+            )
+        except ValueError as exc:
+            raise DRFValidationError({'detail': str(exc)}) from exc
+        except DatabaseError:
+            logger.exception('Database error generating admin dashboard overview.')
+            return Response(
+                {'detail': 'Unable to compute platform overview at this time.'},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+
+        AdminAuditService.log_read_access(
+            actor=request.user,
+            action='ADMIN_DASHBOARD_OVERVIEW_VIEWED',
+            target_type='Dashboard',
+            target_id='OVERVIEW',
+            surface='REACT_API',
+            metadata={'demo_mode': mode, 'reporting_currency': curr},
+        )
+        overview['tier_distribution'] = user_dist['tier_distribution']
+        overview['portfolio_size_distribution'] = user_dist['portfolio_size_distribution']
+        return Response(overview, status=status.HTTP_200_OK)
+
+
+class AdminDashboardAllocationView(AdminBaseAPIView):
+    """Platform asset-category distribution with completeness disclosure."""
+
+    def get(self, request):
+        mode, curr, _, _ = _parse_dashboard_params(request)
+        try:
+            payload = AdminAnalyticsService.get_asset_category_distribution(
+                demo_mode=mode,
+                reporting_currency=curr,
+            )
+        except ValueError as exc:
+            raise DRFValidationError({'detail': str(exc)}) from exc
+        except DatabaseError:
+            logger.exception('Database error generating admin dashboard asset allocation.')
+            return Response(
+                {'detail': 'Unable to compute asset allocation at this time.'},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+
+        AdminAuditService.log_read_access(
+            actor=request.user,
+            action='ADMIN_DASHBOARD_ALLOCATION_VIEWED',
+            target_type='Dashboard',
+            target_id='ASSET_ALLOCATION',
+            surface='REACT_API',
+            metadata={'demo_mode': mode, 'reporting_currency': curr},
+        )
+        return Response(payload, status=status.HTTP_200_OK)
+
+
+class AdminDashboardGrowthView(AdminBaseAPIView):
+    """Historical recorded-valuation growth timeline with pre-range baseline carry-forward."""
+
+    def get(self, request):
+        mode, curr, start_d, end_d = _parse_dashboard_params(request, include_dates=True)
+        try:
+            payload = AdminAnalyticsService.get_historical_portfolio_growth(
+                demo_mode=mode,
+                reporting_currency=curr,
+                start_date=start_d,
+                end_date=end_d,
+            )
+        except ValueError as exc:
+            raise DRFValidationError({'detail': str(exc)}) from exc
+        except DatabaseError:
+            logger.exception('Database error generating admin dashboard valuation growth.')
+            return Response(
+                {'detail': 'Unable to compute valuation growth history at this time.'},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+
+        AdminAuditService.log_read_access(
+            actor=request.user,
+            action='ADMIN_DASHBOARD_GROWTH_VIEWED',
+            target_type='Dashboard',
+            target_id='VALUATION_GROWTH',
+            surface='REACT_API',
+            metadata={
+                'demo_mode': mode,
+                'reporting_currency': curr,
+                'has_date_range': bool(start_d or end_d),
+            },
+        )
+        return Response(payload, status=status.HTTP_200_OK)
+
+
+class AdminDashboardMarketDataView(AdminBaseAPIView):
+    """Market-data scheduler job state and instrument freshness summary."""
+
+    def get(self, request):
+        try:
+            payload = AdminAnalyticsService.get_market_data_sync_status(include_instruments=False)
+        except DatabaseError:
+            logger.exception('Database error reading market-data sync status.')
+            return Response(
+                {'detail': 'Unable to retrieve market-data sync status at this time.'},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+
+        AdminAuditService.log_read_access(
+            actor=request.user,
+            action='ADMIN_DASHBOARD_MARKET_DATA_VIEWED',
+            target_type='Dashboard',
+            target_id='MARKET_DATA',
+            surface='REACT_API',
+        )
+        return Response(payload, status=status.HTTP_200_OK)
