@@ -10,7 +10,7 @@ def _add_financial_db_protections(apps, schema_editor):
         CREATE OR REPLACE FUNCTION prevent_financial_ledger_mutation()
         RETURNS trigger AS $$
         BEGIN
-            RAISE EXCEPTION '% is immutable and cannot be modified or deleted.', TG_TABLE_NAME;
+            RAISE EXCEPTION 'Financial ledger record is immutable and cannot be modified or deleted.';
         END;
         $$ LANGUAGE plpgsql;
         """
@@ -24,7 +24,7 @@ def _add_financial_db_protections(apps, schema_editor):
                AND COALESCE(current_setting('portfoliomanager.allow_test_truncate', true), '') = 'on' THEN
                 RETURN NULL;
             END IF;
-            RAISE EXCEPTION '% is immutable and cannot be truncated.', TG_TABLE_NAME;
+            RAISE EXCEPTION 'Financial ledger table is immutable and cannot be truncated.';
         END;
         $$ LANGUAGE plpgsql;
         """
