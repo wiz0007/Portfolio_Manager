@@ -56,10 +56,9 @@ describe('Investment and Portfolio API Lifecycle Contracts', () => {
       expect(res.id).toBe('inv-created');
     });
 
-    it('sends patch payload to holding endpoint on updateInvestment', async () => {
+    it('sends metadata patch payload to holding endpoint on updateInvestment', async () => {
       const updatePayload = {
         display_name: 'Updated Holding Name',
-        current_value: 75000,
         notes: 'Updated notes',
       };
 

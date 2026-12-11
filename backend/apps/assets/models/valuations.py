@@ -34,7 +34,7 @@ class InvestmentValuation(models.Model):
         settings.AUTH_USER_MODEL,
         null=True,
         blank=True,
-        on_delete=models.SET_NULL,
+        on_delete=models.PROTECT,
         related_name='recorded_valuations',
     )
 

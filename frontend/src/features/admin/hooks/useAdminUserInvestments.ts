@@ -16,7 +16,9 @@ export function useAdminUserInvestments(
     queryFn: () => executeAdminQuery(queryClient, () => usersApi.getUserInvestments(userId, params)),
     enabled: Boolean(userId) && enabled,
     placeholderData: (previousData, previousQuery) =>
-      previousQuery?.state.status === 'error' ? undefined : previousData,
+      previousQuery?.queryKey?.[1] === userId && previousQuery?.state.status !== 'error'
+        ? previousData
+        : undefined,
     staleTime: 15 * 1000,
     gcTime: 60 * 1000,
     retry: false,

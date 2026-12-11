@@ -1,6 +1,9 @@
 import React, { useState } from 'react';
 import { X, Save, AlertCircle } from 'lucide-react';
-import { useInvestment, useUpdateInvestment } from '../../hooks/useInvestments';
+import { useQueryClient } from '@tanstack/react-query';
+import { investmentValuationApi } from '../../api/investmentValuationApi';
+import { INVESTMENTS_QUERY_KEY, useInvestment, useUpdateInvestment } from '../../hooks/useInvestments';
+import { useInvalidateDashboard } from '@/features/dashboard/hooks/useDashboard';
 import { Button } from '@/shared/ui/Button';
 
 export interface InvestmentEditModalProps {
@@ -16,6 +19,8 @@ export const InvestmentEditModal: React.FC<InvestmentEditModalProps> = ({
   onClose,
   onSaved,
 }) => {
+  const queryClient = useQueryClient();
+  const invalidateDashboard = useInvalidateDashboard();
   const { data: investment, isLoading } = useInvestment(portfolioId, investmentId);
   const updateMutation = useUpdateInvestment(portfolioId);
 
@@ -50,11 +55,27 @@ export const InvestmentEditModal: React.FC<InvestmentEditModalProps> = ({
         id: investmentId,
         payload: {
           display_name: displayName.trim(),
-          current_value: numericVal,
           notes: notes.trim(),
           is_active: isActive,
         },
       });
+      const existingVal = Number(investment?.current_value ?? 0);
+      if (isActive && Math.abs(numericVal - existingVal) > 0.0001) {
+        const now = new Date();
+        const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
+          now.getDate()
+        ).padStart(2, '0')}`;
+        await investmentValuationApi.recordManualValuation(investmentId, {
+          amount: numericVal.toFixed(4),
+          valuation_date: todayIso,
+          valuation_method: investment?.valuation_method || 'MANUAL',
+          notes: 'Updated via holding edit modal',
+        });
+        queryClient.invalidateQueries({ queryKey: INVESTMENTS_QUERY_KEY });
+        queryClient.invalidateQueries({ queryKey: [...INVESTMENTS_QUERY_KEY, portfolioId, investmentId] });
+        queryClient.invalidateQueries({ queryKey: ['portfolios'] });
+        invalidateDashboard();
+      }
       onSaved?.();
       onClose();
     } catch (err: any) {

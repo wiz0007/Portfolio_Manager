@@ -17,6 +17,17 @@ export interface AdminPortfolioListItem {
   closed_investment_count: number;
   hidden_investment_count: number;
   current_valuation: string;
+  active_current_valuation?: string;
+  closed_last_recorded_valuation?: string;
+  combined_recorded_valuation?: string;
+  valuation_status?:
+    | 'NO_HOLDINGS'
+    | 'COMPLETE'
+    | 'PARTIAL_FX'
+    | 'PARTIAL_VALUATION'
+    | 'PARTIAL_DATA'
+    | 'STALE_DATA';
+  is_complete?: boolean;
   unconverted_holdings_count: number;
   reporting_currency?: string;
   reporting_valuation?: string | null;
@@ -62,17 +73,32 @@ export interface AdminPortfolioDetail {
   financial_summary: {
     total_current_valuation: string;
     active_valuation: string;
+    active_current_valuation?: string;
     closed_valuation: string;
+    closed_last_recorded_valuation?: string;
+    combined_recorded_valuation?: string;
     valuation_currency: string;
-    valuation_status: 'NO_HOLDINGS' | 'COMPLETE' | 'PARTIAL_FX' | 'PARTIAL_VALUATION';
+    as_of_date?: string;
+    valuation_status:
+      | 'NO_HOLDINGS'
+      | 'COMPLETE'
+      | 'PARTIAL_FX'
+      | 'PARTIAL_VALUATION'
+      | 'PARTIAL_DATA'
+      | 'STALE_DATA';
+    is_complete?: boolean;
     total_investments: number;
     active_investments: number;
     closed_investments: number;
     visible_investments: number;
     hidden_investments: number;
+    verified_holdings_count?: number;
+    unverified_valuation_count?: number;
     unconverted_holdings_count: number;
     missing_fx_currencies: string[];
     missing_valuation_count: number;
+    included_holding_count?: number;
+    excluded_holding_count?: number;
     unconverted_currency_totals: AdminUnconvertedCurrencyTotal[];
   };
   category_allocation: AdminPortfolioAllocationItem[];

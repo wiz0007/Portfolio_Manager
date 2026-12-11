@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Archive, ArrowLeft, EyeOff, RotateCcw } from 'lucide-react';
 import { ApiClientError } from '@/services/api/client';
@@ -33,6 +33,14 @@ export const AdminPortfolioDetailPage: React.FC = () => {
   const [confirmMode, setConfirmMode] = useState<'archive' | 'restore' | null>(null);
   const [mutationError, setMutationError] = useState<string | null>(null);
   const [mutationMessage, setMutationMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    setInvCategory('');
+    setInvPage(1);
+    setConfirmMode(null);
+    setMutationError(null);
+    setMutationMessage(null);
+  }, [portfolioId]);
 
   const detailQuery = useAdminPortfolioDetail(portfolioId);
   const investmentsQuery = useAdminPortfolioInvestments(
@@ -201,23 +209,24 @@ export const AdminPortfolioDetailPage: React.FC = () => {
       {/* Financial Summary */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="rounded-xl border border-theme-border bg-theme-card p-4">
-          <div className="text-xs text-theme-text-muted">Total Current Valuation</div>
+          <div className="text-xs text-theme-text-muted">Combined Recorded Valuation</div>
           <div className="mt-1 text-lg font-bold text-theme-text tabular-nums">
-            {summary.valuation_currency} {summary.total_current_valuation}
+            {summary.valuation_currency}{' '}
+            {summary.combined_recorded_valuation || summary.total_current_valuation}
           </div>
           <div className="text-[11px] text-theme-text-muted">Status: {summary.valuation_status}</div>
         </div>
         <div className="rounded-xl border border-theme-border bg-theme-card p-4">
-          <div className="text-xs text-theme-text-muted">Active Valuation</div>
+          <div className="text-xs text-theme-text-muted">Active Current Valuation</div>
           <div className="mt-1 text-lg font-bold text-theme-text tabular-nums">
-            {summary.valuation_currency} {summary.active_valuation}
+            {summary.valuation_currency} {summary.active_current_valuation || summary.active_valuation}
           </div>
           <div className="text-[11px] text-theme-text-muted">{summary.active_investments} active holdings</div>
         </div>
         <div className="rounded-xl border border-theme-border bg-theme-card p-4">
-          <div className="text-xs text-theme-text-muted">Closed Valuation</div>
+          <div className="text-xs text-theme-text-muted">Closed Last Recorded Value</div>
           <div className="mt-1 text-lg font-bold text-theme-text tabular-nums">
-            {summary.valuation_currency} {summary.closed_valuation}
+            {summary.valuation_currency} {summary.closed_last_recorded_valuation || summary.closed_valuation}
           </div>
           <div className="text-[11px] text-theme-text-muted">{summary.closed_investments} closed holdings</div>
         </div>

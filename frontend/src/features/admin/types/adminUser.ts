@@ -120,6 +120,14 @@ export interface AdminUsersQueryParams {
   is_active?: '' | 'true' | 'false';
   is_verified?: '' | 'true' | 'false';
   is_demo?: '' | 'true' | 'false';
+  joined_after?: string;
+  joined_before?: string;
+  active_after?: string;
+  active_before?: string;
+  min_portfolios?: string;
+  max_portfolios?: string;
+  min_investments?: string;
+  max_investments?: string;
   ordering?: string;
 }
 

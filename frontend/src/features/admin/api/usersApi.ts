@@ -21,6 +21,14 @@ export const usersApi = {
       is_active: params.is_active,
       is_verified: params.is_verified,
       is_demo: params.is_demo,
+      joined_after: params.joined_after,
+      joined_before: params.joined_before,
+      active_after: params.active_after,
+      active_before: params.active_before,
+      min_portfolios: params.min_portfolios,
+      max_portfolios: params.max_portfolios,
+      min_investments: params.min_investments,
+      max_investments: params.max_investments,
       ordering: params.ordering,
     });
     return apiClient.get<PaginatedResponse<AdminUserListItem>>(`/admin/users/${qs}`);

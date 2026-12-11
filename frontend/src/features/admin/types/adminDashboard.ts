@@ -11,6 +11,7 @@ export interface AdminDashboardGrowthParams extends AdminDashboardQueryParams {
 }
 
 export interface AdminTierDistribution {
+  no_holdings?: number;
   under_5L: number;
   '5L_to_25L': number;
   '25L_to_1Cr': number;
@@ -41,13 +42,26 @@ export interface AdminDashboardOverview {
   hidden_investment_count: number;
   total_aum: string;
   closed_aum: string;
-  valuation_status: 'COMPLETE' | 'PARTIAL_FX' | 'PARTIAL_VALUATION' | 'NO_HOLDINGS';
+  closed_last_recorded_valuation?: string;
+  valuation_status:
+    | 'COMPLETE'
+    | 'PARTIAL_FX'
+    | 'PARTIAL_VALUATION'
+    | 'PARTIAL_DATA'
+    | 'STALE_DATA'
+    | 'NO_HOLDINGS';
+  is_complete?: boolean;
+  total_holdings_count?: number;
+  verified_holdings_count?: number;
   unconverted_holdings_count: number;
+  missing_fx_count?: number;
   missing_fx_currencies: string[];
   stale_fx_holdings_count: number;
   stale_fx_currencies: string[];
   missing_valuation_count: number;
   unverified_valuation_count: number;
+  included_holding_count?: number;
+  excluded_holding_count?: number;
   tier_distribution: AdminTierDistribution;
   portfolio_size_distribution: AdminPortfolioSizeDistribution;
 }
@@ -94,6 +108,10 @@ export interface AdminDashboardGrowth {
   scope: string;
   valuation_nature: string;
   baseline_snapshot_count: number;
+  active_holdings_count?: number;
+  missing_snapshot_holdings_count?: number;
+  unverified_valuation_count?: number;
+  missing_fx_holdings_count?: number;
   is_complete: boolean;
   unconverted_series_points: number;
   series: AdminGrowthSeriesPoint[];
@@ -103,6 +121,8 @@ export interface AdminSchedulerJobState {
   job_name?: string;
   status?: string;
   last_status?: string;
+  failure_category?: string | null;
+  has_error?: boolean;
   last_run_at?: string | null;
   last_finished_at?: string | null;
   cooldown_until?: string | null;

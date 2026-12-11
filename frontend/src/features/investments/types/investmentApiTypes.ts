@@ -73,7 +73,5 @@ export interface UpdateInvestmentPayload {
   display_name?: string;
   is_active?: boolean;
   notes?: string;
-  valuation_method?: string;
-  current_value?: number;
   details?: Record<string, any>;
 }

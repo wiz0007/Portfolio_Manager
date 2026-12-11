@@ -1,6 +1,3 @@
-import hashlib
-import json
-
 from django.db import IntegrityError, transaction
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -9,6 +6,11 @@ from rest_framework import generics, status
 from rest_framework import serializers as drf_serializers
 from rest_framework.response import Response
 
+from apps.assets.api.v1.idempotency import (
+    IdempotencyRaceException,
+    compute_canonical_hash,
+    extract_valid_idempotency_key,
+)
 from apps.assets.api.v1.serializers.details import InvestmentTransactionSerializer
 from apps.assets.api.v1.serializers.transaction_entry import (
     RecordTransactionSerializer,
@@ -21,45 +23,6 @@ from apps.assets.models.transactions import (
 )
 from apps.portfolios.models import Portfolio
 from core.permissions import IsAuthenticatedAndEmailVerified
-
-
-class _IdempotencyRaceException(Exception):
-    """Internal control-flow exception to force full transaction rollback on unique-key race."""
-
-    def __init__(self, idem_key: str, req_hash: str):
-        self.idem_key = idem_key
-        self.req_hash = req_hash
-        super().__init__('Concurrent idempotency key conflict')
-
-
-def _extract_valid_idempotency_key(request):
-    raw_key = None
-    if 'Idempotency-Key' in request.headers:
-        raw_key = request.headers.get('Idempotency-Key')
-    elif 'X-Idempotency-Key' in request.headers:
-        raw_key = request.headers.get('X-Idempotency-Key')
-    elif 'HTTP_IDEMPOTENCY_KEY' in request.META:
-        raw_key = request.META.get('HTTP_IDEMPOTENCY_KEY')
-    elif 'HTTP_X_IDEMPOTENCY_KEY' in request.META:
-        raw_key = request.META.get('HTTP_X_IDEMPOTENCY_KEY')
-
-    if raw_key is None:
-        return None
-    if not isinstance(raw_key, str):
-        raise drf_serializers.ValidationError({'idempotency_key': 'Invalid Idempotency-Key header.'})
-    cleaned = raw_key.strip()
-    if not cleaned:
-        raise drf_serializers.ValidationError({'idempotency_key': 'Idempotency-Key header cannot be blank.'})
-    if len(cleaned) > 255:
-        raise drf_serializers.ValidationError({'idempotency_key': 'Idempotency-Key cannot exceed 255 characters.'})
-    if any(ord(ch) < 32 or ord(ch) == 127 for ch in cleaned):
-        raise drf_serializers.ValidationError({'idempotency_key': 'Idempotency-Key contains invalid control characters.'})
-    return cleaned
-
-
-def _compute_canonical_hash(payload: dict) -> str:
-    canonical = json.dumps(payload, sort_keys=True, default=str)
-    return hashlib.sha256(canonical.encode('utf-8')).hexdigest()
 
 
 def _resolve_idempotency_conflict_response(user, idem_key: str, req_hash: str) -> Response:
@@ -128,7 +91,7 @@ class InvestmentTransactionListCreateView(generics.ListCreateAPIView):
     )
     def post(self, request, *args, **kwargs):
         inv_id = self.kwargs.get('investment_id')
-        idem_key = _extract_valid_idempotency_key(request)
+        idem_key = extract_valid_idempotency_key(request)
 
         try:
             with transaction.atomic(using='default'):
@@ -148,7 +111,7 @@ class InvestmentTransactionListCreateView(generics.ListCreateAPIView):
                 serializer.is_valid(raise_exception=True)
                 vdata = serializer.validated_data
                 tx_type = vdata.get('transaction_type', '').upper()
-                req_hash = _compute_canonical_hash({
+                req_hash = compute_canonical_hash({
                     'op': 'CREATE_TRANSACTION',
                     'user_id': str(request.user.id),
                     'investment_id': str(locked_inv.id),
@@ -208,9 +171,9 @@ class InvestmentTransactionListCreateView(generics.ListCreateAPIView):
                                 response_status=status.HTTP_201_CREATED,
                             )
                     except IntegrityError as exc:
-                        raise _IdempotencyRaceException(idem_key, req_hash) from exc
+                        raise IdempotencyRaceException(idem_key, req_hash) from exc
                 return Response(resp_data, status=status.HTTP_201_CREATED)
-        except _IdempotencyRaceException as race_exc:
+        except IdempotencyRaceException as race_exc:
             return _resolve_idempotency_conflict_response(request.user, race_exc.idem_key, race_exc.req_hash)
 
 
@@ -226,7 +189,7 @@ class InvestmentTransactionReverseView(generics.GenericAPIView):
         tags=["Investments"],
     )
     def post(self, request, investment_id, transaction_id):
-        idempotency_key = _extract_valid_idempotency_key(request)
+        idempotency_key = extract_valid_idempotency_key(request)
         reason_serializer = TransactionReversalInputSerializer(data=request.data)
         reason_serializer.is_valid(raise_exception=True)
         reason = reason_serializer.validated_data['reason']
@@ -251,7 +214,7 @@ class InvestmentTransactionReverseView(generics.GenericAPIView):
                     user=request.user,
                 )
 
-                request_hash = _compute_canonical_hash({
+                request_hash = compute_canonical_hash({
                     'op': 'REVERSE_TRANSACTION',
                     'user_id': str(request.user.id),
                     'investment_id': str(locked_inv.id),
@@ -339,8 +302,8 @@ class InvestmentTransactionReverseView(generics.GenericAPIView):
                                 investment=locked_inv,
                             )
                     except IntegrityError as exc:
-                        raise _IdempotencyRaceException(idempotency_key, request_hash) from exc
+                        raise IdempotencyRaceException(idempotency_key, request_hash) from exc
 
                 return Response(response_data, status=status.HTTP_201_CREATED)
-        except _IdempotencyRaceException as race_exc:
+        except IdempotencyRaceException as race_exc:
             return _resolve_idempotency_conflict_response(request.user, race_exc.idem_key, race_exc.req_hash)

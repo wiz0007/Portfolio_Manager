@@ -1,5 +1,7 @@
 """Operational database models for administrative audit logging, allowlisting, and login throttling."""
+import contextvars
 import uuid
+from contextlib import contextmanager
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
@@ -7,6 +9,35 @@ from django.db import models
 from django.utils import timezone
 
 MAX_AUDIT_REASON_LENGTH = 500
+
+_ALLOWLIST_WRITE_SCOPE: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    '_allowlist_write_scope',
+    default=False,
+)
+_AUDIT_WRITE_SCOPE: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    '_audit_write_scope',
+    default=False,
+)
+
+
+@contextmanager
+def allowlist_service_write_scope():
+    """Authorize controlled AdminEmailAllowlist writes strictly inside AdminAllowlistService."""
+    token = _ALLOWLIST_WRITE_SCOPE.set(True)
+    try:
+        yield
+    finally:
+        _ALLOWLIST_WRITE_SCOPE.reset(token)
+
+
+@contextmanager
+def audit_service_write_scope():
+    """Authorize controlled AdminAuditLog creation strictly inside AdminAuditService."""
+    token = _AUDIT_WRITE_SCOPE.set(True)
+    try:
+        yield
+    finally:
+        _AUDIT_WRITE_SCOPE.reset(token)
 
 
 class AdminAuditLogQuerySet(models.QuerySet):
@@ -106,6 +137,9 @@ class AdminAuditLog(models.Model):
         if not self._state.adding and self.pk:
             raise ValidationError("Administrative audit logs are append-only and cannot be modified.")
 
+        if not _AUDIT_WRITE_SCOPE.get():
+            raise ValidationError("AdminAuditLog creation must go through AdminAuditService.")
+
         self.full_clean()
         kwargs.setdefault('using', 'default')
         super().save(*args, **kwargs)
@@ -203,9 +237,20 @@ class AdminEmailAllowlist(models.Model):
         using = kwargs.get('using')
         if using and using != 'default':
             raise ValidationError("AdminEmailAllowlist records may only be stored in the operational ('default') database.")
+        if not _ALLOWLIST_WRITE_SCOPE.get():
+            raise ValidationError("AdminEmailAllowlist mutations must go through AdminAllowlistService.")
         self.full_clean()
         kwargs.setdefault('using', 'default')
         super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        using = kwargs.get('using')
+        if using and using != 'default':
+            raise ValidationError("AdminEmailAllowlist records may only be stored in the operational ('default') database.")
+        if not _ALLOWLIST_WRITE_SCOPE.get():
+            raise ValidationError("AdminEmailAllowlist deletions must go through AdminAllowlistService.")
+        kwargs.setdefault('using', 'default')
+        return super().delete(*args, **kwargs)
 
     def __str__(self) -> str:
         state = 'ENABLED' if self.is_enabled else 'DISABLED'

@@ -340,7 +340,6 @@ class TestAssetLifecycleAndSchemas:
             f'/api/v1/portfolios/{portfolio.id}/investments/{inv_id}/',
             {
                 "display_name": "New Primed Bank",
-                "current_value": 15000,
                 "notes": "Emergency pool",
                 "details": {"account_nickname": "New Primed Bank"},
             },
@@ -349,12 +348,30 @@ class TestAssetLifecycleAndSchemas:
         assert patch_res.status_code == status.HTTP_200_OK
         data = patch_res.json()
         assert data["display_name"] == "New Primed Bank"
-        assert float(data["current_value"]) == 15000.00
         assert data["notes"] == "Emergency pool"
 
         inv = Investment.objects.get(id=inv_id)
         assert inv.display_name == "New Primed Bank"
         assert inv.cash_detail.account_nickname == "New Primed Bank"
+
+        # Valuation updates must go through the explicit valuation endpoint (PATCH rejects current_value)
+        rejected_patch = client.patch(
+            f'/api/v1/portfolios/{portfolio.id}/investments/{inv_id}/',
+            {"current_value": 15000},
+            format='json',
+        )
+        assert rejected_patch.status_code == status.HTTP_400_BAD_REQUEST
+
+        from django.utils import timezone
+
+        val_res = client.post(
+            f'/api/v1/investments/{inv_id}/valuations/',
+            {"amount": "15000.00", "valuation_date": timezone.localdate().isoformat()},
+            format='json',
+        )
+        assert val_res.status_code == status.HTTP_201_CREATED
+        inv.refresh_from_db()
+        assert float(inv.current_value) == 15000.00
 
     def test_delete_investment_cascades_cleanly(self, client, owner, portfolio):
         """INV-005: Protects financial history via archive, and cascades delete when no ledger exists."""

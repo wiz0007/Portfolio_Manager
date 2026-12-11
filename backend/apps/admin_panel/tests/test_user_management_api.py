@@ -9,11 +9,13 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APIClient
 
-from apps.admin_panel.models import AdminAuditLog, AdminEmailAllowlist
+from apps.admin_panel.models import AdminAuditLog
+from apps.admin_panel.services.allowlist_service import AdminAllowlistService
 from apps.admin_panel.services.audit_service import AdminAuditService
 from apps.analytics.models.fx import FXRate
 from apps.assets.models.details import EquityDetail, MutualFundDetail
 from apps.assets.models.investment import AssetCategory, Investment
+from apps.assets.models.valuations import InvestmentValuation
 from apps.portfolios.models import Portfolio
 from apps.users.models import User
 
@@ -35,8 +37,8 @@ class AdminUserManagementApiTests(TestCase):
             password=self.password,
             full_name='Super Operator',
         )
-        AdminEmailAllowlist.objects.create(email=self.staff.email, is_enabled=True)
-        AdminEmailAllowlist.objects.create(email=self.superuser.email, is_enabled=True)
+        AdminAllowlistService.bootstrap_entry(email=self.staff.email, enable=True)
+        AdminAllowlistService.bootstrap_entry(email=self.superuser.email, enable=True)
 
         self.alice = User.objects.create_user(
             email='Alice.Investor@example.com',
@@ -123,7 +125,7 @@ class AdminUserManagementApiTests(TestCase):
         )
 
         # Unmapped CHF holding on Bob -> tracked as unconverted rather than blindly added
-        Investment.objects.create(
+        bob_chf = Investment.objects.create(
             user=self.bob,
             portfolio=self.p_bob,
             category=AssetCategory.CASH,
@@ -135,6 +137,16 @@ class AdminUserManagementApiTests(TestCase):
             current_value=Decimal('500.0000'),
             is_active=True,
         )
+
+        for seeded_inv in (self.inv_alice_eq, self.inv_alice_closed, self.inv_alice_usd, bob_chf):
+            InvestmentValuation.objects.create(
+                investment=seeded_inv,
+                valuation_date=date(2026, 12, 1),
+                amount=seeded_inv.current_value,
+                currency=seeded_inv.currency,
+                valuation_method=seeded_inv.valuation_method,
+                source='MANUAL',
+            )
 
         self.client = APIClient()
         self.client.force_authenticate(user=self.staff)
@@ -357,7 +369,7 @@ class AdminUserManagementApiTests(TestCase):
             password=self.password,
             full_name='Second Superuser',
         )
-        AdminEmailAllowlist.objects.create(email=second_super.email, is_enabled=True)
+        AdminAllowlistService.bootstrap_entry(email=second_super.email, enable=True)
 
         with override_settings(ADMIN_ALLOWED_EMAILS='staff@example.com,super@example.com,second.super@example.com'):
             ok_resp = super_client.patch(

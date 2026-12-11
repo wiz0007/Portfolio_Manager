@@ -9,7 +9,11 @@ from .details import (
     RealEstateDetail,
 )
 from .investment import AssetCategory, Investment, ValuationMethod
-from .transactions import InvestmentTransaction, TransactionIdempotencyKey
+from .transactions import (
+    InvestmentCreationIdempotencyKey,
+    InvestmentTransaction,
+    TransactionIdempotencyKey,
+)
 from .valuations import InvestmentValuation
 
 __all__ = [
@@ -21,6 +25,7 @@ __all__ = [
     'EquityDetail',
     'GoldDetail',
     'Investment',
+    'InvestmentCreationIdempotencyKey',
     'InvestmentTransaction',
     'InvestmentValuation',
     'MutualFundDetail',

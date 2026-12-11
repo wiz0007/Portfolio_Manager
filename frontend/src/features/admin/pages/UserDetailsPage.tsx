@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ArrowLeft, CheckCircle2, Shield, UserCheck, UserX } from 'lucide-react';
 import { ApiClientError } from '@/services/api/client';
@@ -27,6 +27,14 @@ export const UserDetailsPage: React.FC = () => {
   const [statusFeedback, setStatusFeedback] = useState<string | null>(null);
   const [portfolioPage, setPortfolioPage] = useState(1);
   const [investmentPage, setInvestmentPage] = useState(1);
+
+  useEffect(() => {
+    setActiveTab('overview');
+    setShowStatusModal(false);
+    setStatusFeedback(null);
+    setPortfolioPage(1);
+    setInvestmentPage(1);
+  }, [userId]);
 
   const { data: adminSession } = useAdminSession();
   const { data: user, isLoading, isError, error, refetch } = useAdminUserDetails(userId);

@@ -11,6 +11,7 @@ from rest_framework import status
 from rest_framework.test import APIClient
 
 from apps.admin_panel.models import AdminAuditLog, AdminEmailAllowlist
+from apps.admin_panel.services.allowlist_service import AdminAllowlistService
 from apps.admin_panel.services.authorization_service import AdminAuthorizationService
 from apps.users.models import User
 
@@ -56,14 +57,14 @@ class AdminPermissionAndApiTests(TestCase):
             full_name='Inactive Super',
             is_active=False,
         )
-        self.staff_allowlist = AdminEmailAllowlist.objects.create(
+        self.staff_allowlist, _ = AdminAllowlistService.bootstrap_entry(
             email='staff@example.com',
-            is_enabled=True,
+            enable=True,
             reason='Sprint 2 staff test entry',
         )
-        self.super_allowlist = AdminEmailAllowlist.objects.create(
+        self.super_allowlist, _ = AdminAllowlistService.bootstrap_entry(
             email='super@example.com',
-            is_enabled=True,
+            enable=True,
             reason='Sprint 2 superuser test entry',
         )
 
@@ -73,7 +74,7 @@ class AdminPermissionAndApiTests(TestCase):
         self.assertEqual(resp.status_code, status.HTTP_401_UNAUTHORIZED)
 
     def test_authenticated_non_staff_customer_receives_403_even_if_allowlisted(self):
-        AdminEmailAllowlist.objects.create(email=self.customer.email, is_enabled=True)
+        AdminAllowlistService.bootstrap_entry(email=self.customer.email, enable=True)
         client = APIClient()
         client.force_authenticate(user=self.customer)
         with override_settings(ADMIN_ALLOWED_EMAILS='customer@example.com'):
@@ -86,8 +87,8 @@ class AdminPermissionAndApiTests(TestCase):
         self.assertNotIn('is_staff', resp.data)
 
     def test_inactive_staff_and_inactive_superuser_denied_even_if_dual_allowlisted(self):
-        AdminEmailAllowlist.objects.create(email=self.inactive_staff.email, is_enabled=True)
-        AdminEmailAllowlist.objects.create(email=self.inactive_superuser.email, is_enabled=True)
+        AdminAllowlistService.bootstrap_entry(email=self.inactive_staff.email, enable=True)
+        AdminAllowlistService.bootstrap_entry(email=self.inactive_superuser.email, enable=True)
         client = APIClient()
         with override_settings(ADMIN_ALLOWED_EMAILS='inactive.staff@example.com,inactive.super@example.com'):
             client.force_authenticate(user=self.inactive_staff)
@@ -110,23 +111,28 @@ class AdminPermissionAndApiTests(TestCase):
             self.assertEqual(client.get('/api/v1/admin/me/').status_code, status.HTTP_403_FORBIDDEN)
 
         # Only ENV present, DB missing/disabled -> 403
-        self.staff_allowlist.is_enabled = False
-        self.staff_allowlist.save()
+        AdminAllowlistService.bootstrap_entry(email=self.staff_user.email, enable=False)
         self.assertEqual(client.get('/api/v1/admin/me/').status_code, status.HTTP_403_FORBIDDEN)
 
         # Only DB present, ENV missing -> 403
-        self.staff_allowlist.is_enabled = True
-        self.staff_allowlist.save()
+        AdminAllowlistService.bootstrap_entry(email=self.staff_user.email, enable=True)
         with override_settings(ADMIN_ALLOWED_EMAILS='other@example.com'):
             self.assertEqual(client.get('/api/v1/admin/me/').status_code, status.HTTP_403_FORBIDDEN)
 
         # Expired DB entry -> 403
-        self.staff_allowlist.expires_at = timezone.now() - timedelta(minutes=1)
-        self.staff_allowlist.save()
+        AdminAllowlistService.bootstrap_entry(
+            email=self.staff_user.email,
+            enable=True,
+            expires_at=timezone.now() - timedelta(minutes=1),
+        )
         self.assertEqual(client.get('/api/v1/admin/me/').status_code, status.HTTP_403_FORBIDDEN)
 
         # DB allowlist deleted mid-session -> 403
-        self.staff_allowlist.delete()
+        AdminAllowlistService.delete_entry(
+            actor=self.superuser,
+            entry_id=self.staff_allowlist.id,
+            reason='Test revocation deletion',
+        )
         self.assertEqual(client.get('/api/v1/admin/me/').status_code, status.HTTP_403_FORBIDDEN)
 
     def test_env_parser_handles_casing_whitespace_duplicates_wildcards_and_malformed(self):
@@ -238,8 +244,7 @@ class AdminPermissionAndApiTests(TestCase):
         self.assertEqual(resp_denied['Pragma'], 'no-cache')
 
         # Active staff missing DB allowlist gets the exact same external message (no reason_code leak)
-        self.staff_allowlist.is_enabled = False
-        self.staff_allowlist.save(update_fields=['is_enabled', 'updated_at'])
+        AdminAllowlistService.bootstrap_entry(email=self.staff_user.email, enable=False)
         client.force_authenticate(user=self.staff_user)
         resp_db_denied = client.get('/api/v1/admin/me/')
         self.assertEqual(resp_db_denied.status_code, status.HTTP_403_FORBIDDEN)
@@ -247,8 +252,7 @@ class AdminPermissionAndApiTests(TestCase):
         self.assertNotIn('DB_ALLOWLIST_DENIED', str(resp_db_denied.data))
 
         # Re-enable and check authorized response also carries no-store headers
-        self.staff_allowlist.is_enabled = True
-        self.staff_allowlist.save(update_fields=['is_enabled', 'updated_at'])
+        AdminAllowlistService.bootstrap_entry(email=self.staff_user.email, enable=True)
         resp_ok = client.get('/api/v1/admin/me/')
         self.assertEqual(resp_ok.status_code, status.HTTP_200_OK)
         self.assertEqual(resp_ok['Cache-Control'], 'private, no-store')

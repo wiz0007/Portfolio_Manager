@@ -162,25 +162,39 @@ class TestInvestmentSecurityHardening:
         response = api_client.post(url, payload, format="json")
         assert response.status_code == status.HTTP_400_BAD_REQUEST
 
-    def test_update_current_value_records_valuation_snapshot_without_mutating_invested_cost(
+    def test_update_current_value_requires_dedicated_valuation_endpoint_not_patch(
         self, api_client, user_a, portfolio_a, investment_a
     ):
-        """Updating current_value records an immutable snapshot and preserves acquisition cost."""
+        """Section 8.3: Generic PATCH rejects valuation fields; dedicated endpoint preserves cost & immutability."""
         api_client.force_authenticate(user=user_a)
-        url = reverse(
+        patch_url = reverse(
             "assets_api_v1:portfolio-investment-detail",
             kwargs={"portfolio_id": portfolio_a.id, "id": investment_a.id},
         )
 
+        # Generic PATCH cannot alter current_value or valuation_method
+        bad_val_resp = api_client.patch(patch_url, {"current_value": "42000.00"}, format="json")
+        assert bad_val_resp.status_code == status.HTTP_400_BAD_REQUEST
+        assert "current_value" in bad_val_resp.json()
+
+        bad_method_resp = api_client.patch(patch_url, {"valuation_method": "MANUAL"}, format="json")
+        assert bad_method_resp.status_code == status.HTTP_400_BAD_REQUEST
+        assert "valuation_method" in bad_method_resp.json()
+
+        # Dedicated manual valuation endpoint records snapshot cleanly and preserves invested cost
         initial_cost = investment_a.invested_amount
-        response = api_client.patch(url, {"current_value": "42000.00"}, format="json")
-        assert response.status_code == status.HTTP_200_OK
+        val_url = f"/api/v1/investments/{investment_a.id}/valuations/"
+        response = api_client.post(
+            val_url,
+            {"amount": "42000.00", "valuation_date": "2026-12-01", "notes": "Authoritative valuation"},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_201_CREATED
 
         investment_a.refresh_from_db()
         assert investment_a.current_value == Decimal("42000.00")
-        assert investment_a.invested_amount == initial_cost  # Cost must NOT be overwritten!
+        assert investment_a.invested_amount == initial_cost
 
-        # Check snapshot was recorded
         latest_val = InvestmentValuation.objects.filter(investment=investment_a).order_by("-created_at").first()
         assert latest_val is not None
         assert latest_val.amount == Decimal("42000.00")

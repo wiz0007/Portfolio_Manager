@@ -4,7 +4,7 @@ from typing import Iterable, Optional
 
 from django.db import IntegrityError, transaction
 
-from apps.admin_panel.models import AdminEmailAllowlist
+from apps.admin_panel.models import AdminEmailAllowlist, allowlist_service_write_scope
 from apps.admin_panel.services.audit_service import AdminAuditService
 from apps.admin_panel.services.authorization_service import AdminAuthorizationService
 from apps.users.models import User
@@ -42,7 +42,8 @@ class AdminAllowlistService:
                 created_by=locked_actor,
                 reason=str(reason or '').strip(),
             )
-            entry.save(using='default')
+            with allowlist_service_write_scope():
+                entry.save(using='default')
             AdminAuditService.log_action(
                 actor=locked_actor,
                 action='ADMIN_ALLOWLIST_ADDED',
@@ -83,7 +84,8 @@ class AdminAllowlistService:
             if reason is not None:
                 entry.reason = str(reason).strip()
 
-            entry.save(using='default')
+            with allowlist_service_write_scope():
+                entry.save(using='default')
             after = cls._snapshot(entry)
             if before != after or reason is not None:
                 AdminAuditService.log_action(
@@ -105,7 +107,8 @@ class AdminAllowlistService:
             entry = AdminEmailAllowlist.objects.using('default').select_for_update().get(pk=entry_id)
             target_id = str(entry.id)
             before = cls._snapshot(entry)
-            entry.delete(using='default')
+            with allowlist_service_write_scope():
+                entry.delete(using='default')
             AdminAuditService.log_action(
                 actor=locked_actor,
                 action='ADMIN_ALLOWLIST_REMOVED',
@@ -141,7 +144,8 @@ class AdminAllowlistService:
             for entry in locked_entries:
                 target_id = str(entry.id)
                 before = cls._snapshot(entry)
-                entry.delete(using='default')
+                with allowlist_service_write_scope():
+                    entry.delete(using='default')
                 AdminAuditService.log_action(
                     actor=locked_actor,
                     action='ADMIN_ALLOWLIST_REMOVED',
@@ -181,12 +185,13 @@ class AdminAllowlistService:
                     if existing is None:
                         initial_enabled = True if enable is None else bool(enable)
                         initial_reason = (reason or 'Bootstrap administrator allowlist entry.').strip()
-                        entry = AdminEmailAllowlist.objects.using('default').create(
-                            email=normalized,
-                            is_enabled=initial_enabled,
-                            expires_at=None if clear_expiry else expires_at,
-                            reason=initial_reason,
-                        )
+                        with allowlist_service_write_scope():
+                            entry = AdminEmailAllowlist.objects.using('default').create(
+                                email=normalized,
+                                is_enabled=initial_enabled,
+                                expires_at=None if clear_expiry else expires_at,
+                                reason=initial_reason,
+                            )
                         AdminAuditService.log_system_action(
                             action='ADMIN_ALLOWLIST_BOOTSTRAPPED',
                             target_type='AdminEmailAllowlist',
@@ -212,7 +217,8 @@ class AdminAllowlistService:
                         changed = True
 
                     if changed:
-                        existing.save(using='default')
+                        with allowlist_service_write_scope():
+                            existing.save(using='default')
                         AdminAuditService.log_system_action(
                             action='ADMIN_ALLOWLIST_BOOTSTRAP_UPDATED',
                             target_type='AdminEmailAllowlist',

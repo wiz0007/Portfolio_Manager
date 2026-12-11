@@ -13,12 +13,18 @@ from decimal import Decimal
 
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import DatabaseError, close_old_connections, connection, connections
+from django.db.models import ProtectedError
 from django.test import TransactionTestCase, override_settings
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APIClient
 
-from apps.admin_panel.models import AdminAuditLog, AdminEmailAllowlist, AdminLoginRateLimit
+from apps.admin_panel.models import (
+    AdminAuditLog,
+    AdminEmailAllowlist,
+    AdminLoginRateLimit,
+    allowlist_service_write_scope,
+)
 from apps.admin_panel.services.allowlist_service import AdminAllowlistService
 from apps.admin_panel.services.login_rate_limit_service import AdminLoginRateLimitService
 from apps.admin_panel.services.portfolio_asset_service import AdminPortfolioAssetService
@@ -66,7 +72,7 @@ class AdminPostgresConcurrencyTests(TransactionTestCase):
             email_verified_at=now,
         )
         for email in ('super1@example.com', 'super2@example.com', 'staff@example.com'):
-            AdminEmailAllowlist.objects.create(email=email, is_enabled=True)
+            AdminAllowlistService.bootstrap_entry(email=email, enable=True)
 
         self.customer = User.objects.create_user(
             email='cust.conc@example.com',
@@ -625,3 +631,114 @@ class AdminPostgresConcurrencyTests(TransactionTestCase):
         self.assertEqual(errors, [None, None])
         self.assertEqual(results, [True, True])
         self.assertEqual(SharedRateLimit.objects.get(bucket_key='pg:shared:bucket').attempt_count, 2)
+
+    def test_c20_concurrent_duplicate_transaction_reversal_rejected(self):
+        orig_tx = InvestmentTransaction.objects.create(
+            investment=self.investment,
+            portfolio=self.portfolio,
+            user=self.customer,
+            transaction_type='FEE',
+            transaction_date=timezone.now().date(),
+            amount=Decimal('100.0000'),
+            gross_amount=Decimal('100.0000'),
+            currency='INR',
+        )
+        c1 = APIClient()
+        c2 = APIClient()
+        c1.force_authenticate(user=self.customer)
+        c2.force_authenticate(user=self.customer)
+
+        results, errors = self._run_concurrent(
+            lambda: c1.post(
+                f'/api/v1/investments/{self.investment.id}/transactions/{orig_tx.id}/reverse/',
+                {'reason': 'Duplicate click A'},
+                format='json',
+            ).status_code,
+            lambda: c2.post(
+                f'/api/v1/investments/{self.investment.id}/transactions/{orig_tx.id}/reverse/',
+                {'reason': 'Duplicate click B'},
+                format='json',
+            ).status_code,
+        )
+        self.assertEqual(errors, [None, None])
+        self.assertEqual(sorted(results), [201, 400])
+        self.assertEqual(InvestmentTransaction.objects.filter(reversal_of=orig_tx).count(), 1)
+
+    def test_c21_concurrent_investment_creation_idempotency_race(self):
+        c1 = APIClient()
+        c2 = APIClient()
+        c1.force_authenticate(user=self.customer)
+        c2.force_authenticate(user=self.customer)
+        payload = {
+            'category': 'cash',
+            'asset_type': 'savings_account',
+            'display_name': 'Concurrent Idempotent Savings',
+            'currency': 'INR',
+            'valuation_method': 'BANK_BALANCE',
+            'details': {'bank_name': 'ICICI', 'current_balance': '15000.00', 'balance_date': '2026-12-01'},
+        }
+        r_a = []
+        r_b = []
+
+        def create_a():
+            resp = c1.post(
+                f'/api/v1/portfolios/{self.portfolio.id}/investments/',
+                payload,
+                format='json',
+                HTTP_IDEMPOTENCY_KEY='pg-inv-create-1',
+            )
+            r_a.append((resp.status_code, resp.data.get('id')))
+            return resp.status_code
+
+        def create_b():
+            resp = c2.post(
+                f'/api/v1/portfolios/{self.portfolio.id}/investments/',
+                payload,
+                format='json',
+                HTTP_IDEMPOTENCY_KEY='pg-inv-create-1',
+            )
+            r_b.append((resp.status_code, resp.data.get('id')))
+            return resp.status_code
+
+        results, errors = self._run_concurrent(create_a, create_b)
+        self.assertEqual(errors, [None, None])
+        self.assertEqual(results, [201, 201])
+        self.assertEqual(r_a[0][1], r_b[0][1])
+        self.assertEqual(Investment.objects.filter(display_name='Concurrent Idempotent Savings').count(), 1)
+        self.assertEqual(InvestmentTransaction.objects.filter(investment_id=r_a[0][1]).count(), 1)
+        self.assertEqual(InvestmentValuation.objects.filter(investment_id=r_a[0][1]).count(), 1)
+
+    def test_c22_allowlist_revocation_blocks_inflight_admin_mutation_deterministically(self):
+        entry = AdminEmailAllowlist.objects.get(normalized_email=self.staff.email)
+
+        def hold_and_disable_entry(lock_acquired):
+            locked_entry = AdminEmailAllowlist.objects.using('default').select_for_update().get(pk=entry.id)
+            lock_acquired.set()
+            locked_entry.is_enabled = False
+            with allowlist_service_write_scope():
+                locked_entry.save(update_fields=['is_enabled', 'updated_at'])
+
+        _, err = self._run_with_held_row_lock(
+            hold_and_disable_entry,
+            lambda: AdminPortfolioAssetService.archive_portfolio(
+                actor=self.staff, portfolio_id=self.portfolio.id, reason='In-flight after revocation'
+            ),
+        )
+        self.assertIsInstance(err, PermissionDenied)
+        self.portfolio.refresh_from_db()
+        self.assertFalse(self.portfolio.is_archived)
+
+    def test_c23_postgres_valuation_creator_delete_protected_and_triggers_intact(self):
+        val = InvestmentValuation.objects.create(
+            investment=self.investment,
+            valuation_date=timezone.now().date(),
+            amount=Decimal('10500.00'),
+            currency='INR',
+            valuation_method='BANK_BALANCE',
+            source='MANUAL',
+            created_by=self.customer,
+        )
+        with self.assertRaises(ProtectedError):
+            self.customer.delete()
+        val.refresh_from_db()
+        self.assertEqual(val.created_by_id, self.customer.id)

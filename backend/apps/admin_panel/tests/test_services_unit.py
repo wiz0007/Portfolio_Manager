@@ -36,6 +36,8 @@ from apps.admin_panel.services.user_management_service import (
     compute_account_duration_label,
 )
 from apps.analytics.services.admin_analytics_service import AdminAnalyticsService
+from apps.analytics.services.financial_completeness import FinancialCompletenessService
+from apps.assets.models.investment import Investment
 from apps.users.models import User
 
 
@@ -355,10 +357,49 @@ class ConsolidatedRectificationAndDashboardUnitTests(SimpleTestCase):
 
         start_d, end_d = AdminAnalyticsService.validate_date_range(date(2026, 1, 1), date(2026, 2, 1))
         self.assertEqual((start_d, end_d), (date(2026, 1, 1), date(2026, 2, 1)))
+        def_start, def_end = AdminAnalyticsService.validate_date_range(None, None)
+        self.assertEqual((def_end - def_start).days, 365)
         with self.assertRaises(ValueError):
             AdminAnalyticsService.validate_date_range(date(2026, 3, 1), date(2026, 2, 1))
         with self.assertRaises(ValueError):
             AdminAnalyticsService.validate_date_range(date(2000, 1, 1), date(2026, 2, 1))
+        with self.assertRaises(ValueError):
+            AdminAnalyticsService.validate_date_range(None, date(2099, 1, 1))
+
+    def test_financial_completeness_status_resolution_and_negative_guard(self):
+        self.assertEqual(
+            FinancialCompletenessService.resolve_completeness_status(
+                in_scope_count=0, unverified_count=0, missing_valuation_count=0, missing_fx_count=0, stale_fx_count=0
+            ),
+            'NO_HOLDINGS',
+        )
+        self.assertEqual(
+            FinancialCompletenessService.resolve_completeness_status(
+                in_scope_count=2, unverified_count=1, missing_valuation_count=0, missing_fx_count=0, stale_fx_count=0
+            ),
+            'PARTIAL_VALUATION',
+        )
+        self.assertEqual(
+            FinancialCompletenessService.resolve_completeness_status(
+                in_scope_count=2, unverified_count=1, missing_valuation_count=0, missing_fx_count=1, stale_fx_count=0
+            ),
+            'PARTIAL_DATA',
+        )
+        self.assertEqual(
+            FinancialCompletenessService.resolve_completeness_status(
+                in_scope_count=2, unverified_count=0, missing_valuation_count=0, missing_fx_count=0, stale_fx_count=1
+            ),
+            'STALE_DATA',
+        )
+        self.assertEqual(
+            FinancialCompletenessService.resolve_completeness_status(
+                in_scope_count=2, unverified_count=0, missing_valuation_count=0, missing_fx_count=0, stale_fx_count=0
+            ),
+            'COMPLETE',
+        )
+        bad_inv = Investment(display_name='Neg', currency='INR', current_value=Decimal('-1.00'))
+        with self.assertRaises(ValidationError):
+            bad_inv.clean()
 
     def test_analytics_fx_staleness_policy_uses_7_day_cutoff(self):
         eff = date(2026, 12, 10)
@@ -410,6 +451,38 @@ class ConsolidatedRectificationAndDashboardUnitTests(SimpleTestCase):
                 {'is_active': {'before': 'x' * 600}},
                 'Valid',
             )
+
+        with self.assertRaises(ValidationError):
+            validate_mutation_audit_metadata('SECURITY_CHECK', {'notes': ['n'] * 21}, 'Valid')
+
+        with self.assertRaises(ValidationError):
+            validate_mutation_audit_metadata('SECURITY_CHECK', {'notes': [['nested']]}, 'Valid')
+
+        with self.assertRaises(ValidationError):
+            validate_mutation_audit_metadata('SECURITY_CHECK', {'notes': [{'sub': {'deep': 1}}]}, 'Valid')
+
+        with self.assertRaises(ValidationError):
+            validate_mutation_audit_metadata(
+                'SECURITY_CHECK',
+                {'notes': ['y' * 480 for _ in range(18)]},
+                'Valid',
+            )
+
+        for bad_float in (float('nan'), float('inf'), float('-inf')):
+            with self.assertRaises(ValidationError):
+                validate_mutation_audit_metadata('SECURITY_CHECK', {'notes': [bad_float]}, 'Valid')
+            with self.assertRaises(ValidationError):
+                sanitize_audit_payload({'notes': [bad_float]})
+
+        class ArbitraryObj:
+            pass
+
+        with self.assertRaises(ValidationError):
+            sanitize_audit_payload({'notes': [ArbitraryObj()]})
+        with self.assertRaises(ValidationError):
+            validate_mutation_audit_metadata('SECURITY_CHECK', {'notes': [ArbitraryObj()]}, 'Valid')
+        with self.assertRaises(ValidationError):
+            sanitize_audit_payload({123: 'non-string-key'})
 
     def test_staff_cannot_toggle_staff_or_superuser_account_status(self):
         actor = SimpleNamespace(

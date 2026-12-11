@@ -6,7 +6,7 @@ from django.conf import settings
 from django.core.exceptions import PermissionDenied
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.validators import validate_email
-from django.db import DatabaseError
+from django.db import DatabaseError, connections
 from django.utils import timezone
 
 from apps.admin_panel.models import AdminEmailAllowlist
@@ -90,17 +90,16 @@ class AdminAuthorizationService:
         return normalized in allowed
 
     @classmethod
-    def is_db_allowed(cls, email: Optional[str], now=None) -> bool:
+    def is_db_allowed(cls, email: Optional[str], now=None, *, lock_row: bool = False) -> bool:
         normalized = cls.normalize_email(email)
         if not normalized:
             return False
         check_now = now or timezone.now()
         try:
-            entry = (
-                AdminEmailAllowlist.objects.using('default')
-                .filter(normalized_email=normalized, is_enabled=True)
-                .first()
-            )
+            qs = AdminEmailAllowlist.objects.using('default')
+            if lock_row and connections['default'].in_atomic_block:
+                qs = qs.select_for_update()
+            entry = qs.filter(normalized_email=normalized, is_enabled=True).first()
         except (DatabaseError, Exception):
             logger.exception("Admin DB allowlist lookup failed; failing closed.")
             return False
@@ -112,7 +111,7 @@ class AdminAuthorizationService:
         return True
 
     @classmethod
-    def authorize_admin(cls, user) -> Tuple[bool, str]:
+    def authorize_admin(cls, user, *, lock_allowlist: bool = False) -> Tuple[bool, str]:
         """Evaluate complete dual-source authorization policy and return (allowed, internal_code)."""
         if not user or not getattr(user, 'is_authenticated', False):
             return False, 'UNAUTHENTICATED'
@@ -134,7 +133,7 @@ class AdminAuthorizationService:
         if not cls.is_env_allowed(email):
             return False, 'ENV_ALLOWLIST_DENIED'
 
-        if not cls.is_db_allowed(email):
+        if not cls.is_db_allowed(email, lock_row=lock_allowlist):
             return False, 'DB_ALLOWLIST_DENIED'
 
         return True, 'OK'
@@ -142,7 +141,7 @@ class AdminAuthorizationService:
     @classmethod
     def require_authorized_admin(cls, user) -> None:
         """Enforce full dual-source admin authorization in backend services."""
-        allowed, code = cls.authorize_admin(user)
+        allowed, code = cls.authorize_admin(user, lock_allowlist=True)
         if not allowed:
             logger.warning(
                 "Administrative service authorization denied: user_id=%s reason_code=%s",
