@@ -108,7 +108,7 @@ const BASE_GROWTH = {
   start_date: null,
   end_date: '2026-12-10',
   scope: 'ACTIVE_INVESTMENTS_CURRENT_OWNERS',
-  valuation_nature: 'RECORDED_SNAPSHOTS_CARRIED_FORWARD',
+  valuation_nature: 'RECORDED_VALUATION_SNAPSHOTS',
   baseline_snapshot_count: 2,
   is_complete: true,
   unconverted_series_points: 0,
@@ -237,7 +237,7 @@ describe('AdminDashboardPage (Sprint 4 Analytics)', () => {
     expect(screen.getByText(/Valuation Completeness Status: PARTIAL_FX/i)).toBeInTheDocument();
     expect(screen.getByText(/Unconverted FX: 2 holdings \(JPY\)/i)).toBeInTheDocument();
     expect(screen.getByText(/Fallback FX \(≤7 days old\): 1 holdings \(GBP\)/i)).toBeInTheDocument();
-    expect(screen.getByText(/Unverified zero values \(no valuation snapshot\): 1/i)).toBeInTheDocument();
+    expect(screen.getByText(/Unverified positive holdings \(lacking valuation snapshot\): 1/i)).toBeInTheDocument();
   });
 
   it('validates invalid date ranges client-side and applies valid start/end date filters', async () => {
@@ -290,5 +290,38 @@ describe('AdminDashboardPage (Sprint 4 Analytics)', () => {
       expect(queryClient.getQueryData(['adminInvestmentValuations', 'inv-1', 1, 20])).toBeUndefined();
       expect(queryClient.getQueryData(['adminDashboardMarketData'])).toBeUndefined();
     });
+  });
+
+  it('clears incompatible placeholder data while switching dashboard currency or dataset scope', async () => {
+    renderDashboardApp();
+    await waitFor(() => {
+      expect(screen.getByText('Platform Analytics Dashboard')).toBeInTheDocument();
+    });
+
+    let resolveUsdOverview!: (value: unknown) => void;
+    (dashboardApi.getOverview as any).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveUsdOverview = resolve;
+        })
+    );
+
+    fireEvent.change(screen.getByLabelText('Reporting Currency'), { target: { value: 'USD' } });
+
+    // Incompatible GENUINE_ONLY/INR placeholder values must not linger while USD fetch is pending
+    await waitFor(() => {
+      expect(dashboardApi.getOverview).toHaveBeenLastCalledWith({
+        demo_mode: 'GENUINE_ONLY',
+        reporting_currency: 'USD',
+      });
+    });
+    expect(screen.queryByText(/2,850,000|28,50,000/)).not.toBeInTheDocument();
+
+    resolveUsdOverview({
+      ...BASE_OVERVIEW,
+      reporting_currency: 'USD',
+      total_aum: '34000.00',
+    });
+    expect(await screen.findByText(/34,000/)).toBeInTheDocument();
   });
 });

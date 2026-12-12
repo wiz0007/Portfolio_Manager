@@ -33,10 +33,13 @@ from apps.admin_panel.models import MAX_AUDIT_REASON_LENGTH
 from apps.admin_panel.services.asset_detail_mapper import extract_investment_details_and_date
 from apps.admin_panel.services.audit_service import AdminAuditService, sanitize_text_value
 from apps.admin_panel.services.authorization_service import AdminAuthorizationService
+from apps.analytics.services.financial_completeness import (
+    CompletenessTracker,
+    FinancialCompletenessService,
+)
 from apps.analytics.services.financial_math import quantize_currency, to_decimal
 from apps.analytics.services.fx_service import FXConversionService
 from apps.assets.models.investment import AssetCategory, Investment
-from apps.assets.models.valuations import InvestmentValuation
 from apps.portfolios.models import Portfolio
 from apps.portfolios.models.portfolio import SUPPORTED_CURRENCIES
 from apps.users.models import User
@@ -112,33 +115,15 @@ class AdminUserManagementService:
 
     @staticmethod
     def _missing_valuation_q() -> Q:
-        valued_sq = InvestmentValuation.objects.using('default').values('investment_id')
-        return Q(current_value__isnull=True) | (
-            Q(current_value=Decimal('0')) & ~Q(pk__in=Subquery(valued_sq))
-        )
+        return FinancialCompletenessService.missing_valuation_q()
 
     @staticmethod
     def _get_snapshot_investment_ids(inv_ids: Iterable[uuid.UUID]) -> set[uuid.UUID]:
-        id_list = list(inv_ids)
-        if not id_list:
-            return set()
-        return set(
-            InvestmentValuation.objects.using('default')
-            .filter(investment_id__in=id_list)
-            .values_list('investment_id', flat=True)
-            .distinct()
-        )
+        return FinancialCompletenessService.get_snapshot_investment_ids(inv_ids)
 
     @staticmethod
     def classify_valuation_state(raw_val: Any, has_snapshot: bool) -> str:
-        if raw_val is None:
-            return 'MISSING_VALUATION'
-        dec_val = to_decimal(raw_val)
-        if dec_val == Decimal('0') and not has_snapshot:
-            return 'MISSING_VALUATION'
-        if not has_snapshot and dec_val > Decimal('0'):
-            return 'UNVERIFIED'
-        return 'VERIFIED'
+        return FinancialCompletenessService.classify_valuation_state(raw_val, has_snapshot)
 
     @classmethod
     def _build_fx_rate_cache(
@@ -349,7 +334,8 @@ class AdminUserManagementService:
                     )
                 )
 
-            missing_val_uids = active_invs.filter(missing_val_q).values('user_id')
+            incomplete_val_q = FinancialCompletenessService.incomplete_valuation_q()
+            incomplete_val_uids = active_invs.filter(incomplete_val_q).values('user_id')
             if missing_currencies:
                 missing_fx_uids = (
                     active_invs.exclude(missing_val_q)
@@ -359,7 +345,7 @@ class AdminUserManagementService:
                 qs = qs.annotate(
                     sort_completeness_bucket=Case(
                         When(pk__in=Subquery(missing_fx_uids), then=Value(2)),
-                        When(pk__in=Subquery(missing_val_uids), then=Value(1)),
+                        When(pk__in=Subquery(incomplete_val_uids), then=Value(1)),
                         default=Value(0),
                         output_field=IntegerField(),
                     )
@@ -367,7 +353,7 @@ class AdminUserManagementService:
             else:
                 qs = qs.annotate(
                     sort_completeness_bucket=Case(
-                        When(pk__in=Subquery(missing_val_uids), then=Value(1)),
+                        When(pk__in=Subquery(incomplete_val_uids), then=Value(1)),
                         default=Value(0),
                         output_field=IntegerField(),
                     )
@@ -403,27 +389,14 @@ class AdminUserManagementService:
             .values('id', 'user_id', 'category', 'currency', 'is_active', 'current_value')
         )
         snapshot_inv_ids = cls._get_snapshot_investment_ids(inv['id'] for inv in investments)
-        fx_cache = cls._build_fx_rate_cache(
-            (inv['currency'] for inv in investments),
-            reporting_currency,
-            eff_date,
-        )
+        rate_cache: Dict[Tuple[str, str, date], Tuple[Optional[Decimal], str]] = {}
 
         stats: Dict[uuid.UUID, Dict[str, Any]] = {
             uid: {
                 'portfolio_count': portfolio_counts.get(uid, 0),
                 'investment_count': 0,
-                'active_investment_count': 0,
-                'closed_investment_count': 0,
-                'current_portfolio_value': Decimal('0.00'),
-                'closed_portfolio_value': Decimal('0.00'),
-                'base_currency': reporting_currency,
-                'unconverted_holdings_count': 0,
-                'missing_valuation_count': 0,
-                'unverified_valuation_count': 0,
-                'stale_fx_holdings_count': 0,
-                'missing_fx_currencies': set(),
-                'stale_fx_currencies': set(),
+                'active_tracker': CompletenessTracker(),
+                'closed_tracker': CompletenessTracker(),
                 'category_totals': {},
             }
             for uid in id_list
@@ -433,72 +406,66 @@ class AdminUserManagementService:
             entry = stats[inv['user_id']]
             entry['investment_count'] += 1
             has_snap = inv['id'] in snapshot_inv_ids
-            val_state = cls.classify_valuation_state(inv['current_value'], has_snap)
 
             if not inv['is_active']:
-                entry['closed_investment_count'] += 1
-                if val_state != 'MISSING_VALUATION':
-                    c_conv, c_fx = cls._convert_cached(
-                        inv['current_value'],
-                        inv['currency'],
-                        reporting_currency,
-                        fx_cache,
-                        has_snapshot=has_snap,
-                    )
-                    if c_conv is not None and c_fx != 'MISSING_FX':
-                        entry['closed_portfolio_value'] += c_conv
+                entry['closed_tracker'].add_holding(
+                    raw_amount=inv['current_value'],
+                    from_currency=inv['currency'],
+                    reporting_currency=reporting_currency,
+                    as_of_date=eff_date,
+                    has_snapshot=has_snap,
+                    rate_cache=rate_cache,
+                )
                 continue
 
-            entry['active_investment_count'] += 1
-            if val_state == 'UNVERIFIED':
-                entry['unverified_valuation_count'] += 1
-
-            converted, fx_status = cls._convert_cached(
-                inv['current_value'],
-                inv['currency'],
-                reporting_currency,
-                fx_cache,
+            converted, _val_state, _fx_state = entry['active_tracker'].add_holding(
+                raw_amount=inv['current_value'],
+                from_currency=inv['currency'],
+                reporting_currency=reporting_currency,
+                as_of_date=eff_date,
                 has_snapshot=has_snap,
+                rate_cache=rate_cache,
             )
-            if fx_status == 'MISSING_VALUATION':
-                entry['missing_valuation_count'] += 1
-                continue
-            if fx_status == 'MISSING_FX' or converted is None:
-                entry['unconverted_holdings_count'] += 1
-                entry['missing_fx_currencies'].add(inv['currency'])
-                continue
-            if fx_status == 'STALE':
-                entry['stale_fx_holdings_count'] += 1
-                entry['stale_fx_currencies'].add(inv['currency'])
+            if converted is not None:
+                cat = inv['category']
+                entry['category_totals'][cat] = entry['category_totals'].get(cat, Decimal('0.00')) + converted
 
-            entry['current_portfolio_value'] += converted
-            cat = inv['category']
-            entry['category_totals'][cat] = entry['category_totals'].get(cat, Decimal('0.00')) + converted
+        finalized: Dict[uuid.UUID, Dict[str, Any]] = {}
+        for uid, entry in stats.items():
+            act: CompletenessTracker = entry['active_tracker']
+            cls_tr: CompletenessTracker = entry['closed_tracker']
+            act_meta = act.to_metadata(reporting_currency=reporting_currency, as_of_date=eff_date)
+            cls_meta = cls_tr.to_metadata(reporting_currency=reporting_currency, as_of_date=eff_date)
+            finalized[uid] = {
+                'portfolio_count': entry['portfolio_count'],
+                'investment_count': entry['investment_count'],
+                'active_investment_count': act.total_holdings_count,
+                'closed_investment_count': cls_tr.total_holdings_count,
+                'current_portfolio_value': quantize_currency(act.total_amount),
+                'active_current_valuation': quantize_currency(act.total_amount),
+                'closed_portfolio_value': quantize_currency(cls_tr.total_amount),
+                'closed_last_recorded_valuation': quantize_currency(cls_tr.total_amount),
+                'base_currency': reporting_currency,
+                'as_of_date': eff_date.isoformat(),
+                'verified_holdings_count': act_meta['verified_holdings_count'],
+                'unverified_valuation_count': act_meta['unverified_valuation_count'],
+                'missing_valuation_count': act_meta['missing_valuation_count'],
+                'missing_fx_count': act_meta['missing_fx_count'],
+                'unconverted_holdings_count': act_meta['unconverted_holdings_count'],
+                'stale_fx_holdings_count': act_meta['stale_fx_holdings_count'],
+                'included_holding_count': act_meta['included_holding_count'],
+                'excluded_holding_count': act_meta['excluded_holding_count'],
+                'missing_fx_currencies': act_meta['missing_fx_currencies'],
+                'stale_fx_currencies': act_meta['stale_fx_currencies'],
+                'fx_freshness_status': act_meta['fx_freshness_status'],
+                'valuation_status': act_meta['valuation_status'],
+                'is_complete': act_meta['is_complete'],
+                'completeness': act_meta,
+                'closed_completeness': cls_meta,
+                'category_totals': entry['category_totals'],
+            }
 
-        for entry in stats.values():
-            entry['current_portfolio_value'] = quantize_currency(entry['current_portfolio_value'])
-            entry['closed_portfolio_value'] = quantize_currency(entry['closed_portfolio_value'])
-            entry['missing_fx_currencies'] = sorted(entry['missing_fx_currencies'])
-            entry['stale_fx_currencies'] = sorted(entry['stale_fx_currencies'])
-            if entry['unconverted_holdings_count'] > 0:
-                entry['fx_freshness_status'] = 'MISSING'
-            elif entry['stale_fx_holdings_count'] > 0:
-                entry['fx_freshness_status'] = 'STALE'
-            elif entry['active_investment_count'] == 0:
-                entry['fx_freshness_status'] = 'NOT_APPLICABLE'
-            else:
-                entry['fx_freshness_status'] = 'EXACT'
-
-            if entry['active_investment_count'] == 0:
-                entry['valuation_status'] = 'NO_HOLDINGS'
-            elif entry['unconverted_holdings_count'] > 0:
-                entry['valuation_status'] = 'PARTIAL_FX'
-            elif entry['missing_valuation_count'] > 0:
-                entry['valuation_status'] = 'PARTIAL_VALUATION'
-            else:
-                entry['valuation_status'] = 'COMPLETE'
-
-        return stats
+        return finalized
 
     @classmethod
     def get_user_detail_payload(cls, user: User) -> Dict[str, Any]:
@@ -543,15 +510,23 @@ class AdminUserManagementService:
                 'active_investments': summary.get('active_investment_count', 0),
                 'closed_investments': summary.get('closed_investment_count', 0),
                 'aggregate_current_value': str(grand_total),
+                'active_current_valuation': str(grand_total),
+                'closed_last_recorded_valuation': str(summary.get('closed_portfolio_value', Decimal('0.00'))),
                 'reporting_currency': summary.get('base_currency', REPORTING_CURRENCY),
+                'as_of_date': summary.get('as_of_date'),
                 'valuation_status': summary.get('valuation_status', 'NO_HOLDINGS'),
+                'is_complete': summary.get('is_complete', True),
+                'verified_holdings_count': summary.get('verified_holdings_count', 0),
+                'unverified_valuation_count': summary.get('unverified_valuation_count', 0),
+                'missing_valuation_count': summary.get('missing_valuation_count', 0),
+                'missing_fx_count': summary.get('missing_fx_count', 0),
                 'unconverted_holdings_count': summary.get('unconverted_holdings_count', 0),
+                'included_holding_count': summary.get('included_holding_count', 0),
+                'excluded_holding_count': summary.get('excluded_holding_count', 0),
                 'missing_fx_currencies': summary.get('missing_fx_currencies', []),
                 'stale_fx_holdings_count': summary.get('stale_fx_holdings_count', 0),
                 'stale_fx_currencies': summary.get('stale_fx_currencies', []),
                 'fx_freshness_status': summary.get('fx_freshness_status', 'NOT_APPLICABLE'),
-                'missing_valuation_count': summary.get('missing_valuation_count', 0),
-                'unverified_valuation_count': summary.get('unverified_valuation_count', 0),
             },
             'category_distribution': cat_dist,
         }
@@ -630,10 +605,11 @@ class AdminUserManagementService:
                 )
             )
 
-        missing_val_pids = (
+        incomplete_val_q = FinancialCompletenessService.incomplete_valuation_q()
+        incomplete_val_pids = (
             Investment.objects.using('default')
             .filter(is_active=True)
-            .filter(missing_val_q)
+            .filter(incomplete_val_q)
             .values('portfolio_id')
         )
         if missing_currencies:
@@ -646,7 +622,7 @@ class AdminUserManagementService:
             annotated = annotated.annotate(
                 sort_completeness_bucket=Case(
                     When(pk__in=Subquery(missing_fx_pids), then=Value(2)),
-                    When(pk__in=Subquery(missing_val_pids), then=Value(1)),
+                    When(pk__in=Subquery(incomplete_val_pids), then=Value(1)),
                     default=Value(0),
                     output_field=IntegerField(),
                 )
@@ -654,7 +630,7 @@ class AdminUserManagementService:
         else:
             annotated = annotated.annotate(
                 sort_completeness_bucket=Case(
-                    When(pk__in=Subquery(missing_val_pids), then=Value(1)),
+                    When(pk__in=Subquery(incomplete_val_pids), then=Value(1)),
                     default=Value(0),
                     output_field=IntegerField(),
                 )
@@ -700,101 +676,65 @@ class AdminUserManagementService:
             .values('id', 'portfolio_id', 'currency', 'is_active', 'current_value')
         )
         snapshot_inv_ids = cls._get_snapshot_investment_ids(inv['id'] for inv in inv_rows)
-        fx_cache = cls._build_fx_rate_cache(
-            {*(inv['currency'] for inv in inv_rows), *(p.base_currency for p in portfolio_list)},
-            REPORTING_CURRENCY,
-            eff_date,
-        )
+        rate_cache: Dict[Tuple[str, str, date], Tuple[Optional[Decimal], str]] = {}
 
         by_pid: Dict[uuid.UUID, Dict[str, Any]] = {
             p.id: {
                 'total': 0,
-                'active': 0,
-                'closed': 0,
-                'val': Decimal('0.00'),
-                'closed_val': Decimal('0.00'),
-                'unconverted': 0,
-                'missing_valuation': 0,
-                'unverified_valuation': 0,
-                'stale_fx': 0,
-                'reporting_val': Decimal('0.00'),
-                'reporting_unconverted': 0,
+                'active_tracker': CompletenessTracker(),
+                'closed_tracker': CompletenessTracker(),
+                'reporting_active_tracker': CompletenessTracker(),
             }
             for p in portfolio_list
         }
 
-        pair_cache: Dict[Tuple[str, str], Tuple[Optional[Decimal], str]] = {}
         for inv in inv_rows:
             stat = by_pid[inv['portfolio_id']]
             stat['total'] += 1
             has_snap = inv['id'] in snapshot_inv_ids
-            val_state = cls.classify_valuation_state(inv['current_value'], has_snap)
             p_obj = portfolio_by_id[inv['portfolio_id']]
-            dst = p_obj.base_currency
-            src = (inv['currency'] or dst).upper()
+            dst = (p_obj.base_currency or REPORTING_CURRENCY).upper().strip()
+            src = (inv['currency'] or dst).upper().strip()
 
             if not inv['is_active']:
-                stat['closed'] += 1
-                if val_state != 'MISSING_VALUATION':
-                    if src == dst:
-                        stat['closed_val'] += to_decimal(inv['current_value'])
-                    else:
-                        if (src, dst) not in pair_cache:
-                            pair_cache[(src, dst)] = FXConversionService.get_rate(src, dst, eff_date)
-                        r_c, st_c = pair_cache[(src, dst)]
-                        if r_c is not None and st_c != 'MISSING':
-                            stat['closed_val'] += to_decimal(inv['current_value']) * r_c
+                stat['closed_tracker'].add_holding(
+                    raw_amount=inv['current_value'],
+                    from_currency=src,
+                    reporting_currency=dst,
+                    as_of_date=eff_date,
+                    has_snapshot=has_snap,
+                    rate_cache=rate_cache,
+                )
                 continue
 
-            stat['active'] += 1
-            if val_state == 'UNVERIFIED':
-                stat['unverified_valuation'] += 1
-
-            rep_conv, rep_st = cls._convert_cached(
-                inv['current_value'], src, REPORTING_CURRENCY, fx_cache, has_snapshot=has_snap
+            stat['active_tracker'].add_holding(
+                raw_amount=inv['current_value'],
+                from_currency=src,
+                reporting_currency=dst,
+                as_of_date=eff_date,
+                has_snapshot=has_snap,
+                rate_cache=rate_cache,
             )
-            if rep_st == 'MISSING_VALUATION':
-                stat['missing_valuation'] += 1
-                continue
-            if rep_conv is None or rep_st == 'MISSING_FX':
-                stat['reporting_unconverted'] += 1
-            else:
-                stat['reporting_val'] += rep_conv
-
-            if src == dst:
-                stat['val'] += to_decimal(inv['current_value'])
-            elif dst == REPORTING_CURRENCY:
-                if rep_conv is None:
-                    stat['unconverted'] += 1
-                else:
-                    if rep_st == 'STALE':
-                        stat['stale_fx'] += 1
-                    stat['val'] += rep_conv
-            else:
-                key = (src, dst)
-                if key not in pair_cache:
-                    pair_cache[key] = FXConversionService.get_rate(src, dst, eff_date)
-                r, st = pair_cache[key]
-                if r is None or st == 'MISSING':
-                    stat['unconverted'] += 1
-                else:
-                    if st == 'STALE':
-                        stat['stale_fx'] += 1
-                    stat['val'] += to_decimal(inv['current_value']) * r
+            stat['reporting_active_tracker'].add_holding(
+                raw_amount=inv['current_value'],
+                from_currency=src,
+                reporting_currency=REPORTING_CURRENCY,
+                as_of_date=eff_date,
+                has_snapshot=has_snap,
+                rate_cache=rate_cache,
+            )
 
         rows = []
         for p in portfolio_list:
             st = by_pid[p.id]
-            active_val = quantize_currency(st['val'])
-            closed_val = quantize_currency(st['closed_val'])
-            if st['active'] == 0:
-                val_status = 'NO_HOLDINGS'
-            elif st['unconverted'] > 0:
-                val_status = 'PARTIAL_FX'
-            elif st['missing_valuation'] > 0:
-                val_status = 'PARTIAL_VALUATION'
-            else:
-                val_status = 'COMPLETE'
+            act: CompletenessTracker = st['active_tracker']
+            cls_tr: CompletenessTracker = st['closed_tracker']
+            rep_tr: CompletenessTracker = st['reporting_active_tracker']
+            act_meta = act.to_metadata(reporting_currency=p.base_currency, as_of_date=eff_date)
+            cls_meta = cls_tr.to_metadata(reporting_currency=p.base_currency, as_of_date=eff_date)
+            active_val = quantize_currency(act.total_amount)
+            closed_val = quantize_currency(cls_tr.total_amount)
+            combined_val = quantize_currency(active_val + closed_val)
             rows.append({
                 'id': str(p.id),
                 'name': p.name,
@@ -804,24 +744,34 @@ class AdminUserManagementService:
                 'created_at': p.created_at,
                 'updated_at': p.updated_at,
                 'total_investment_count': st['total'],
-                'active_investment_count': st['active'],
-                'closed_investment_count': st['closed'],
+                'active_investment_count': act.total_holdings_count,
+                'closed_investment_count': cls_tr.total_holdings_count,
                 'current_valuation': str(active_val),
                 'active_valuation': str(active_val),
+                'active_current_valuation': str(active_val),
                 'closed_valuation': str(closed_val),
-                'total_recorded_valuation': str(quantize_currency(active_val + closed_val)),
-                'valuation_status': val_status,
-                'unconverted_holdings_count': st['unconverted'],
-                'missing_valuation_count': st['missing_valuation'],
-                'unverified_valuation_count': st['unverified_valuation'],
-                'stale_fx_holdings_count': st['stale_fx'],
+                'closed_last_recorded_valuation': str(closed_val),
+                'total_recorded_valuation': str(combined_val),
+                'combined_recorded_valuation': str(combined_val),
+                'valuation_status': act_meta['valuation_status'],
+                'is_complete': act_meta['is_complete'],
+                'verified_holdings_count': act_meta['verified_holdings_count'],
+                'unverified_valuation_count': act_meta['unverified_valuation_count'],
+                'missing_valuation_count': act_meta['missing_valuation_count'],
+                'missing_fx_count': act_meta['missing_fx_count'],
+                'unconverted_holdings_count': act_meta['unconverted_holdings_count'],
+                'stale_fx_holdings_count': act_meta['stale_fx_holdings_count'],
+                'included_holding_count': act_meta['included_holding_count'],
+                'excluded_holding_count': act_meta['excluded_holding_count'],
+                'active_valuation_completeness': act_meta,
+                'closed_valuation_completeness': cls_meta,
                 'reporting_currency': REPORTING_CURRENCY,
                 'reporting_valuation': (
                     None
-                    if st['reporting_unconverted'] > 0 or st['missing_valuation'] > 0
-                    else str(quantize_currency(st['reporting_val']))
+                    if not rep_tr.is_complete
+                    else str(quantize_currency(rep_tr.total_amount))
                 ),
-                'reporting_unconverted_holdings_count': st['reporting_unconverted'],
+                'reporting_unconverted_holdings_count': rep_tr.missing_fx_count,
             })
         return rows
 

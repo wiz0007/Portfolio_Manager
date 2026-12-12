@@ -2,6 +2,7 @@
 from datetime import date, timedelta
 from decimal import Decimal
 
+from django.db.models import ProtectedError
 from django.test import Client, TestCase, override_settings
 from django.utils import timezone
 from rest_framework import status
@@ -40,8 +41,8 @@ class AdminIntegrationWorkflowAndRegressionTests(TestCase):
             password=self.password,
             full_name='Super Admin',
         )
-        AdminEmailAllowlist.objects.create(email=self.staff.email, is_enabled=True)
-        AdminEmailAllowlist.objects.create(email=self.superuser.email, is_enabled=True)
+        AdminAllowlistService.bootstrap_entry(email=self.staff.email, enable=True)
+        AdminAllowlistService.bootstrap_entry(email=self.superuser.email, enable=True)
 
         self.customer = User.objects.create_user(
             email='alice@example.com',
@@ -391,14 +392,35 @@ class AdminIntegrationWorkflowAndRegressionTests(TestCase):
         self.assertTrue(ov_comb.data['includes_demo_data'])
         self.assertEqual(ov_comb.data['demo_users'], 1)
 
+        # Holdings created without valuation snapshots must NEVER claim complete conversion
+        alloc_partial = self.admin_client.get('/api/v1/admin/dashboard/allocation/?demo_mode=COMBINED')
+        self.assertEqual(alloc_partial.status_code, 200)
+        self.assertEqual(alloc_partial['Cache-Control'], 'private, no-store')
+        self.assertEqual(alloc_partial.data['denominator_scope'], 'PARTIAL_CONVERTED_ACTIVE_HOLDINGS')
+        self.assertEqual(alloc_partial.data['valuation_status'], 'PARTIAL_VALUATION')
+        self.assertFalse(alloc_partial.data['is_complete'])
+        self.assertEqual(alloc_partial.data['unverified_valuation_count'], 2)
+
+        # Back all active holdings with valuation snapshots -> allocation & growth report COMPLETE
+        for seeded_inv in (self.investment, Investment.objects.get(user=demo_user)):
+            InvestmentValuation.objects.create(
+                investment=seeded_inv,
+                valuation_date=date(2026, 12, 1),
+                amount=seeded_inv.current_value,
+                currency=seeded_inv.currency,
+                valuation_method='MANUAL',
+                source='MANUAL',
+            )
         alloc = self.admin_client.get('/api/v1/admin/dashboard/asset-allocation/?demo_mode=COMBINED')
         self.assertEqual(alloc.status_code, 200)
-        self.assertEqual(alloc['Cache-Control'], 'private, no-store')
         self.assertEqual(alloc.data['denominator_scope'], 'CONVERTED_ACTIVE_HOLDINGS')
+        self.assertEqual(alloc.data['valuation_status'], 'COMPLETE')
+        self.assertTrue(alloc.data['is_complete'])
 
-        growth = self.admin_client.get('/api/v1/admin/dashboard/valuation-growth/?demo_mode=GENUINE_ONLY')
+        growth = self.admin_client.get('/api/v1/admin/dashboard/growth/?demo_mode=GENUINE_ONLY')
         self.assertEqual(growth.status_code, 200)
         self.assertEqual(growth['Cache-Control'], 'private, no-store')
+        self.assertEqual(growth.data['valuation_nature'], 'RECORDED_VALUATION_SNAPSHOTS')
 
         mdata = self.admin_client.get('/api/v1/admin/dashboard/market-data/')
         self.assertEqual(mdata.status_code, 200)
@@ -541,3 +563,55 @@ class AdminIntegrationWorkflowAndRegressionTests(TestCase):
         )
         self.assertEqual(browser_client.get('/api/v1/admin/me/').status_code, 403)
         self.assertEqual(browser_client.get('/api/v1/admin/dashboard/overview/').status_code, 403)
+
+    def test_investment_creation_idempotency_and_creator_attribution_protection(self):
+        cust_client = APIClient()
+        cust_client.force_authenticate(user=self.customer)
+        payload = {
+            'category': 'cash',
+            'asset_type': 'savings_account',
+            'display_name': 'Idempotent Cash Holding',
+            'currency': 'INR',
+            'valuation_method': 'BANK_BALANCE',
+            'details': {
+                'bank_name': 'HDFC Bank',
+                'current_balance': '25000.00',
+                'balance_date': '2026-12-01',
+            },
+        }
+        headers = {'HTTP_IDEMPOTENCY_KEY': 'create-inv-001'}
+
+        r1 = cust_client.post(f'/api/v1/portfolios/{self.portfolio.id}/investments/', payload, format='json', **headers)
+        self.assertEqual(r1.status_code, status.HTTP_201_CREATED)
+
+        # Identical retry returns exact same holding without creating duplicates
+        r2 = cust_client.post(f'/api/v1/portfolios/{self.portfolio.id}/investments/', payload, format='json', **headers)
+        self.assertEqual(r2.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(r1.data['id'], r2.data['id'])
+        self.assertEqual(Investment.objects.filter(display_name='Idempotent Cash Holding').count(), 1)
+        self.assertEqual(InvestmentTransaction.objects.filter(investment_id=r1.data['id']).count(), 1)
+        self.assertEqual(InvestmentValuation.objects.filter(investment_id=r1.data['id']).count(), 1)
+
+        # Conflict on changed payload with same key -> 409
+        r_conflict = cust_client.post(
+            f'/api/v1/portfolios/{self.portfolio.id}/investments/',
+            {**payload, 'display_name': 'Different Name'},
+            format='json',
+            **headers,
+        )
+        self.assertEqual(r_conflict.status_code, status.HTTP_409_CONFLICT)
+
+        # Different user can safely use same Idempotency-Key scoped to their own account
+        other_user = User.objects.create_user(email='bob.create@example.com', password=self.password, full_name='Bob')
+        other_port = Portfolio.objects.create(user=other_user, name='Bob Port', base_currency='INR')
+        other_client = APIClient()
+        other_client.force_authenticate(user=other_user)
+        r_other = other_client.post(
+            f'/api/v1/portfolios/{other_port.id}/investments/', payload, format='json', **headers
+        )
+        self.assertEqual(r_other.status_code, status.HTTP_201_CREATED)
+        self.assertNotEqual(r_other.data['id'], r1.data['id'])
+
+        # Deleting a user who created valuation records must raise ProtectedError rather than breaking immutability
+        with self.assertRaises(ProtectedError):
+            self.customer.delete()

@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, fireEvent } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Link, Route, Routes } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ThemeProvider } from '@/app/providers';
 import { ApiClientError } from '@/services/api/client';
@@ -56,23 +56,27 @@ function renderAdminUsers(initialRoute = '/admin-panel/users') {
     },
   });
 
-  return render(
-    <QueryClientProvider client={queryClient}>
-      <ThemeProvider>
-        <MemoryRouter initialEntries={[initialRoute]}>
-          <Routes>
-            <Route path="/login" element={<div data-testid="login-page">Login</div>} />
-            <Route path="/admin-panel" element={<AdminProtectedRoute />}>
-              <Route element={<AdminLayout />}>
-                <Route path="users" element={<UsersPage />} />
-                <Route path="users/:userId" element={<UserDetailsPage />} />
+  return {
+    queryClient,
+    ...render(
+      <QueryClientProvider client={queryClient}>
+        <ThemeProvider>
+          <MemoryRouter initialEntries={[initialRoute]}>
+            <Link to="/admin-panel/users/u-bob">Switch User Bob</Link>
+            <Routes>
+              <Route path="/login" element={<div data-testid="login-page">Login</div>} />
+              <Route path="/admin-panel" element={<AdminProtectedRoute />}>
+                <Route element={<AdminLayout />}>
+                  <Route path="users" element={<UsersPage />} />
+                  <Route path="users/:userId" element={<UserDetailsPage />} />
+                </Route>
               </Route>
-            </Route>
-          </Routes>
-        </MemoryRouter>
-      </ThemeProvider>
-    </QueryClientProvider>
-  );
+            </Routes>
+          </MemoryRouter>
+        </ThemeProvider>
+      </QueryClientProvider>
+    ),
+  };
 }
 
 describe('Admin Users Management Pages', () => {
@@ -357,5 +361,181 @@ describe('Admin Users Management Pages', () => {
       expect(screen.getByTestId('user-detail-error')).toBeInTheDocument();
     });
     expect(screen.getByText('User Not Found')).toBeInTheDocument();
+  });
+
+  it('supports advanced date and count filters, range validation, and resets page to 1', async () => {
+    (usersApi.getUsers as any).mockResolvedValue({
+      count: 25,
+      next: '?page=2',
+      previous: null,
+      results: [
+        {
+          id: 'u-filter-1',
+          full_name: 'Filtered User',
+          email: 'filtered@example.com',
+          date_joined: '2026-01-15T10:00:00Z',
+          account_duration: '10 months',
+          last_login: null,
+          last_activity_at: null,
+          is_active: true,
+          is_staff: false,
+          is_superuser: false,
+          is_demo: false,
+          email_verified_at: '2026-01-15T10:05:00Z',
+          is_email_verified: true,
+          portfolio_count: 2,
+          investment_count: 4,
+          active_investment_count: 4,
+          closed_investment_count: 0,
+          current_portfolio_value: '50000.00',
+          base_currency: 'INR',
+          valuation_status: 'COMPLETE',
+          unconverted_holdings_count: 0,
+          missing_valuation_count: 0,
+        },
+      ],
+    });
+
+    renderAdminUsers('/admin-panel/users');
+    expect(await screen.findByText('Filtered User')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    await waitFor(() =>
+      expect(usersApi.getUsers).toHaveBeenLastCalledWith(expect.objectContaining({ page: 2 }))
+    );
+
+    fireEvent.change(screen.getByLabelText('Joined after date'), { target: { value: '2026-01-01' } });
+    fireEvent.change(screen.getByLabelText('Minimum portfolios'), { target: { value: '2' } });
+    await waitFor(() => {
+      expect(usersApi.getUsers).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          joined_after: '2026-01-01',
+          min_portfolios: '2',
+          page: 1,
+        })
+      );
+    });
+
+    // Inverted range triggers client validation error and avoids sending invalid filter
+    const callsBeforeInvalid = (usersApi.getUsers as any).mock.calls.length;
+    fireEvent.change(screen.getByLabelText('Joined before date'), { target: { value: '2025-12-31' } });
+    expect(screen.getByRole('alert')).toHaveTextContent(/Joined From date cannot be later/i);
+    expect((usersApi.getUsers as any).mock.calls.length).toBe(callsBeforeInvalid);
+  });
+
+  it('prevents cross-user portfolio/investment bleed during delayed route transitions and invalidates dashboard', async () => {
+    (usersApi.getUserDetail as any).mockImplementation(async (uid: string) => ({
+      id: uid,
+      full_name: uid === 'u-alice' ? 'Alice One' : 'Bob Two',
+      email: `${uid}@example.com`,
+      date_joined: '2025-01-10T10:00:00Z',
+      account_duration: '1 year',
+      last_login: null,
+      last_activity_at: null,
+      is_active: true,
+      is_staff: false,
+      is_superuser: false,
+      is_demo: false,
+      email_verified_at: '2025-01-10T10:05:00Z',
+      is_email_verified: true,
+      portfolio_summary: {
+        total_portfolios: 1,
+        total_investments: 1,
+        active_investments: 1,
+        closed_investments: 0,
+        aggregate_current_value: '10000.00',
+        reporting_currency: 'INR',
+        valuation_status: 'COMPLETE',
+        unconverted_holdings_count: 0,
+        missing_fx_currencies: [],
+        missing_valuation_count: 0,
+      },
+      category_distribution: [],
+    }));
+
+    let resolveBobPortfolios!: (value: unknown) => void;
+    (usersApi.getUserPortfolios as any).mockImplementation((uid: string) => {
+      if (uid === 'u-alice') {
+        return Promise.resolve({
+          count: 1,
+          next: null,
+          previous: null,
+          results: [
+            {
+              id: 'p-alice',
+              name: 'Alice Exclusive Portfolio',
+              description: '',
+              base_currency: 'INR',
+              created_at: '2025-02-01T00:00:00Z',
+              updated_at: '2025-02-01T00:00:00Z',
+              total_investment_count: 1,
+              active_investment_count: 1,
+              closed_investment_count: 0,
+              current_valuation: '10000.00',
+              unconverted_holdings_count: 0,
+            },
+          ],
+        });
+      }
+      return new Promise((resolve) => {
+        resolveBobPortfolios = resolve;
+      });
+    });
+
+    (usersApi.updateUserStatus as any).mockResolvedValue({
+      id: 'u-alice',
+      email: 'u-alice@example.com',
+      is_active: false,
+      changed: true,
+      sessions_invalidated: 1,
+      message: 'User deactivated.',
+    });
+
+    const { queryClient } = renderAdminUsers('/admin-panel/users/u-alice');
+    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
+
+    await waitFor(() => expect(screen.getByText('Alice One')).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('tab', { name: /Portfolios/i }));
+    await waitFor(() => expect(screen.getByText('Alice Exclusive Portfolio')).toBeInTheDocument());
+
+    // Status change invalidates dashboard + list queries alongside user queries
+    fireEvent.click(screen.getByRole('button', { name: /Deactivate User/i }));
+    fireEvent.change(screen.getByLabelText(/Administrative Reason/i), {
+      target: { value: 'Audit test reason' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Confirm Deactivate Account/i }));
+    await waitFor(() => {
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['adminDashboardOverview'] });
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['adminDashboardAllocation'] });
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['adminDashboardGrowth'] });
+    });
+
+    // Navigate to u-bob before Bob's portfolios resolve -> Alice's portfolio never appears under Bob
+    fireEvent.click(screen.getByRole('link', { name: 'Switch User Bob' }));
+    await waitFor(() => expect(screen.getByText('Bob Two')).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('tab', { name: /Portfolios/i }));
+    expect(screen.queryByText('Alice Exclusive Portfolio')).not.toBeInTheDocument();
+
+    resolveBobPortfolios({
+      count: 1,
+      next: null,
+      previous: null,
+      results: [
+        {
+          id: 'p-bob',
+          name: 'Bob Fresh Portfolio',
+          description: '',
+          base_currency: 'INR',
+          created_at: '2025-03-01T00:00:00Z',
+          updated_at: '2025-03-01T00:00:00Z',
+          total_investment_count: 0,
+          active_investment_count: 0,
+          closed_investment_count: 0,
+          current_valuation: '0.00',
+          unconverted_holdings_count: 0,
+        },
+      ],
+    });
+    expect(await screen.findByText('Bob Fresh Portfolio')).toBeInTheDocument();
   });
 });

@@ -581,8 +581,6 @@ class InvestmentUpdateSerializer(serializers.ModelSerializer):
             'display_name',
             'is_active',
             'notes',
-            'valuation_method',
-            'current_value',
             'details',
             'updated_at',
         ]
@@ -590,14 +588,20 @@ class InvestmentUpdateSerializer(serializers.ModelSerializer):
 
     def validate(self, attrs):
         check_no_immutable_fields(self.initial_data, is_creation=False)
+        rejected_valuation_fields = {'current_value', 'valuation_method'} & set(self.initial_data.keys())
+        if rejected_valuation_fields:
+            raise serializers.ValidationError({
+                field: 'Valuation updates must use the dedicated /api/v1/investments/<id>/valuations/ workflow.'
+                for field in sorted(rejected_valuation_fields)
+            })
+
         instance = getattr(self, 'instance', None)
         if instance is not None and not instance.is_active:
             if attrs.get('is_active') is True:
                 raise serializers.ValidationError(
                     {'is_active': 'Closed investments must be reopened through administrative review.'}
                 )
-            restricted = {'current_value', 'valuation_method'} & set(attrs.keys())
-            if restricted or self.initial_data.get('details') is not None:
+            if self.initial_data.get('details') is not None:
                 raise serializers.ValidationError(
                     {'is_active': 'Closed investments cannot have financial values modified.'}
                 )
@@ -622,7 +626,6 @@ class InvestmentUpdateSerializer(serializers.ModelSerializer):
         validated_data.pop('details', None)
 
         with transaction.atomic(using='default'):
-            old_current_val = instance.current_value
             transitioning_to_closed = (
                 instance.is_active and validated_data.get('is_active') is False
             )
@@ -638,22 +641,6 @@ class InvestmentUpdateSerializer(serializers.ModelSerializer):
                 except Exception as exc:
                     raise serializers.ValidationError({'closed_date': str(exc)}) from exc
             instance.save()
-
-            # Record new valuation snapshot if current_value was explicitly modified
-            new_current_val = validated_data.get('current_value')
-            if new_current_val is not None and new_current_val != old_current_val:
-                request = self.context.get('request')
-                user = request.user if request else None
-                InvestmentValuation.objects.create(
-                    investment=instance,
-                    valuation_date=timezone.now().date(),
-                    amount=new_current_val,
-                    currency=instance.currency,
-                    valuation_method=instance.valuation_method,
-                    source='MANUAL_UPDATE',
-                    notes='Updated via investment edit.',
-                    created_by=user,
-                )
 
             # Securely update child details if provided
             if details_data and isinstance(details_data, dict):

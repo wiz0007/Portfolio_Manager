@@ -17,12 +17,12 @@ export const dashboardApi = {
 
   getAllocation(params: AdminDashboardQueryParams = {}): Promise<AdminDashboardAllocation> {
     const qs = buildQuery({ ...params });
-    return apiClient.get<AdminDashboardAllocation>(`/admin/dashboard/asset-allocation/${qs}`);
+    return apiClient.get<AdminDashboardAllocation>(`/admin/dashboard/allocation/${qs}`);
   },
 
   getGrowth(params: AdminDashboardGrowthParams = {}): Promise<AdminDashboardGrowth> {
     const qs = buildQuery({ ...params });
-    return apiClient.get<AdminDashboardGrowth>(`/admin/dashboard/valuation-growth/${qs}`);
+    return apiClient.get<AdminDashboardGrowth>(`/admin/dashboard/growth/${qs}`);
   },
 
   getMarketDataStatus(): Promise<AdminDashboardMarketData> {

@@ -7,7 +7,7 @@ from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from apps.admin_panel.models import AdminEmailAllowlist
+from apps.admin_panel.services.allowlist_service import AdminAllowlistService
 from apps.users.models import User
 
 
@@ -27,7 +27,7 @@ class UserActivityTrackingTests(TestCase):
             full_name='Activity Staff',
             is_staff=True,
         )
-        AdminEmailAllowlist.objects.create(email=self.staff.email, is_enabled=True)
+        AdminAllowlistService.bootstrap_entry(email=self.staff.email, enable=True)
 
     def test_newly_registered_user_starts_with_null_activity(self):
         self.assertIsNone(self.user.last_activity_at)

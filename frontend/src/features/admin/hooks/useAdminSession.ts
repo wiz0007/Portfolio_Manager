@@ -5,6 +5,12 @@ import { AdminSession } from '../types/admin';
 
 export const ADMIN_SESSION_QUERY_KEY = ['adminSession'] as const;
 
+export const ADMIN_DASHBOARD_QUERY_KEYS = [
+  'adminDashboardOverview',
+  'adminDashboardAllocation',
+  'adminDashboardGrowth',
+] as const;
+
 export const ADMIN_SENSITIVE_QUERY_KEYS = [
   'adminUsers',
   'adminUserDetail',
@@ -18,11 +24,15 @@ export const ADMIN_SENSITIVE_QUERY_KEYS = [
   'adminInvestmentDetail',
   'adminInvestmentTransactions',
   'adminInvestmentValuations',
-  'adminDashboardOverview',
-  'adminDashboardAllocation',
-  'adminDashboardGrowth',
+  ...ADMIN_DASHBOARD_QUERY_KEYS,
   'adminDashboardMarketData',
 ] as const;
+
+export function invalidateAdminDashboardQueries(queryClient: QueryClient): void {
+  for (const key of ADMIN_DASHBOARD_QUERY_KEYS) {
+    queryClient.invalidateQueries({ queryKey: [key] });
+  }
+}
 
 export function isAuthFailure(error: unknown): boolean {
   return error instanceof ApiClientError && (error.status === 401 || error.status === 403);

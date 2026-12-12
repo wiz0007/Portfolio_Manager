@@ -5,6 +5,7 @@ import {
   ADMIN_SESSION_QUERY_KEY,
   clearAdminSensitiveQueries,
   executeAdminQuery,
+  invalidateAdminDashboardQueries,
   isAuthFailure,
 } from './useAdminSession';
 import { ADMIN_PORTFOLIOS_QUERY_KEY } from './useAdminPortfolios';
@@ -116,6 +117,7 @@ function useInvestmentMutation<TPayload>(
       queryClient.invalidateQueries({ queryKey: ['adminUserDetail'] });
       queryClient.invalidateQueries({ queryKey: ['adminUserInvestments'] });
       queryClient.invalidateQueries({ queryKey: ['adminUserPortfolios'] });
+      invalidateAdminDashboardQueries(queryClient);
     },
     onError: (err) => {
       if (isAuthFailure(err)) {

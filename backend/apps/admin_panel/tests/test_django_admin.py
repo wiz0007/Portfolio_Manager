@@ -8,6 +8,7 @@ from django.core.exceptions import ValidationError
 from django.test import RequestFactory, TestCase, override_settings
 
 from apps.admin_panel.models import AdminAuditLog, AdminEmailAllowlist, AdminLoginRateLimit
+from apps.admin_panel.services.allowlist_service import AdminAllowlistService
 from apps.assets.models.details import (
     BondDetail,
     CashAccountDetail,
@@ -48,8 +49,8 @@ class DjangoAdminConfigurationTests(TestCase):
             password='ValidPassword123!',
             full_name='Customer User',
         )
-        self.staff_allow = AdminEmailAllowlist.objects.create(email=self.staff.email, is_enabled=True)
-        self.super_allow = AdminEmailAllowlist.objects.create(email=self.superuser.email, is_enabled=True)
+        self.staff_allow, _ = AdminAllowlistService.bootstrap_entry(email=self.staff.email, enable=True)
+        self.super_allow, _ = AdminAllowlistService.bootstrap_entry(email=self.superuser.email, enable=True)
         self.portfolio = Portfolio.objects.create(
             user=self.customer,
             name='Admin Inspected Portfolio',
@@ -167,8 +168,7 @@ class DjangoAdminConfigurationTests(TestCase):
         self.assertEqual(self.client.get('/admin/admin_panel/adminemailallowlist/').status_code, 403)
 
         # Missing DB allowlist -> Django Admin denies access cleanly (redirects to /admin/login/)
-        self.staff_allow.is_enabled = False
-        self.staff_allow.save()
+        AdminAllowlistService.bootstrap_entry(email=self.staff.email, enable=False)
         resp_denied_db = self.client.get('/admin/users/user/')
         self.assertEqual(resp_denied_db.status_code, 302)
         self.assertIn('/admin/login/', resp_denied_db.url)
@@ -310,6 +310,40 @@ class DjangoAdminConfigurationTests(TestCase):
                 target_id=str(new_entry.id),
             ).exists()
         )
+
+    def test_django_admin_group_and_permission_mutations_require_superuser_and_are_audited(self):
+        group_admin = admin.site._registry[Group]
+        perm_admin = admin.site._registry[Permission]
+        req = self.factory.post('/admin/')
+        req.user = self.superuser
+
+        self.assertFalse(group_admin.has_change_permission(type('R', (), {'user': self.staff})()))
+        grp = Group(name='Audited Support Group')
+        group_admin.save_model(req, grp, form=None, change=False)
+        grp_id = str(grp.id)
+        self.assertTrue(
+            AdminAuditLog.objects.filter(
+                actor=self.superuser,
+                action='ADMIN_GROUP_CREATED',
+                target_type='auth.Group',
+                target_id=grp_id,
+            ).exists()
+        )
+        group_admin.delete_model(req, grp)
+        self.assertTrue(
+            AdminAuditLog.objects.filter(
+                actor=self.superuser,
+                action='ADMIN_GROUP_DELETED',
+                target_type='auth.Group',
+                target_id=grp_id,
+            ).exists()
+        )
+
+        # Unallowlisted superuser cannot mutate Group or Permission through ModelAdmin
+        AdminAllowlistService.bootstrap_entry(email=self.superuser.email, enable=False)
+        self.assertFalse(group_admin.has_module_permission(req))
+        self.assertFalse(perm_admin.has_change_permission(req))
+        AdminAllowlistService.bootstrap_entry(email=self.superuser.email, enable=True)
 
     def test_django_admin_read_access_audited_and_audit_log_view_does_not_recurse(self):
         self.client.force_login(self.superuser)

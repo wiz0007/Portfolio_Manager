@@ -4,12 +4,14 @@ from decimal import Decimal
 from unittest.mock import patch
 
 from django.contrib.sessions.models import Session
+from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.core.management import call_command
 from django.test import TestCase, override_settings
 from django.utils import timezone
 
-from apps.admin_panel.models import AdminAuditLog, AdminEmailAllowlist, AdminLoginRateLimit
+from apps.admin_panel.models import AdminAuditLog, AdminLoginRateLimit
+from apps.admin_panel.services.allowlist_service import AdminAllowlistService
 from apps.admin_panel.services.asset_detail_mapper import resolve_acquisition_date
 from apps.admin_panel.services.login_rate_limit_service import AdminLoginRateLimitService
 from apps.admin_panel.services.portfolio_asset_service import AdminPortfolioAssetService
@@ -47,8 +49,8 @@ class AdminServiceDatabaseTests(TestCase):
             password='StrongPass123!',
             full_name='Super Admin',
         )
-        AdminEmailAllowlist.objects.create(email=self.staff.email, is_enabled=True)
-        AdminEmailAllowlist.objects.create(email=self.superuser.email, is_enabled=True)
+        AdminAllowlistService.bootstrap_entry(email=self.staff.email, enable=True)
+        AdminAllowlistService.bootstrap_entry(email=self.superuser.email, enable=True)
 
         self.customer = User.objects.create_user(
             email='cust@example.com',
@@ -159,6 +161,7 @@ class AdminServiceDatabaseTests(TestCase):
             current_value=Decimal('5000.00'), is_active=True, is_visible=True,
         )
 
+        before_audit_count = AdminAuditLog.objects.count()
         with patch.object(AdminAuditLog, 'save', side_effect=RuntimeError('audit failure')):
             with self.assertRaises(RuntimeError):
                 AdminPortfolioAssetService.archive_portfolio(
@@ -183,7 +186,7 @@ class AdminServiceDatabaseTests(TestCase):
         self.assertIsNone(inv.closed_date)
         self.assertTrue(self.customer.is_active)
         self.assertEqual(self.customer.session_version, 0)
-        self.assertEqual(AdminAuditLog.objects.count(), 0)
+        self.assertEqual(AdminAuditLog.objects.count(), before_audit_count)
 
     def test_closed_investment_lifecycle_policy_on_customer_updates_and_valuations(self):
         p = Portfolio.objects.create(user=self.customer, name='Policy Portfolio', base_currency='INR')
@@ -404,8 +407,13 @@ class AdminServiceDatabaseTests(TestCase):
             end_date=date(2026, 2, 10),
         )
         self.assertEqual(growth['baseline_snapshot_count'], 1)
-        self.assertEqual(len(growth['series']), 1)
-        self.assertEqual(growth['series'][0]['date'], '2026-02-01')
+        self.assertEqual(growth['missing_snapshot_holdings_count'], 1)
+        self.assertFalse(growth['is_complete'])
+        self.assertEqual(len(growth['series']), 2)
+        self.assertEqual(growth['series'][0]['date'], '2026-01-15')
+        self.assertEqual(growth['series'][0]['total_aum'], Decimal('300000.00'))
+        self.assertEqual(growth['series'][1]['date'], '2026-02-01')
+        self.assertEqual(growth['series'][1]['total_aum'], Decimal('500000.00'))
 
         dist = AdminAnalyticsService.get_user_portfolio_distribution(
             demo_mode='GENUINE_ONLY',
@@ -449,3 +457,98 @@ class AdminServiceDatabaseTests(TestCase):
         call_command('cleanup_inactive_sessions')
         self.assertEqual(AdminLoginRateLimit.objects.count(), 0)
         self.assertEqual(Session.objects.count(), 0)
+
+    def test_unverified_and_stale_fx_completeness_across_user_portfolio_and_dashboard(self):
+        today = timezone.now().date()
+        # USD FX exactly 7 days old -> STALE within policy (included with STALE_DATA notice)
+        FXRate.objects.create(
+            base_currency='USD', quote_currency='INR',
+            rate=Decimal('84.000000'), effective_date=today - timedelta(days=7),
+        )
+        # EUR FX 8 days old -> expired past 7-day policy (MISSING_FX / PARTIAL_FX)
+        FXRate.objects.create(
+            base_currency='EUR', quote_currency='INR',
+            rate=Decimal('90.000000'), effective_date=today - timedelta(days=8),
+        )
+
+        p_unverified = Portfolio.objects.create(user=self.customer, name='Unverified Hold', base_currency='INR')
+        Investment.objects.create(
+            user=self.customer, portfolio=p_unverified, category=AssetCategory.CASH,
+            asset_type='savings_account', display_name='Unverified Cash', currency='INR',
+            current_value=Decimal('50000.00'), is_active=True,
+        )
+
+        # Positive unverified holding NEVER returns COMPLETE across user, portfolio, overview, or tiers
+        user_fin = AdminUserManagementService.aggregate_user_financials([self.customer.id])[self.customer.id]
+        self.assertEqual(user_fin['unverified_valuation_count'], 1)
+        self.assertEqual(user_fin['valuation_status'], 'PARTIAL_VALUATION')
+        self.assertFalse(user_fin['is_complete'])
+
+        port_detail = AdminPortfolioAssetService.get_portfolio_detail_payload(p_unverified)
+        self.assertEqual(port_detail['financial_summary']['valuation_status'], 'PARTIAL_VALUATION')
+        self.assertEqual(port_detail['financial_summary']['active_valuation_completeness']['unverified_valuation_count'], 1)
+
+        tier_dist = AdminAnalyticsService.get_user_portfolio_distribution(demo_mode='GENUINE_ONLY', include_user_rows=False)
+        self.assertEqual(tier_dist['tier_distribution']['incomplete'], 1)
+
+        # Snapshot-backed USD (7d stale) -> STALE_DATA; expired EUR (8d) -> PARTIAL_FX
+        p_stale = Portfolio.objects.create(user=self.other, name='Stale FX', base_currency='INR')
+        inv_usd = Investment.objects.create(
+            user=self.other, portfolio=p_stale, category=AssetCategory.CASH,
+            asset_type='savings_account', display_name='USD Stale', currency='USD',
+            current_value=Decimal('100.00'), is_active=True,
+        )
+        InvestmentValuation.objects.create(
+            investment=inv_usd, valuation_date=today, amount=Decimal('100.00'),
+            currency='USD', valuation_method='BANK_BALANCE', source='MANUAL', created_by=self.other,
+        )
+        stale_fin = AdminUserManagementService.aggregate_user_financials([self.other.id])[self.other.id]
+        self.assertEqual(stale_fin['valuation_status'], 'STALE_DATA')
+        self.assertEqual(stale_fin['stale_fx_holdings_count'], 1)
+
+        inv_eur = Investment.objects.create(
+            user=self.other, portfolio=p_stale, category=AssetCategory.CASH,
+            asset_type='savings_account', display_name='EUR Expired', currency='EUR',
+            current_value=Decimal('100.00'), is_active=True,
+        )
+        InvestmentValuation.objects.create(
+            investment=inv_eur, valuation_date=today, amount=Decimal('100.00'),
+            currency='EUR', valuation_method='BANK_BALANCE', source='MANUAL', created_by=self.other,
+        )
+        expired_fin = AdminUserManagementService.aggregate_user_financials([self.other.id])[self.other.id]
+        self.assertEqual(expired_fin['valuation_status'], 'PARTIAL_FX')
+        self.assertEqual(expired_fin['missing_fx_count'], 1)
+
+    def test_cleanup_inactive_sessions_cursor_makes_forward_progress(self):
+        from django.contrib.sessions.backends.db import SessionStore
+
+        inactive_user = User.objects.create_user(
+            email='inactive.cursor@example.com',
+            password='StrongPass123!',
+            full_name='Inactive Cursor User',
+            is_active=False,
+        )
+        now = timezone.now()
+        Session.objects.all().delete()
+        cache.clear()
+
+        for idx in range(3):
+            store = SessionStore()
+            store['_auth_user_id'] = str(self.customer.id)
+            store.create()
+            Session.objects.filter(session_key=store.session_key).update(
+                expire_date=now + timedelta(hours=1, minutes=idx)
+            )
+
+        inactive_store = SessionStore()
+        inactive_store['_auth_user_id'] = str(inactive_user.id)
+        inactive_store.create()
+        Session.objects.filter(session_key=inactive_store.session_key).update(
+            expire_date=now + timedelta(hours=5)
+        )
+
+        call_command('cleanup_inactive_sessions', batch_size=2, max_batches=1)
+        self.assertTrue(Session.objects.filter(session_key=inactive_store.session_key).exists())
+
+        call_command('cleanup_inactive_sessions', batch_size=2, max_batches=1)
+        self.assertFalse(Session.objects.filter(session_key=inactive_store.session_key).exists())

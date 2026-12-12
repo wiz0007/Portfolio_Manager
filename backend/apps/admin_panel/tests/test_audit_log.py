@@ -4,6 +4,7 @@ from django.test import TestCase, override_settings
 
 from apps.admin_panel.models import MAX_AUDIT_REASON_LENGTH, AdminAuditLog, AdminEmailAllowlist
 from apps.admin_panel.services import AdminAuditService
+from apps.admin_panel.services.allowlist_service import AdminAllowlistService
 from apps.portfolios.models import Portfolio
 from apps.users.models import User
 from config.database.registry import get_model_owner
@@ -20,7 +21,7 @@ class AdminAuditLogTests(TestCase):
             full_name='Audit Staff',
             is_staff=True,
         )
-        self.staff_allow = AdminEmailAllowlist.objects.create(email=self.staff.email, is_enabled=True)
+        self.staff_allow, _ = AdminAllowlistService.bootstrap_entry(email=self.staff.email, enable=True)
         self.customer = User.objects.create_user(
             email='audit.customer@example.com',
             password='ValidPassword123!',
@@ -201,3 +202,28 @@ class AdminAuditLogTests(TestCase):
                 target_type='User',
                 target_id=str(self.customer.id),
             )
+
+    def test_direct_audit_and_allowlist_writes_blocked_outside_services(self):
+        with self.assertRaises(ValidationError):
+            AdminAuditLog.objects.create(
+                actor=self.staff,
+                actor_type=AdminAuditLog.ActorType.ADMIN,
+                action='PORTFOLIO_REVIEWED',
+                target_type='User',
+                target_id=str(self.customer.id),
+            )
+        with self.assertRaises(ValidationError):
+            AdminAuditLog(
+                actor=self.staff,
+                actor_type=AdminAuditLog.ActorType.ADMIN,
+                action='PORTFOLIO_REVIEWED',
+                target_type='User',
+                target_id=str(self.customer.id),
+            ).save()
+        with self.assertRaises(ValidationError):
+            AdminEmailAllowlist.objects.create(email='bypass@example.com', is_enabled=True)
+        with self.assertRaises(ValidationError):
+            self.staff_allow.is_enabled = False
+            self.staff_allow.save()
+        with self.assertRaises(ValidationError):
+            self.staff_allow.delete()

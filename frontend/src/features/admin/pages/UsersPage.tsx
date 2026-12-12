@@ -7,9 +7,69 @@ import { UserTable } from '../components/UserTable';
 import { useAdminUsers } from '../hooks/useAdminUsers';
 import { AdminUsersQueryParams } from '../types/adminUser';
 
+type AdvancedFilterKey =
+  | 'joined_after'
+  | 'joined_before'
+  | 'active_after'
+  | 'active_before'
+  | 'min_portfolios'
+  | 'max_portfolios'
+  | 'min_investments'
+  | 'max_investments';
+
+const EMPTY_ADVANCED_FILTERS: Record<AdvancedFilterKey, string> = {
+  joined_after: '',
+  joined_before: '',
+  active_after: '',
+  active_before: '',
+  min_portfolios: '',
+  max_portfolios: '',
+  min_investments: '',
+  max_investments: '',
+};
+
+function validateAdvancedFilters(draft: Record<AdvancedFilterKey, string>): string | null {
+  if (draft.joined_after && draft.joined_before && draft.joined_after > draft.joined_before) {
+    return 'Joined From date cannot be later than Joined To date.';
+  }
+  if (draft.active_after && draft.active_before && draft.active_after > draft.active_before) {
+    return 'Active From date cannot be later than Active To date.';
+  }
+  const intFields: Array<[AdvancedFilterKey, string]> = [
+    ['min_portfolios', 'Min portfolios'],
+    ['max_portfolios', 'Max portfolios'],
+    ['min_investments', 'Min investments'],
+    ['max_investments', 'Max investments'],
+  ];
+  for (const [key, label] of intFields) {
+    const raw = draft[key].trim();
+    if (!raw) continue;
+    if (!/^\d+$/.test(raw)) {
+      return `${label} must be a non-negative integer.`;
+    }
+  }
+  if (
+    draft.min_portfolios.trim() &&
+    draft.max_portfolios.trim() &&
+    Number(draft.min_portfolios) > Number(draft.max_portfolios)
+  ) {
+    return 'Min portfolios cannot exceed max portfolios.';
+  }
+  if (
+    draft.min_investments.trim() &&
+    draft.max_investments.trim() &&
+    Number(draft.min_investments) > Number(draft.max_investments)
+  ) {
+    return 'Min investments cannot exceed max investments.';
+  }
+  return null;
+}
+
 export const UsersPage: React.FC = () => {
   const navigate = useNavigate();
   const [searchInput, setSearchInput] = useState('');
+  const [advancedDraft, setAdvancedDraft] = useState<Record<AdvancedFilterKey, string>>(EMPTY_ADVANCED_FILTERS);
+  const [filterValidationError, setFilterValidationError] = useState<string | null>(null);
   const [params, setParams] = useState<AdminUsersQueryParams>({
     page: 1,
     page_size: 20,
@@ -31,6 +91,27 @@ export const UsersPage: React.FC = () => {
     setParams((prev) => ({ ...prev, [key]: value, page: 1 }));
   };
 
+  const handleAdvancedFilterChange = (key: AdvancedFilterKey, value: string) => {
+    const nextDraft = { ...advancedDraft, [key]: value };
+    setAdvancedDraft(nextDraft);
+    const validationErr = validateAdvancedFilters(nextDraft);
+    setFilterValidationError(validationErr);
+    if (!validationErr) {
+      setParams((prev) => ({
+        ...prev,
+        joined_after: nextDraft.joined_after || undefined,
+        joined_before: nextDraft.joined_before || undefined,
+        active_after: nextDraft.active_after || undefined,
+        active_before: nextDraft.active_before || undefined,
+        min_portfolios: nextDraft.min_portfolios.trim() || undefined,
+        max_portfolios: nextDraft.max_portfolios.trim() || undefined,
+        min_investments: nextDraft.min_investments.trim() || undefined,
+        max_investments: nextDraft.max_investments.trim() || undefined,
+        page: 1,
+      }));
+    }
+  };
+
   const handleSortChange = (field: string) => {
     setParams((prev) => {
       const nextOrdering = prev.ordering === `-${field}` ? field : `-${field}`;
@@ -40,6 +121,8 @@ export const UsersPage: React.FC = () => {
 
   const handleResetFilters = () => {
     setSearchInput('');
+    setAdvancedDraft(EMPTY_ADVANCED_FILTERS);
+    setFilterValidationError(null);
     setParams({
       page: 1,
       page_size: 20,
@@ -133,6 +216,126 @@ export const UsersPage: React.FC = () => {
             </select>
           </div>
         </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-2 border-t border-theme-border/60">
+          <div className="flex flex-col gap-1">
+            <label htmlFor="filter-joined-after" className="text-xs font-medium text-theme-text-muted">
+              Joined From
+            </label>
+            <input
+              id="filter-joined-after"
+              type="date"
+              aria-label="Joined after date"
+              value={advancedDraft.joined_after}
+              onChange={(e) => handleAdvancedFilterChange('joined_after', e.target.value)}
+              className="rounded-lg border border-theme-border bg-theme-card px-2.5 py-1.5 text-xs text-theme-text"
+            />
+          </div>
+          <div className="flex flex-col gap-1">
+            <label htmlFor="filter-joined-before" className="text-xs font-medium text-theme-text-muted">
+              Joined To
+            </label>
+            <input
+              id="filter-joined-before"
+              type="date"
+              aria-label="Joined before date"
+              value={advancedDraft.joined_before}
+              onChange={(e) => handleAdvancedFilterChange('joined_before', e.target.value)}
+              className="rounded-lg border border-theme-border bg-theme-card px-2.5 py-1.5 text-xs text-theme-text"
+            />
+          </div>
+          <div className="flex flex-col gap-1">
+            <label htmlFor="filter-active-after" className="text-xs font-medium text-theme-text-muted">
+              Active From
+            </label>
+            <input
+              id="filter-active-after"
+              type="date"
+              aria-label="Active after date"
+              value={advancedDraft.active_after}
+              onChange={(e) => handleAdvancedFilterChange('active_after', e.target.value)}
+              className="rounded-lg border border-theme-border bg-theme-card px-2.5 py-1.5 text-xs text-theme-text"
+            />
+          </div>
+          <div className="flex flex-col gap-1">
+            <label htmlFor="filter-active-before" className="text-xs font-medium text-theme-text-muted">
+              Active To
+            </label>
+            <input
+              id="filter-active-before"
+              type="date"
+              aria-label="Active before date"
+              value={advancedDraft.active_before}
+              onChange={(e) => handleAdvancedFilterChange('active_before', e.target.value)}
+              className="rounded-lg border border-theme-border bg-theme-card px-2.5 py-1.5 text-xs text-theme-text"
+            />
+          </div>
+          <div className="flex flex-col gap-1">
+            <label htmlFor="filter-min-portfolios" className="text-xs font-medium text-theme-text-muted">
+              Min Portfolios
+            </label>
+            <input
+              id="filter-min-portfolios"
+              type="number"
+              min={0}
+              aria-label="Minimum portfolios"
+              value={advancedDraft.min_portfolios}
+              onChange={(e) => handleAdvancedFilterChange('min_portfolios', e.target.value)}
+              placeholder="0"
+              className="rounded-lg border border-theme-border bg-theme-card px-2.5 py-1.5 text-xs text-theme-text"
+            />
+          </div>
+          <div className="flex flex-col gap-1">
+            <label htmlFor="filter-max-portfolios" className="text-xs font-medium text-theme-text-muted">
+              Max Portfolios
+            </label>
+            <input
+              id="filter-max-portfolios"
+              type="number"
+              min={0}
+              aria-label="Maximum portfolios"
+              value={advancedDraft.max_portfolios}
+              onChange={(e) => handleAdvancedFilterChange('max_portfolios', e.target.value)}
+              placeholder="Any"
+              className="rounded-lg border border-theme-border bg-theme-card px-2.5 py-1.5 text-xs text-theme-text"
+            />
+          </div>
+          <div className="flex flex-col gap-1">
+            <label htmlFor="filter-min-investments" className="text-xs font-medium text-theme-text-muted">
+              Min Investments
+            </label>
+            <input
+              id="filter-min-investments"
+              type="number"
+              min={0}
+              aria-label="Minimum investments"
+              value={advancedDraft.min_investments}
+              onChange={(e) => handleAdvancedFilterChange('min_investments', e.target.value)}
+              placeholder="0"
+              className="rounded-lg border border-theme-border bg-theme-card px-2.5 py-1.5 text-xs text-theme-text"
+            />
+          </div>
+          <div className="flex flex-col gap-1">
+            <label htmlFor="filter-max-investments" className="text-xs font-medium text-theme-text-muted">
+              Max Investments
+            </label>
+            <input
+              id="filter-max-investments"
+              type="number"
+              min={0}
+              aria-label="Maximum investments"
+              value={advancedDraft.max_investments}
+              onChange={(e) => handleAdvancedFilterChange('max_investments', e.target.value)}
+              placeholder="Any"
+              className="rounded-lg border border-theme-border bg-theme-card px-2.5 py-1.5 text-xs text-theme-text"
+            />
+          </div>
+        </div>
+        {filterValidationError && (
+          <p role="alert" className="text-xs text-rose-500 font-medium">
+            {filterValidationError}
+          </p>
+        )}
       </div>
 
       {/* Loading State */}

@@ -9,7 +9,8 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APIClient
 
-from apps.admin_panel.models import AdminAuditLog, AdminEmailAllowlist
+from apps.admin_panel.models import AdminAuditLog
+from apps.admin_panel.services.allowlist_service import AdminAllowlistService
 from apps.admin_panel.services.asset_detail_mapper import resolve_acquisition_date
 from apps.admin_panel.services.audit_service import AdminAuditService
 from apps.analytics.models.fx import FXRate
@@ -46,8 +47,8 @@ class AdminPortfolioAssetManagementTests(TestCase):
             password=self.password,
             full_name='Super Admin',
         )
-        AdminEmailAllowlist.objects.create(email=self.staff.email, is_enabled=True)
-        AdminEmailAllowlist.objects.create(email=self.superuser.email, is_enabled=True)
+        AdminAllowlistService.bootstrap_entry(email=self.staff.email, enable=True)
+        AdminAllowlistService.bootstrap_entry(email=self.superuser.email, enable=True)
 
         now_verified = timezone.now()
         self.alice = User.objects.create_user(
@@ -274,6 +275,23 @@ class AdminPortfolioAssetManagementTests(TestCase):
             is_active=True,
             is_visible=True,
         )
+
+        for seeded_inv, val_dt in (
+            (self.inv_crypto, date(2026, 12, 1)),
+            (self.inv_fd, date(2026, 12, 1)),
+            (self.inv_mf, date(2026, 12, 1)),
+            (self.inv_re, date(2026, 2, 1)),
+            (self.inv_cash, date(2026, 12, 1)),
+            (self.inv_gold_nodate, date(2026, 12, 1)),
+        ):
+            InvestmentValuation.objects.create(
+                investment=seeded_inv,
+                valuation_date=val_dt,
+                amount=seeded_inv.current_value,
+                currency=seeded_inv.currency,
+                valuation_method=seeded_inv.valuation_method,
+                source='MANUAL',
+            )
 
         self.admin_client = APIClient()
         self.admin_client.force_authenticate(user=self.staff)

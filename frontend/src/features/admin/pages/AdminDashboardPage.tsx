@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -160,6 +160,11 @@ export const AdminDashboardPage: React.FC = () => {
     demo_mode: demoMode,
     reporting_currency: reportingCurrency,
   });
+  const hasLoadedOverviewRef = useRef(false);
+  if (overviewQuery.data) {
+    hasLoadedOverviewRef.current = true;
+  }
+  const hasLoadedOverview = hasLoadedOverviewRef.current;
   const allocationQuery = useAdminDashboardAllocation({
     demo_mode: demoMode,
     reporting_currency: reportingCurrency,
@@ -191,11 +196,11 @@ export const AdminDashboardPage: React.FC = () => {
     setAppliedEndDate('');
   };
 
-  if (overviewQuery.isLoading) {
+  if (!hasLoadedOverview && overviewQuery.isLoading) {
     return <LoadingState message="Loading platform administrative analytics..." />;
   }
 
-  if (overviewQuery.isError) {
+  if (!hasLoadedOverview && overviewQuery.isError) {
     return (
       <ErrorState
         title="Unable to Load Admin Dashboard"
@@ -210,12 +215,12 @@ export const AdminDashboardPage: React.FC = () => {
   }
 
   const overview = overviewQuery.data;
-  if (!overview) return null;
-
-  const hasCompletenessWarnings =
-    overview.valuation_status !== 'COMPLETE' ||
-    overview.stale_fx_holdings_count > 0 ||
-    overview.unverified_valuation_count > 0;
+  const hasCompletenessWarnings = Boolean(
+    overview &&
+      (overview.valuation_status !== 'COMPLETE' ||
+        overview.stale_fx_holdings_count > 0 ||
+        overview.unverified_valuation_count > 0)
+  );
 
   return (
     <div className="space-y-6">
@@ -230,8 +235,8 @@ export const AdminDashboardPage: React.FC = () => {
               <h2 className="text-lg font-bold text-theme-text">Platform Analytics Dashboard</h2>
               <p className="text-xs text-theme-text-muted mt-0.5">
                 Server-enforced dual-allowlist analytics · Reporting currency{' '}
-                <strong className="text-theme-text">{overview.reporting_currency}</strong> · As of{' '}
-                <strong className="text-theme-text">{overview.as_of_date}</strong>
+                <strong className="text-theme-text">{overview?.reporting_currency || reportingCurrency}</strong> · As of{' '}
+                <strong className="text-theme-text">{overview?.as_of_date || 'Loading...'}</strong>
               </p>
             </div>
           </div>
@@ -272,7 +277,7 @@ export const AdminDashboardPage: React.FC = () => {
         </div>
 
         {/* Demo Mode Disclosure Banner */}
-        {overview.includes_demo_data ? (
+        {overview && overview.includes_demo_data ? (
           <div
             role="status"
             className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200 flex items-center gap-2"
@@ -287,7 +292,7 @@ export const AdminDashboardPage: React.FC = () => {
         ) : null}
 
         {/* Completeness / FX / Snapshot Disclosure */}
-        {hasCompletenessWarnings ? (
+        {overview && hasCompletenessWarnings ? (
           <div
             role="status"
             className="rounded-lg border border-sky-500/30 bg-sky-500/10 px-4 py-2.5 text-xs text-sky-200 space-y-1"
@@ -314,7 +319,7 @@ export const AdminDashboardPage: React.FC = () => {
               ) : null}
               {overview.unverified_valuation_count > 0 ? (
                 <span>
-                  Unverified zero values (no valuation snapshot): {overview.unverified_valuation_count}
+                  Unverified positive holdings (lacking valuation snapshot): {overview.unverified_valuation_count}
                 </span>
               ) : null}
             </div>
@@ -322,7 +327,23 @@ export const AdminDashboardPage: React.FC = () => {
         ) : null}
       </div>
 
-      {/* Platform Overview KPI Cards */}
+      {!overview ? (
+        overviewQuery.isError ? (
+          <ErrorState
+            title="Unable to Load Admin Dashboard"
+            message={
+              overviewQuery.error instanceof ApiClientError
+                ? overviewQuery.error.message
+                : 'Failed to retrieve administrative platform overview.'
+            }
+            onRetry={() => overviewQuery.refetch()}
+          />
+        ) : (
+          <LoadingState message="Loading platform administrative analytics..." />
+        )
+      ) : (
+        <>
+          {/* Platform Overview KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="rounded-xl border border-theme-border bg-theme-card p-5 space-y-2">
           <div className="flex items-center justify-between text-xs text-theme-text-muted">
@@ -443,11 +464,14 @@ export const AdminDashboardPage: React.FC = () => {
                 <span>Historical Valuation Growth</span>
               </h3>
               <p className="text-[11px] text-theme-text-muted mt-0.5">
-                {growthQuery.data?.valuation_nature === 'RECORDED_SNAPSHOTS_CARRIED_FORWARD'
+                {growthQuery.data?.valuation_nature === 'RECORDED_VALUATION_SNAPSHOTS'
                   ? 'Recorded valuation snapshots carried forward · Active investments scope'
                   : 'Recorded historical snapshots'}
                 {growthQuery.data?.baseline_snapshot_count
                   ? ` · ${growthQuery.data.baseline_snapshot_count} pre-range baseline holding(s)`
+                  : ''}
+                {growthQuery.data?.missing_snapshot_holdings_count
+                  ? ` · ${growthQuery.data.missing_snapshot_holdings_count} active holding(s) without snapshot history`
                   : ''}
               </p>
             </div>
@@ -645,6 +669,8 @@ export const AdminDashboardPage: React.FC = () => {
           ) : null}
         </div>
       </div>
+        </>
+      )}
     </div>
   );
 };

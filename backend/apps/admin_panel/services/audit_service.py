@@ -1,12 +1,21 @@
 """Centralized administrative audit logging service with sensitive-data scrubbing."""
+import json
+import math
 import re
+import uuid
+from datetime import date, datetime
+from decimal import Decimal
 from typing import Any, Dict, Optional
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.utils import timezone
 
-from apps.admin_panel.models import MAX_AUDIT_REASON_LENGTH, AdminAuditLog
+from apps.admin_panel.models import (
+    MAX_AUDIT_REASON_LENGTH,
+    AdminAuditLog,
+    audit_service_write_scope,
+)
 from apps.admin_panel.services.authorization_service import AdminAuthorizationService
 
 _SENSITIVE_KEY_TOKENS = (
@@ -51,6 +60,10 @@ _ALLOWED_READ_METADATA_KEYS = frozenset({
 })
 
 MAX_AUDIT_FIELD_STRING_LENGTH = 500
+MAX_AUDIT_METADATA_DEPTH = 3
+MAX_AUDIT_LIST_LENGTH = 20
+MAX_AUDIT_CHANGES_BYTES = 8192
+MAX_AUDIT_DICT_KEYS = 25
 
 _MUTATION_ACTION_SCHEMAS = {
     'USER_ACTIVATED': {
@@ -140,6 +153,36 @@ _MUTATION_ACTION_SCHEMAS = {
         'reason_required': False,
         'allow_list_top_key': 'notes',
     },
+    'ADMIN_GROUP_CREATED': {
+        'allowed_keys': frozenset({'after'}),
+        'nested_keys': frozenset({'name', 'permission_count'}),
+        'reason_required': False,
+    },
+    'ADMIN_GROUP_UPDATED': {
+        'allowed_keys': frozenset({'before', 'after'}),
+        'nested_keys': frozenset({'name', 'permission_count'}),
+        'reason_required': False,
+    },
+    'ADMIN_GROUP_DELETED': {
+        'allowed_keys': frozenset({'before'}),
+        'nested_keys': frozenset({'name', 'permission_count'}),
+        'reason_required': False,
+    },
+    'ADMIN_PERMISSION_CREATED': {
+        'allowed_keys': frozenset({'after'}),
+        'nested_keys': frozenset({'name', 'codename', 'app_label'}),
+        'reason_required': False,
+    },
+    'ADMIN_PERMISSION_UPDATED': {
+        'allowed_keys': frozenset({'before', 'after'}),
+        'nested_keys': frozenset({'name', 'codename', 'app_label'}),
+        'reason_required': False,
+    },
+    'ADMIN_PERMISSION_DELETED': {
+        'allowed_keys': frozenset({'before'}),
+        'nested_keys': frozenset({'name', 'codename', 'app_label'}),
+        'reason_required': False,
+    },
     'SYSTEM_CHECK': {
         'allowed_keys': frozenset(),
         'nested_keys': frozenset(),
@@ -149,13 +192,42 @@ _MUTATION_ACTION_SCHEMAS = {
 
 
 def _validate_scalar_value(val: Any) -> Any:
-    if val is None or isinstance(val, bool) or isinstance(val, int) or isinstance(val, float):
+    if val is None or isinstance(val, bool) or isinstance(val, int):
+        return val
+    if isinstance(val, float):
+        if not math.isfinite(val):
+            raise ValidationError({'changes': 'Non-finite numeric values are not permitted inside audit metadata.'})
         return val
     if isinstance(val, str):
         if len(val) > MAX_AUDIT_FIELD_STRING_LENGTH:
             raise ValidationError({'changes': f'Audit metadata string cannot exceed {MAX_AUDIT_FIELD_STRING_LENGTH} characters.'})
         return val
     raise ValidationError({'changes': 'Unsupported metadata value type inside audit record.'})
+
+
+def _validate_list_field(items: list, *, depth: int) -> list:
+    if depth >= MAX_AUDIT_METADATA_DEPTH and any(isinstance(i, (dict, list)) for i in items):
+        raise ValidationError({'changes': f'Audit metadata nesting exceeds maximum depth of {MAX_AUDIT_METADATA_DEPTH}.'})
+    if len(items) > MAX_AUDIT_LIST_LENGTH:
+        raise ValidationError({'changes': f'Audit metadata array cannot exceed {MAX_AUDIT_LIST_LENGTH} items.'})
+    validated_items = []
+    for item in items:
+        if isinstance(item, dict):
+            if depth + 1 > MAX_AUDIT_METADATA_DEPTH:
+                raise ValidationError({'changes': f'Audit metadata nesting exceeds maximum depth of {MAX_AUDIT_METADATA_DEPTH}.'})
+            if len(item) > MAX_AUDIT_DICT_KEYS:
+                raise ValidationError({'changes': f'Audit metadata object cannot exceed {MAX_AUDIT_DICT_KEYS} keys.'})
+            clean_item = {}
+            for k, v in item.items():
+                if not isinstance(k, str) or len(k) > 100:
+                    raise ValidationError({'changes': 'Invalid metadata key inside audit array item.'})
+                clean_item[k] = _validate_scalar_value(v)
+            validated_items.append(clean_item)
+        elif isinstance(item, list):
+            raise ValidationError({'changes': 'Nested arrays are not permitted inside audit metadata.'})
+        else:
+            validated_items.append(_validate_scalar_value(item))
+    return validated_items
 
 
 def validate_mutation_audit_metadata(action: str, sanitized_changes: Any, clean_reason: str) -> Dict[str, Any]:
@@ -169,6 +241,8 @@ def validate_mutation_audit_metadata(action: str, sanitized_changes: Any, clean_
 
     if not isinstance(sanitized_changes, dict):
         raise ValidationError({'changes': 'Audit changes payload must be a JSON object.'})
+    if len(sanitized_changes) > MAX_AUDIT_DICT_KEYS:
+        raise ValidationError({'changes': f'Audit changes payload cannot exceed {MAX_AUDIT_DICT_KEYS} keys.'})
 
     allowed_keys = schema['allowed_keys']
     nested_keys = schema['nested_keys']
@@ -178,20 +252,28 @@ def validate_mutation_audit_metadata(action: str, sanitized_changes: Any, clean_
         if key not in allowed_keys:
             raise ValidationError({'changes': f"Unexpected audit metadata field '{key}' for action '{action_key}'."})
         if isinstance(val, dict):
+            if len(val) > MAX_AUDIT_DICT_KEYS:
+                raise ValidationError({'changes': f"Audit field '{key}' cannot exceed {MAX_AUDIT_DICT_KEYS} keys."})
             nested_out: Dict[str, Any] = {}
             for n_key, n_val in val.items():
                 if n_key not in nested_keys:
                     raise ValidationError({'changes': f"Unexpected nested audit field '{n_key}' for action '{action_key}'."})
+                if isinstance(n_val, (dict, list)):
+                    raise ValidationError({'changes': f"Audit metadata nesting exceeds allowed flat structure at '{n_key}'."})
                 nested_out[n_key] = _validate_scalar_value(n_val)
             validated[key] = nested_out
         elif isinstance(val, list):
             if schema.get('allow_list_top_key') != key:
                 raise ValidationError({'changes': f"Unexpected list metadata field '{key}' for action '{action_key}'."})
-            validated[key] = val
+            validated[key] = _validate_list_field(val, depth=2)
         else:
             if key in ('before', 'after', 'snapshot'):
                 raise ValidationError({'changes': f"Audit field '{key}' must be a JSON object."})
             validated[key] = _validate_scalar_value(val)
+
+    serialized_bytes = len(json.dumps(validated, ensure_ascii=False, allow_nan=False).encode('utf-8'))
+    if serialized_bytes > MAX_AUDIT_CHANGES_BYTES:
+        raise ValidationError({'changes': f'Audit metadata payload exceeds maximum size of {MAX_AUDIT_CHANGES_BYTES} bytes.'})
 
     return validated
 
@@ -213,22 +295,34 @@ def sanitize_text_value(text: Optional[str], max_length: Optional[int] = None) -
     return cleaned
 
 
-def sanitize_audit_payload(value: Any) -> Any:
-    """Recursively remove sensitive keys and redact credential-like string values."""
+def sanitize_audit_payload(value: Any, *, _depth: int = 1) -> Any:
+    """Recursively remove sensitive keys, enforce bounds/types, and redact credential-like strings."""
+    if _depth > MAX_AUDIT_METADATA_DEPTH + 1:
+        raise ValidationError({'changes': f'Audit payload nesting exceeds maximum depth of {MAX_AUDIT_METADATA_DEPTH}.'})
     if isinstance(value, dict):
         cleaned: Dict[str, Any] = {}
         for k, v in value.items():
+            if not isinstance(k, str):
+                raise ValidationError({'changes': 'Audit metadata dictionary keys must be strings.'})
             if _is_sensitive_key(k):
                 continue
-            cleaned[str(k)] = sanitize_audit_payload(v)
+            cleaned[k] = sanitize_audit_payload(v, _depth=_depth + 1)
         return cleaned
     if isinstance(value, (list, tuple)):
-        return [sanitize_audit_payload(item) for item in value]
+        return [sanitize_audit_payload(item, _depth=_depth + 1) for item in value]
     if isinstance(value, str):
         return sanitize_text_value(value)
-    if isinstance(value, (int, float, bool)) or value is None:
+    if isinstance(value, bool) or value is None or isinstance(value, int):
         return value
-    return sanitize_text_value(str(value))
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise ValidationError({'changes': 'Non-finite numeric values are not permitted inside audit metadata.'})
+        return value
+    if isinstance(value, (uuid.UUID, Decimal)):
+        return str(value)
+    if isinstance(value, (date, datetime)):
+        return value.isoformat()
+    raise ValidationError({'changes': f'Unsupported audit payload value type: {type(value).__name__}.'})
 
 
 class AdminAuditService:
@@ -266,7 +360,8 @@ class AdminAuditService:
                 reason=clean_reason,
                 created_at=timezone.now(),
             )
-            entry.save(using='default')
+            with audit_service_write_scope():
+                entry.save(using='default')
             return entry
 
     @classmethod
@@ -304,7 +399,8 @@ class AdminAuditService:
                 reason='Administrative read inspection',
                 created_at=timezone.now(),
             )
-            entry.save(using='default')
+            with audit_service_write_scope():
+                entry.save(using='default')
             return entry
 
     @classmethod
@@ -333,5 +429,6 @@ class AdminAuditService:
                 reason=clean_reason,
                 created_at=timezone.now(),
             )
-            entry.save(using='default')
+            with audit_service_write_scope():
+                entry.save(using='default')
             return entry

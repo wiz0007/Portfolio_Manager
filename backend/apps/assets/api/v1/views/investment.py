@@ -1,17 +1,25 @@
-from django.db import transaction
+import json
+
+from django.core.serializers.json import DjangoJSONEncoder
+from django.db import IntegrityError, transaction
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from drf_spectacular.utils import OpenApiResponse, extend_schema
 from rest_framework import generics, status
 from rest_framework.response import Response
 
+from apps.assets.api.v1.idempotency import (
+    IdempotencyRaceException,
+    compute_canonical_hash,
+    extract_valid_idempotency_key,
+)
 from apps.assets.api.v1.serializers import (
     InvestmentCreateSerializer,
     InvestmentDetailSerializer,
     InvestmentListSerializer,
     InvestmentUpdateSerializer,
 )
-from apps.assets.models import Investment
+from apps.assets.models import Investment, InvestmentCreationIdempotencyKey
 from apps.portfolios.models import Portfolio
 from core.permissions import IsAuthenticatedAndEmailVerified as IsAuthenticated
 
@@ -60,19 +68,100 @@ class InvestmentListCreateView(generics.ListCreateAPIView):
         return qs.select_related('portfolio').order_by('-created_at')
 
     def create(self, request, *args, **kwargs):
+        idem_key = extract_valid_idempotency_key(request)
         data = request.data.copy()
         portfolio_id = self.kwargs.get('portfolio_id')
         if portfolio_id:
             portfolio = self.get_portfolio()
             data['portfolio'] = str(portfolio.id)
 
-        serializer = self.get_serializer(data=data, context={'request': request})
-        serializer.is_valid(raise_exception=True)
-        instance = serializer.save()
+        try:
+            with transaction.atomic(using='default'):
+                serializer = self.get_serializer(data=data, context={'request': request})
+                serializer.is_valid(raise_exception=True)
+                vdata = serializer.validated_data
+                target_portfolio = vdata['portfolio']
 
-        # Return full detail serializer upon creation
-        detail_serializer = InvestmentDetailSerializer(instance, context={'request': request})
-        return Response(detail_serializer.data, status=status.HTTP_201_CREATED)
+                # Acquire parent Portfolio lock before writing any idempotency or Investment row
+                locked_portfolio = Portfolio.objects.select_for_update().filter(
+                    pk=target_portfolio.pk,
+                    user=request.user,
+                ).first()
+                if locked_portfolio is None:
+                    return Response(
+                        {'portfolio': 'Portfolio not found or unauthorized.'},
+                        status=status.HTTP_404_NOT_FOUND,
+                    )
+                if locked_portfolio.is_archived:
+                    return Response(
+                        {'portfolio': 'Cannot add investments to an archived portfolio.'},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+
+                canonical_payload = {
+                    'op': 'CREATE_INVESTMENT',
+                    'user_id': str(request.user.id),
+                    'portfolio_id': str(locked_portfolio.id),
+                    'category': vdata.get('category'),
+                    'asset_type': vdata.get('asset_type'),
+                    'currency': vdata.get('currency'),
+                    'display_name': vdata.get('display_name') or '',
+                    'instrument_id': str(vdata['instrument'].id) if vdata.get('instrument') else None,
+                    'valuation_method': vdata.get('valuation_method'),
+                    'initial_value': str(vdata['initial_value']) if vdata.get('initial_value') is not None else None,
+                    'current_value': str(vdata['current_value']) if vdata.get('current_value') is not None else None,
+                    'notes': vdata.get('notes', ''),
+                    'details': getattr(serializer, '_validated_details', {}),
+                }
+                req_hash = compute_canonical_hash(canonical_payload)
+
+                if idem_key:
+                    now = timezone.now()
+                    existing = (
+                        InvestmentCreationIdempotencyKey.objects.select_for_update()
+                        .filter(user=request.user, key=idem_key)
+                        .first()
+                    )
+                    if existing:
+                        if existing.expires_at > now:
+                            if existing.request_hash == req_hash:
+                                return Response(existing.response_body, status=existing.response_status)
+                            return Response(
+                                {'detail': 'Idempotency key reused with a conflicting investment creation payload.'},
+                                status=status.HTTP_409_CONFLICT,
+                            )
+                        existing.delete()
+
+                instance = serializer.save()
+                detail_serializer = InvestmentDetailSerializer(instance, context={'request': request})
+                response_data = json.loads(json.dumps(detail_serializer.data, cls=DjangoJSONEncoder))
+
+                if idem_key:
+                    try:
+                        with transaction.atomic(using='default'):
+                            InvestmentCreationIdempotencyKey.objects.create(
+                                user=request.user,
+                                investment=instance,
+                                key=idem_key,
+                                request_hash=req_hash,
+                                response_body=response_data,
+                                response_status=status.HTTP_201_CREATED,
+                            )
+                    except IntegrityError as exc:
+                        raise IdempotencyRaceException(idem_key, req_hash) from exc
+
+                return Response(response_data, status=status.HTTP_201_CREATED)
+        except IdempotencyRaceException as race_exc:
+            winning = InvestmentCreationIdempotencyKey.objects.filter(
+                user=request.user,
+                key=race_exc.idem_key,
+            ).first()
+            if winning and winning.request_hash == race_exc.req_hash:
+                return Response(winning.response_body, status=winning.response_status)
+            return Response(
+                {'detail': 'Idempotency key reused with a conflicting investment creation payload.'},
+                status=status.HTTP_409_CONFLICT,
+            )
 
     @extend_schema(
         summary="List Portfolio Investments",

@@ -177,13 +177,21 @@ class TestTransactionLedgerIntegrity:
         original_amount = original_tx.amount
         original_date = original_tx.transaction_date
 
-        # Patch investment
+        # Metadata PATCH succeeds cleanly without mutating historical transactions
         patch_res = self.client.patch(
             f"/api/v1/portfolios/{self.portfolio.id}/investments/{inv_id}/",
-            {"display_name": "Renamed Axis Account", "current_value": "35000.00"},
+            {"display_name": "Renamed Axis Account"},
             format='json'
         )
         assert patch_res.status_code == status.HTTP_200_OK
+
+        # Generic PATCH cannot alter current_value directly
+        rejected = self.client.patch(
+            f"/api/v1/portfolios/{self.portfolio.id}/investments/{inv_id}/",
+            {"current_value": "35000.00"},
+            format='json'
+        )
+        assert rejected.status_code == status.HTTP_400_BAD_REQUEST
 
         original_tx.refresh_from_db()
         assert original_tx.amount == original_amount

@@ -13,6 +13,10 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.admin_panel.api.v1.serializers import (
+    AdminDashboardAllocationSerializer,
+    AdminDashboardGrowthSerializer,
+    AdminDashboardMarketDataSerializer,
+    AdminDashboardOverviewSerializer,
     AdminInvestmentCloseSerializer,
     AdminInvestmentListItemSerializer,
     AdminMeSerializer,
@@ -733,7 +737,7 @@ class AdminDashboardOverviewView(AdminBaseAPIView):
         )
         overview['tier_distribution'] = user_dist['tier_distribution']
         overview['portfolio_size_distribution'] = user_dist['portfolio_size_distribution']
-        return Response(overview, status=status.HTTP_200_OK)
+        return Response(AdminDashboardOverviewSerializer(overview).data, status=status.HTTP_200_OK)
 
 
 class AdminDashboardAllocationView(AdminBaseAPIView):
@@ -763,7 +767,7 @@ class AdminDashboardAllocationView(AdminBaseAPIView):
             surface='REACT_API',
             metadata={'demo_mode': mode, 'reporting_currency': curr},
         )
-        return Response(payload, status=status.HTTP_200_OK)
+        return Response(AdminDashboardAllocationSerializer(payload).data, status=status.HTTP_200_OK)
 
 
 class AdminDashboardGrowthView(AdminBaseAPIView):
@@ -799,7 +803,7 @@ class AdminDashboardGrowthView(AdminBaseAPIView):
                 'has_date_range': bool(start_d or end_d),
             },
         )
-        return Response(payload, status=status.HTTP_200_OK)
+        return Response(AdminDashboardGrowthSerializer(payload).data, status=status.HTTP_200_OK)
 
 
 class AdminDashboardMarketDataView(AdminBaseAPIView):
@@ -822,4 +826,4 @@ class AdminDashboardMarketDataView(AdminBaseAPIView):
             target_id='MARKET_DATA',
             surface='REACT_API',
         )
-        return Response(payload, status=status.HTTP_200_OK)
+        return Response(AdminDashboardMarketDataSerializer(payload).data, status=status.HTTP_200_OK)

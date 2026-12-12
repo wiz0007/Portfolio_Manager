@@ -134,7 +134,7 @@ describe('Admin Route Protection & Layout Separation', () => {
       start_date: null,
       end_date: '2026-12-10',
       scope: 'ACTIVE_INVESTMENTS_CURRENT_OWNERS',
-      valuation_nature: 'RECORDED_SNAPSHOTS_CARRIED_FORWARD',
+      valuation_nature: 'RECORDED_VALUATION_SNAPSHOTS',
       baseline_snapshot_count: 0,
       is_complete: true,
       unconverted_series_points: 0,

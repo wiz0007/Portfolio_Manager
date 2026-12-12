@@ -5,6 +5,7 @@ import {
   ADMIN_SESSION_QUERY_KEY,
   clearAdminSensitiveQueries,
   executeAdminQuery,
+  invalidateAdminDashboardQueries,
   isAuthFailure,
 } from './useAdminSession';
 import { ADMIN_USERS_QUERY_KEY } from './useAdminUsers';
@@ -60,7 +61,9 @@ export function useAdminPortfolioInvestments(
       executeAdminQuery(queryClient, () => portfoliosAssetsApi.getPortfolioInvestments(portfolioId, params)),
     enabled: Boolean(portfolioId) && enabled,
     placeholderData: (previousData, previousQuery) =>
-      previousQuery?.state.status === 'error' ? undefined : previousData,
+      previousQuery?.queryKey?.[1] === portfolioId && previousQuery?.state.status !== 'error'
+        ? previousData
+        : undefined,
     staleTime: 15 * 1000,
     gcTime: 60 * 1000,
     retry: false,
@@ -81,7 +84,10 @@ function usePortfolioLifecycleMutation(
       queryClient.invalidateQueries({ queryKey: ['adminPortfolioInvestments', portfolioId] });
       queryClient.invalidateQueries({ queryKey: ['adminInvestments'] });
       queryClient.invalidateQueries({ queryKey: [ADMIN_USERS_QUERY_KEY] });
+      queryClient.invalidateQueries({ queryKey: ['adminUserDetail'] });
       queryClient.invalidateQueries({ queryKey: ['adminUserPortfolios'] });
+      queryClient.invalidateQueries({ queryKey: ['adminUserInvestments'] });
+      invalidateAdminDashboardQueries(queryClient);
     },
     onError: (err) => {
       if (isAuthFailure(err)) {

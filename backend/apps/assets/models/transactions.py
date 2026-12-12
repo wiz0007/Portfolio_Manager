@@ -1,8 +1,10 @@
 import uuid
+from datetime import timedelta
 
 from django.conf import settings
 from django.db import models
 from django.db.models import Q
+from django.utils import timezone
 
 from apps.portfolios.models import Portfolio
 
@@ -220,3 +222,53 @@ class TransactionIdempotencyKey(models.Model):
 
     def __str__(self) -> str:
         return f"Idempotency({self.user.email} -> {self.key})"
+
+
+class InvestmentCreationIdempotencyKey(models.Model):
+    """
+    Durable database-backed idempotency record for investment creation mutations.
+    Enforces single-creation guarantees under retries and concurrent requests with
+    explicit expiration retention (`expires_at` default 7 days).
+    """
+
+    RETENTION_DAYS = 7
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name='investment_creation_idempotency_records',
+        db_index=True,
+    )
+    investment = models.ForeignKey(
+        Investment,
+        on_delete=models.CASCADE,
+        related_name='creation_idempotency_records',
+        null=True,
+        blank=True,
+        db_index=True,
+    )
+    key = models.CharField(max_length=255, db_index=True)
+    request_hash = models.CharField(max_length=64, help_text="SHA-256 hash of canonical creation payload")
+    response_body = models.JSONField(help_text="Serialized investment payload returned on original call")
+    response_status = models.PositiveIntegerField(default=201)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    expires_at = models.DateTimeField(db_index=True)
+
+    class Meta:
+        db_table = 'investment_creation_idempotency_records'
+        ordering = ['-created_at']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['user', 'key'],
+                name='uniq_user_inv_create_idem_key',
+            )
+        ]
+
+    def save(self, *args, **kwargs):
+        if self.expires_at is None:
+            self.expires_at = timezone.now() + timedelta(days=self.RETENTION_DAYS)
+        super().save(*args, **kwargs)
+
+    def __str__(self) -> str:
+        return f"InvestmentCreateIdempotency({self.user_id} -> {self.key})"

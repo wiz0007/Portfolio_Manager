@@ -5,6 +5,7 @@ import {
   ADMIN_SESSION_QUERY_KEY,
   clearAdminSensitiveQueries,
   executeAdminQuery,
+  invalidateAdminDashboardQueries,
   isAuthFailure,
 } from './useAdminSession';
 import { ADMIN_USERS_QUERY_KEY } from './useAdminUsers';
@@ -50,6 +51,9 @@ export function useUpdateAdminUserStatus(userId: string) {
       queryClient.invalidateQueries({ queryKey: [ADMIN_USERS_QUERY_KEY] });
       queryClient.invalidateQueries({ queryKey: ['adminUserDetail', userId] });
       queryClient.invalidateQueries({ queryKey: ['adminUserActivity', userId] });
+      queryClient.invalidateQueries({ queryKey: ['adminPortfolios'] });
+      queryClient.invalidateQueries({ queryKey: ['adminInvestments'] });
+      invalidateAdminDashboardQueries(queryClient);
       queryClient.invalidateQueries({ queryKey: ADMIN_SESSION_QUERY_KEY });
     },
     onError: (err) => {

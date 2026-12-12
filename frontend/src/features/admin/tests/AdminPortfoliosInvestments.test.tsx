@@ -676,4 +676,138 @@ describe('Admin Portfolios & Investments Pages (Sprint 3)', () => {
       page_size: 20,
     });
   }, 15000);
+
+  it('prevents cross-portfolio investment placeholder bleed during delayed transition and invalidates dashboard', async () => {
+    (portfoliosAssetsApi.getPortfolioDetail as any).mockImplementation(async (id: string) => ({
+      id,
+      name: id === 'pf-1' ? 'Portfolio One' : 'Portfolio Two',
+      description: '',
+      base_currency: 'INR',
+      owner: { id: 'u-1', full_name: 'Alice Owner', email: 'alice@example.com', is_active: true },
+      is_archived: false,
+      created_at: '2026-01-01T00:00:00Z',
+      updated_at: '2026-01-01T00:00:00Z',
+      financial_summary: {
+        total_current_valuation: '50000.00',
+        active_valuation: '50000.00',
+        closed_valuation: '0.00',
+        valuation_currency: 'INR',
+        valuation_status: 'COMPLETE',
+        total_investments: 1,
+        active_investments: 1,
+        closed_investments: 0,
+        visible_investments: 1,
+        hidden_investments: 0,
+        unconverted_holdings_count: 0,
+        missing_fx_currencies: [],
+        missing_valuation_count: 0,
+        unconverted_currency_totals: [],
+      },
+      category_allocation: [],
+    }));
+
+    let resolvePf2Investments!: (value: unknown) => void;
+    (portfoliosAssetsApi.getPortfolioInvestments as any).mockImplementation((id: string) => {
+      if (id === 'pf-1') {
+        return Promise.resolve({
+          count: 1,
+          next: null,
+          previous: null,
+          results: [
+            {
+              id: 'inv-pf1',
+              display_name: 'Pf1 Exclusive Equity',
+              customer: { id: 'u-1', full_name: 'Alice Owner', email: 'alice@example.com' },
+              portfolio: { id: 'pf-1', name: 'Portfolio One', base_currency: 'INR', is_archived: false },
+              category: 'equity',
+              asset_type: 'listed_stock',
+              currency: 'INR',
+              valuation_method: 'MARKET_PRICE',
+              initial_value: '40000.00',
+              current_value: '50000.00',
+              acquisition_date: '2026-01-01',
+              closed_date: null,
+              closure_reason: null,
+              is_active: true,
+              is_visible: true,
+              created_at: '2026-01-01T00:00:00Z',
+              updated_at: '2026-01-01T00:00:00Z',
+            },
+          ],
+        });
+      }
+      return new Promise((resolve) => {
+        resolvePf2Investments = resolve;
+      });
+    });
+
+    (portfoliosAssetsApi.archivePortfolio as any).mockResolvedValue({
+      id: 'pf-1',
+      is_archived: true,
+      message: 'Portfolio archived.',
+    });
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ThemeProvider>
+          <MemoryRouter initialEntries={['/admin-panel/portfolios/pf-1']}>
+            <Link to="/admin-panel/portfolios/pf-2">Switch To Portfolio Two</Link>
+            <Routes>
+              <Route path="/admin-panel" element={<AdminProtectedRoute />}>
+                <Route element={<AdminLayout />}>
+                  <Route path="portfolios/:portfolioId" element={<AdminPortfolioDetailPage />} />
+                </Route>
+              </Route>
+            </Routes>
+          </MemoryRouter>
+        </ThemeProvider>
+      </QueryClientProvider>
+    );
+
+    expect(await screen.findByText('Pf1 Exclusive Equity')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Archive Portfolio' }));
+    fireEvent.change(screen.getByLabelText(/Administrative Reason/i), {
+      target: { value: 'Consolidation archive' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm Archive' }));
+
+    await waitFor(() => {
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['adminDashboardOverview'] });
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['adminDashboardAllocation'] });
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['adminDashboardGrowth'] });
+    });
+
+    fireEvent.click(screen.getByRole('link', { name: 'Switch To Portfolio Two' }));
+    expect(await screen.findByText('Portfolio Two')).toBeInTheDocument();
+    expect(screen.queryByText('Pf1 Exclusive Equity')).not.toBeInTheDocument();
+
+    resolvePf2Investments({
+      count: 1,
+      next: null,
+      previous: null,
+      results: [
+        {
+          id: 'inv-pf2',
+          display_name: 'Pf2 Fresh Bond',
+          owner: { id: 'u-1', full_name: 'Alice Owner', email: 'alice@example.com' },
+          portfolio: { id: 'pf-2', name: 'Portfolio Two', base_currency: 'INR', is_archived: false },
+          category: 'fixed_income',
+          asset_type: 'bond',
+          currency: 'INR',
+          valuation_method: 'MANUAL',
+          initial_value: '25000.00',
+          current_value: '26000.00',
+          acquisition_date: '2026-02-01',
+          is_active: true,
+          is_visible: true,
+          created_at: '2026-02-01T00:00:00Z',
+          updated_at: '2026-02-01T00:00:00Z',
+        },
+      ],
+    });
+    expect(await screen.findByText('Pf2 Fresh Bond')).toBeInTheDocument();
+  }, 15000);
 });

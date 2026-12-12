@@ -111,6 +111,11 @@ class Investment(models.Model):
         if self.closure_reason is not None and not str(self.closure_reason).strip():
             self.closure_reason = None
 
+        if self.initial_value is not None and self.initial_value < 0:
+            raise ValidationError({'initial_value': 'Initial value cannot be negative.'})
+        if self.current_value is not None and self.current_value < 0:
+            raise ValidationError({'current_value': 'Current value cannot be negative.'})
+
         if self.portfolio_id and self.user_id:
             if hasattr(self, 'portfolio') and self.portfolio and self.portfolio.user_id != self.user_id:
                 raise ValidationError({'portfolio': 'Investment portfolio must belong to the investment owner.'})
