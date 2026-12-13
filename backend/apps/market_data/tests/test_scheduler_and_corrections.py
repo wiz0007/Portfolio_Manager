@@ -135,3 +135,42 @@ class SchedulerAndCorrectionsTests(TestCase):
             with patch('apps.market_data.services.scheduler_service.cache.add', return_value=False):
                 res = MarketDataSchedulerService.run_job('crypto_prices')
                 self.assertEqual(res['status'], 'LOCKED')
+
+    def test_weekend_catchup_due_when_friday_close_missed(self):
+        """Business-day jobs run on weekend if Friday's close has not yet synced."""
+        from datetime import datetime
+        from datetime import timezone as dt_timezone
+        from zoneinfo import ZoneInfo
+
+        from django.core.cache import cache
+
+        ist = ZoneInfo('Asia/Kolkata')
+        sunday_morning_utc = datetime(2026, 12, 13, 10, 0, tzinfo=ist).astimezone(dt_timezone.utc)
+
+        class _FrozenDateTime(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return sunday_morning_utc.astimezone(tz) if tz else sunday_morning_utc.replace(tzinfo=None)
+
+        cache.clear()
+        MarketDataSchedulerService._job_states.pop('equity_prices', None)
+        try:
+            with patch.object(MarketDataSchedulerService, 'is_provider_enabled', return_value=True), patch(
+                'apps.market_data.services.scheduler_service.datetime', _FrozenDateTime
+            ):
+                # Thursday close only -> Friday close missed -> due on Sunday
+                MarketDataSchedulerService.update_job_state(
+                    'equity_prices',
+                    {'last_successful_at': datetime(2026, 12, 10, 16, 0, tzinfo=ist).astimezone(dt_timezone.utc).isoformat()},
+                )
+                self.assertTrue(MarketDataSchedulerService.is_job_due('equity_prices'))
+
+                # Saturday catch-up already succeeded -> skip Sunday repeat
+                MarketDataSchedulerService.update_job_state(
+                    'equity_prices',
+                    {'last_successful_at': datetime(2026, 12, 12, 11, 0, tzinfo=ist).astimezone(dt_timezone.utc).isoformat()},
+                )
+                self.assertFalse(MarketDataSchedulerService.is_job_due('equity_prices'))
+        finally:
+            cache.clear()
+            MarketDataSchedulerService._job_states.pop('equity_prices', None)

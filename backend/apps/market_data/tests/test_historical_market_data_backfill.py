@@ -216,6 +216,66 @@ class TestHistoricalAdapters:
         )
         assert service.validate_observation(negative_price) is False
 
+    def test_backfill_reuses_existing_active_eod_series(self, sample_equity):
+        """Backfilling history must reuse existing active EOD series instead of splitting PriceResolver."""
+        from unittest.mock import MagicMock, patch
+
+        from apps.market_data.models import InstrumentCoverage, MarketDataSeries
+        from apps.market_data.services.price_resolver import PriceResolver, ResolutionStatus
+        from apps.market_data.services.system_publisher import SystemPublisher
+
+        eod_series = MarketDataSeries.objects.create(
+            instrument_id=sample_equity.id,
+            exchange=sample_equity.exchange or 'NSE',
+            source='YAHOO_FINANCE_FEED',
+            price_type=PriceType.LTP,
+            currency='INR',
+            unit='SHARES',
+            pricing_methodology='EOD',
+            adjustment_methodology='RAW',
+            is_active=True,
+        )
+        InstrumentCoverage.objects.update_or_create(
+            instrument_id=sample_equity.id,
+            defaults={
+                'price_type': PriceType.LTP,
+                'currency': 'INR',
+                'unit': 'SHARES',
+                'preferred_source': 'YAHOO_FINANCE_FEED',
+                'freshness_hours': 168,
+            },
+        )
+        recent_dt = datetime.now(timezone.utc) - timedelta(days=1)
+        mock_obs = NormalizedObservation(
+            instrument_id=str(sample_equity.id),
+            effective_at=recent_dt,
+            price_type=PriceType.LTP,
+            value=Decimal('1625.0000'),
+            currency='INR',
+            unit='SHARES',
+            source='YAHOO_FINANCE_FEED',
+        )
+        mock_adapter = MagicMock()
+        mock_adapter.fetch_history.return_value = [mock_obs]
+
+        svc = HistoricalBackfillService(publisher=SystemPublisher)
+        with patch.object(svc, '_select_adapter', return_value=mock_adapter):
+            res = svc.backfill_instrument(sample_equity, target_days=5)
+
+        assert res['status'] == 'SUCCESS'
+        assert res['points_added'] == 1
+        active_series = MarketDataSeries.objects.filter(
+            instrument_id=sample_equity.id,
+            source='YAHOO_FINANCE_FEED',
+            price_type=PriceType.LTP,
+            is_active=True,
+        )
+        assert active_series.count() == 1
+        assert active_series.first().id == eod_series.id
+        resolved = PriceResolver.resolve_price(sample_equity)
+        assert resolved.status == ResolutionStatus.AVAILABLE
+        assert resolved.price == Decimal('1625.0000')
+
 
 @pytest.mark.django_db
 class TestOperationsHistoricalCoverageAPI:

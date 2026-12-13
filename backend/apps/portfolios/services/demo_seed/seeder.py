@@ -244,10 +244,18 @@ class DemoPortfolioSeedService:
         for item in DEMO_INSTRUMENT_DEFINITIONS:
             sym = item['symbol']
             ac = item['asset_class']
-            inst = Instrument.objects.using('default').filter(
-                symbol=sym,
-                asset_class=ac,
-            ).first()
+            scheme_code = item.get('scheme_code')
+            inst = None
+            if ac == AssetClass.MUTUAL_FUND and scheme_code:
+                inst = Instrument.objects.using('default').filter(
+                    scheme_code=scheme_code,
+                    asset_class=ac,
+                ).order_by('created_at').first()
+            if inst is None:
+                inst = Instrument.objects.using('default').filter(
+                    symbol=sym,
+                    asset_class=ac,
+                ).first()
             if inst is None:
                 inst = Instrument.objects.using('default').create(
                     symbol=sym,

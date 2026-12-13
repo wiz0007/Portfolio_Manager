@@ -606,16 +606,10 @@ class AdminUserManagementService:
             )
 
         incomplete_val_q = FinancialCompletenessService.incomplete_valuation_q()
-        incomplete_val_pids = (
-            Investment.objects.using('default')
-            .filter(is_active=True)
-            .filter(incomplete_val_q)
-            .values('portfolio_id')
-        )
+        incomplete_val_pids = active_invs.filter(incomplete_val_q).values('portfolio_id')
         if missing_currencies:
             missing_fx_pids = (
-                Investment.objects.using('default')
-                .filter(is_active=True, currency__in=missing_currencies)
+                active_invs.filter(currency__in=missing_currencies)
                 .exclude(missing_val_q)
                 .values('portfolio_id')
             )

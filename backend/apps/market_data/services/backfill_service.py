@@ -167,21 +167,42 @@ class HistoricalBackfillService:
                 'points_added': 0,
             }
 
-        # Resolve or create exact series on Market Data Storage
-        series, _ = MarketDataSeries.objects.using('market_data').get_or_create(
-            instrument_id=instrument.id,
-            exchange=instrument.exchange or '',
-            source=first_obs.source,
-            price_type=first_obs.price_type,
-            currency=first_obs.currency,
-            unit=first_obs.unit,
-            pricing_methodology='HISTORICAL_DAILY',
-            adjustment_methodology='RAW',
-            defaults={
-                'description': f"Authoritative historical series for {instrument.symbol}",
-                'data_version': 1,
-            },
+        # Reuse an existing active series for this exact source/price_type/currency/unit
+        # (e.g., EOD) so historical backfill does not split active series and break PriceResolver.
+        existing_series = list(
+            MarketDataSeries.objects.using('market_data')
+            .filter(
+                instrument_id=instrument.id,
+                exchange=instrument.exchange or '',
+                source=first_obs.source,
+                price_type=first_obs.price_type,
+                currency=first_obs.currency,
+                unit=first_obs.unit,
+                adjustment_methodology='RAW',
+                is_active=True,
+            )
+            .order_by('created_at', 'id')
         )
+        if existing_series:
+            series = next(
+                (s for s in existing_series if s.pricing_methodology == 'EOD'),
+                existing_series[0],
+            )
+        else:
+            series, _ = MarketDataSeries.objects.using('market_data').get_or_create(
+                instrument_id=instrument.id,
+                exchange=instrument.exchange or '',
+                source=first_obs.source,
+                price_type=first_obs.price_type,
+                currency=first_obs.currency,
+                unit=first_obs.unit,
+                pricing_methodology='HISTORICAL_DAILY',
+                adjustment_methodology='RAW',
+                defaults={
+                    'description': f"Authoritative historical series for {instrument.symbol}",
+                    'data_version': 1,
+                },
+            )
 
         InstrumentCoverage.objects.using('market_data').update_or_create(
             instrument_id=instrument.id,

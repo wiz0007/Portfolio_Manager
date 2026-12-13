@@ -2,6 +2,7 @@ from django.core.management.base import BaseCommand, CommandError
 
 from apps.market_data.models.instrument import Instrument, InstrumentStatus
 from apps.market_data.services.backfill_service import HistoricalBackfillService
+from apps.market_data.services.system_publisher import SystemPublisher
 
 
 class Command(BaseCommand):
@@ -26,6 +27,8 @@ class Command(BaseCommand):
         self.stdout.write("=" * 65)
 
         service = HistoricalBackfillService()
+        if service.publisher is None:
+            service = HistoricalBackfillService(publisher=SystemPublisher)
         qs = Instrument.objects.filter(status=InstrumentStatus.ACTIVE)
 
         if options.get('symbols'):
