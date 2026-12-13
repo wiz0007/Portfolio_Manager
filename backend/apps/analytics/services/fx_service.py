@@ -1,7 +1,8 @@
+import bisect
 import logging
-from datetime import date
+from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
-from typing import Optional, Tuple
+from typing import Callable, Dict, Iterable, List, Optional, Tuple
 
 from apps.analytics.models.fx import FXRate
 
@@ -83,6 +84,109 @@ class FXConversionService:
                 return combined_rate, status
 
         return None, 'MISSING'
+
+    @classmethod
+    def build_rate_lookup(
+        cls,
+        currencies: Iterable[str],
+        to_currency: str,
+        start_date: date,
+        end_date: date,
+        max_staleness_days: int = MAX_STALENESS_DAYS,
+    ) -> Callable[[str, date], Tuple[Optional[Decimal], str]]:
+        """
+        Preload FXRate rows once for a reporting date range and return an O(log R)
+        in-memory rate lookup preserving direct, inverse, USD-triangulated, and
+        staleness semantics without N+1 SQL queries.
+        """
+        dst_c = (to_currency or 'INR').upper().strip()
+        norm_currencies = {str(c).upper().strip() for c in currencies if c}
+        non_dst = norm_currencies - {dst_c}
+        if not non_dst or not dst_c:
+            return lambda from_c, d: (
+                (Decimal('1.000000'), 'SAME_CURRENCY')
+                if (from_c or '').upper().strip() == dst_c
+                else (None, 'MISSING')
+            )
+
+        pair_pool = norm_currencies | {dst_c, 'USD'}
+        min_date = start_date - timedelta(days=max_staleness_days)
+        series_map: Dict[Tuple[str, str], Tuple[List[date], List[Decimal]]] = {}
+        rows = (
+            FXRate.objects.filter(
+                is_published=True,
+                effective_date__gte=min_date,
+                effective_date__lte=end_date,
+                base_currency__in=pair_pool,
+                quote_currency__in=pair_pool,
+            )
+            .order_by('effective_date')
+            .values_list('base_currency', 'quote_currency', 'effective_date', 'rate')
+        )
+        for base_c, quote_c, eff_d, rate_val in rows:
+            key = (base_c.upper().strip(), quote_c.upper().strip())
+            bucket = series_map.get(key)
+            if bucket is None:
+                bucket = ([], [])
+                series_map[key] = bucket
+            dates_list, rates_list = bucket
+            if dates_list and dates_list[-1] == eff_d:
+                rates_list[-1] = rate_val
+            else:
+                dates_list.append(eff_d)
+                rates_list.append(rate_val)
+
+        memo: Dict[Tuple[str, date], Tuple[Optional[Decimal], str]] = {}
+
+        def _lookup_pair(from_c: str, target_c: str, d: date, *, allow_triangulate: bool) -> Tuple[Optional[Decimal], str]:
+            if from_c == target_c:
+                return Decimal('1.000000'), 'SAME_CURRENCY'
+
+            direct_bucket = series_map.get((from_c, target_c))
+            if direct_bucket is not None:
+                d_dates, d_rates = direct_bucket
+                pos = bisect.bisect_right(d_dates, d) - 1
+                if pos >= 0:
+                    age_days = (d - d_dates[pos]).days
+                    if age_days <= max_staleness_days:
+                        status = 'EXACT' if age_days == 0 else 'STALE'
+                        return d_rates[pos].quantize(SIX_PLACES, rounding=ROUND_HALF_UP), status
+
+            inv_bucket = series_map.get((target_c, from_c))
+            if inv_bucket is not None:
+                i_dates, i_rates = inv_bucket
+                pos = bisect.bisect_right(i_dates, d) - 1
+                if pos >= 0 and i_rates[pos] > Decimal('0'):
+                    age_days = (d - i_dates[pos]).days
+                    if age_days <= max_staleness_days:
+                        status = 'EXACT' if age_days == 0 else 'STALE'
+                        inv_rate = (Decimal('1') / i_rates[pos]).quantize(SIX_PLACES, rounding=ROUND_HALF_UP)
+                        return inv_rate, status
+
+            if allow_triangulate and from_c != 'USD' and target_c != 'USD':
+                r_from, st_from = _lookup_pair(from_c, 'USD', d, allow_triangulate=False)
+                r_to, st_to = _lookup_pair('USD', target_c, d, allow_triangulate=False)
+                if r_from is not None and r_to is not None:
+                    combined = (r_from * r_to).quantize(SIX_PLACES, rounding=ROUND_HALF_UP)
+                    status = 'EXACT' if (st_from == 'EXACT' and st_to == 'EXACT') else 'STALE'
+                    return combined, status
+
+            return None, 'MISSING'
+
+        def get_rate_for(from_currency: str, as_of_date: date) -> Tuple[Optional[Decimal], str]:
+            src_c = (from_currency or '').upper().strip()
+            if not src_c:
+                return None, 'MISSING'
+            if src_c == dst_c:
+                return Decimal('1.000000'), 'SAME_CURRENCY'
+            cache_key = (src_c, as_of_date)
+            cached = memo.get(cache_key)
+            if cached is None:
+                cached = _lookup_pair(src_c, dst_c, as_of_date, allow_triangulate=True)
+                memo[cache_key] = cached
+            return cached
+
+        return get_rate_for
 
     @classmethod
     def convert_amount(

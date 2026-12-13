@@ -8,6 +8,7 @@ overlap prevention, failure categorization, and bounded job execution.
 import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional
+from zoneinfo import ZoneInfo
 
 from django.conf import settings
 from django.core.cache import cache
@@ -153,11 +154,19 @@ class MarketDataSchedulerService:
 
         interval_minutes = job_def['default_interval_minutes']
         now = datetime.now(timezone.utc)
-        if now - last_success >= timedelta(minutes=interval_minutes):
-            if job_def.get('business_day_only'):
-                # In Python weekday: Monday=0 ... Sunday=6
-                if now.weekday() >= 5:
+        if job_def.get('business_day_only'):
+            market_tz = ZoneInfo('Asia/Kolkata')
+            now_ist = now.astimezone(market_tz)
+            last_success_ist = last_success.astimezone(market_tz)
+            if now_ist.weekday() >= 5:
+                # Allow weekend catch-up if Friday's close has not yet been synced; skip if already caught up.
+                friday_offset = now_ist.weekday() - 4
+                last_business_day = now_ist.date() - timedelta(days=friday_offset)
+                if last_success_ist.date() >= last_business_day:
                     return False
+                return True
+
+        if now - last_success >= timedelta(minutes=interval_minutes):
             return True
 
         return False

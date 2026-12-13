@@ -2,12 +2,14 @@
 Admin-grade analytics and monitoring queries with explicit separation between
 genuine registered users and synthetic demo accounts.
 """
+import uuid
+from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any, Dict, List, Optional, Tuple
 from zoneinfo import ZoneInfo
 
-from django.db import connection
+from django.db import connections
 from django.db.models import Count, Q, QuerySet
 from django.utils import timezone as dj_timezone
 
@@ -366,85 +368,152 @@ class AdminAnalyticsService:
         if not inv_map:
             return base_meta
 
-        # Pre-populate baseline snapshots recorded BEFORE valid_start so carry-forward is accurate on day 1.
+        # Pre-populate baseline snapshots recorded BEFORE valid_start using incremental currency subtotals.
         latest_per_holding: Dict[Any, Tuple[Decimal, str]] = {}
+        subtotal_by_curr: Dict[str, Decimal] = defaultdict(lambda: Decimal('0.0000'))
+        count_by_curr: Dict[str, int] = defaultdict(int)
+        user_curr_counts: Dict[str, Dict[Any, int]] = defaultdict(lambda: defaultdict(int))
+        active_users_all: Dict[Any, int] = defaultdict(int)
+        seen_currencies = {inv.currency or dst_curr for inv in investments} | {dst_curr}
+
+        def _apply_snapshot_delta(inv_id: Any, new_amt: Decimal, new_curr_raw: Optional[str]) -> None:
+            new_curr = (new_curr_raw or dst_curr).upper().strip()
+            seen_currencies.add(new_curr)
+            uid = inv_map[inv_id].user_id
+            prev = latest_per_holding.get(inv_id)
+            if prev is not None:
+                old_amt, old_curr = prev
+                subtotal_by_curr[old_curr] -= old_amt
+                count_by_curr[old_curr] -= 1
+                if count_by_curr[old_curr] <= 0:
+                    count_by_curr.pop(old_curr, None)
+                    subtotal_by_curr.pop(old_curr, None)
+                uc_old = user_curr_counts[old_curr]
+                uc_old[uid] -= 1
+                if uc_old[uid] <= 0:
+                    del uc_old[uid]
+                if not uc_old:
+                    user_curr_counts.pop(old_curr, None)
+            else:
+                active_users_all[uid] += 1
+
+            latest_per_holding[inv_id] = (new_amt, new_curr)
+            subtotal_by_curr[new_curr] += new_amt
+            count_by_curr[new_curr] += 1
+            user_curr_counts[new_curr][uid] += 1
+
         pre_qs = (
             InvestmentValuation.objects.using('default')
             .filter(investment_id__in=list(inv_map.keys()), valuation_date__lt=valid_start)
             .order_by('investment_id', '-valuation_date', '-created_at', '-id')
         )
-        if connection.vendor == 'postgresql':
+        if connections['default'].vendor == 'postgresql':
             for v in pre_qs.distinct('investment_id').values('investment_id', 'amount', 'currency'):
-                latest_per_holding[v['investment_id']] = (to_decimal(v['amount']), v['currency'])
+                _apply_snapshot_delta(v['investment_id'], to_decimal(v['amount']), v['currency'])
         else:
+            seen_pre_ids = set()
             for v in pre_qs.values('investment_id', 'amount', 'currency').iterator(chunk_size=500):
-                if v['investment_id'] not in latest_per_holding:
-                    latest_per_holding[v['investment_id']] = (to_decimal(v['amount']), v['currency'])
+                iid = v['investment_id']
+                if iid not in seen_pre_ids:
+                    seen_pre_ids.add(iid)
+                    _apply_snapshot_delta(iid, to_decimal(v['amount']), v['currency'])
 
         baseline_count = len(latest_per_holding)
+        holdings_with_history = set(latest_per_holding.keys())
 
-        val_qs = InvestmentValuation.objects.using('default').filter(
-            investment_id__in=list(inv_map.keys()),
-            valuation_date__gte=valid_start,
-            valuation_date__lte=eff_end,
-        )
-        valuations = list(
-            val_qs.order_by('valuation_date', 'created_at', 'id')
+        val_qs = (
+            InvestmentValuation.objects.using('default')
+            .filter(
+                investment_id__in=list(inv_map.keys()),
+                valuation_date__gte=valid_start,
+                valuation_date__lte=eff_end,
+            )
+            .order_by('valuation_date', 'created_at', 'id')
             .values('investment_id', 'valuation_date', 'amount', 'currency')
         )
 
-        holdings_with_history = set(latest_per_holding.keys()) | {v['investment_id'] for v in valuations}
-        missing_snapshot_holdings_count = len(set(inv_map.keys()) - holdings_with_history)
+        # Peek first valuation currency set + preload FX rates in a single SQL query (no O(D*C) RTT).
+        in_range_currencies = set(
+            InvestmentValuation.objects.using('default')
+            .filter(
+                investment_id__in=list(inv_map.keys()),
+                valuation_date__gte=valid_start,
+                valuation_date__lte=eff_end,
+            )
+            .values_list('currency', flat=True)
+            .distinct()
+        )
+        seen_currencies |= {(c or dst_curr).upper().strip() for c in in_range_currencies}
+        fx_lookup = FXConversionService.build_rate_lookup(
+            seen_currencies, dst_curr, valid_start, eff_end
+        )
 
-        all_dates = sorted({v['valuation_date'] for v in valuations})
-        if latest_per_holding and valid_start not in all_dates:
-            all_dates = [valid_start, *all_dates]
-        if not all_dates:
-            base_meta['missing_snapshot_holdings_count'] = missing_snapshot_holdings_count
-            base_meta['unverified_valuation_count'] = missing_snapshot_holdings_count
-            base_meta['is_complete'] = missing_snapshot_holdings_count == 0
-            return base_meta
-
-        by_date: Dict[date, List[Dict[str, Any]]] = {}
-        for v in valuations:
-            by_date.setdefault(v['valuation_date'], []).append(v)
-
-        rate_cache: Dict[Tuple[str, date], Tuple[Optional[Decimal], str]] = {}
         series: List[Dict[str, Any]] = []
         unconverted_points = 0
         latest_missing_fx_count = 0
 
-        for d in all_dates:
-            for snap in by_date.get(d, []):
-                latest_per_holding[snap['investment_id']] = (
-                    to_decimal(snap['amount']),
-                    snap['currency'],
-                )
-
+        def _emit_point(point_date: date) -> None:
+            nonlocal unconverted_points, latest_missing_fx_count
             total_val = Decimal('0.00')
-            valued_users = set()
             unconverted = 0
-            for inv_id, (amt, curr) in latest_per_holding.items():
-                converted, fx_status = cls._convert_to_reporting_currency(
-                    amt, curr, dst_curr, d, rate_cache=rate_cache
-                )
-                if converted is None or fx_status == 'MISSING':
-                    unconverted += 1
-                    continue
-                total_val += converted
-                valued_users.add(inv_map[inv_id].user_id)
+            converted_currencies: List[str] = []
+
+            for curr, sub_amt in subtotal_by_curr.items():
+                rate, fx_status = fx_lookup(curr, point_date)
+                if rate is None or fx_status == 'MISSING':
+                    unconverted += count_by_curr.get(curr, 0)
+                else:
+                    total_val += sub_amt * rate
+                    converted_currencies.append(curr)
+
+            if unconverted == 0:
+                active_users_count = len(active_users_all)
+            else:
+                valued_users = set()
+                for curr in converted_currencies:
+                    valued_users.update(user_curr_counts.get(curr, {}).keys())
+                active_users_count = len(valued_users)
 
             if unconverted > 0:
                 unconverted_points += 1
             latest_missing_fx_count = unconverted
 
             series.append({
-                'date': d.isoformat(),
+                'date': point_date.isoformat(),
                 'total_aum': quantize_currency(total_val),
                 'valued_holdings_count': len(latest_per_holding),
-                'active_users_count': len(valued_users),
+                'active_users_count': active_users_count,
                 'unconverted_holdings_count': unconverted,
             })
+
+        current_date: Optional[date] = None
+        baseline_emitted = False
+
+        for v in val_qs.iterator(chunk_size=1000):
+            v_date = v['valuation_date']
+            if current_date is None:
+                if latest_per_holding and v_date > valid_start:
+                    _emit_point(valid_start)
+                baseline_emitted = True
+                current_date = v_date
+            elif v_date != current_date:
+                _emit_point(current_date)
+                current_date = v_date
+
+            holdings_with_history.add(v['investment_id'])
+            _apply_snapshot_delta(v['investment_id'], to_decimal(v['amount']), v['currency'])
+
+        if current_date is not None:
+            _emit_point(current_date)
+        elif not baseline_emitted and latest_per_holding:
+            _emit_point(valid_start)
+
+        missing_snapshot_holdings_count = len(inv_map) - len(holdings_with_history)
+        if not series:
+            base_meta['missing_snapshot_holdings_count'] = missing_snapshot_holdings_count
+            base_meta['unverified_valuation_count'] = missing_snapshot_holdings_count
+            base_meta['is_complete'] = missing_snapshot_holdings_count == 0
+            return base_meta
 
         base_meta['baseline_snapshot_count'] = baseline_count
         base_meta['missing_snapshot_holdings_count'] = missing_snapshot_holdings_count
@@ -617,19 +686,43 @@ class AdminAnalyticsService:
         # Bulk-fetch latest PUBLISHED non-synthetic PriceObservation per instrument in ONE query on market_data.
         latest_obs_map: Dict[Any, Dict[str, Any]] = {}
         if inst_ids:
-            obs_qs = (
-                PriceObservation.objects.using('market_data')
-                .filter(
-                    instrument_id__in=inst_ids,
-                    status=ObservationStatus.PUBLISHED,
-                    is_synthetic=False,
-                )
-                .order_by('instrument_id', '-effective_at', '-id')
-            )
-            if connection.vendor == 'postgresql':
-                for row in obs_qs.distinct('instrument_id').values('instrument_id', 'effective_at', 'source'):
-                    latest_obs_map[row['instrument_id']] = row
+            md_conn = connections['market_data']
+            if md_conn.vendor == 'postgresql':
+                # Index-backed LATERAL top-1 probe avoids scanning & disk-sorting all observations.
+                with md_conn.cursor() as cursor:
+                    cursor.execute(
+                        """
+                        SELECT t.instrument_id, p.effective_at, p.source
+                        FROM unnest(%s::uuid[]) AS t(instrument_id)
+                        CROSS JOIN LATERAL (
+                            SELECT effective_at, source
+                            FROM price_observations
+                            WHERE instrument_id = t.instrument_id
+                              AND status = %s
+                              AND is_synthetic = FALSE
+                            ORDER BY effective_at DESC, id DESC
+                            LIMIT 1
+                        ) AS p
+                        """,
+                        [[str(iid) for iid in inst_ids], ObservationStatus.PUBLISHED],
+                    )
+                    for row_inst_id, row_eff_at, row_source in cursor.fetchall():
+                        norm_id = row_inst_id if isinstance(row_inst_id, uuid.UUID) else uuid.UUID(str(row_inst_id))
+                        latest_obs_map[norm_id] = {
+                            'instrument_id': norm_id,
+                            'effective_at': row_eff_at,
+                            'source': row_source,
+                        }
             else:
+                obs_qs = (
+                    PriceObservation.objects.using('market_data')
+                    .filter(
+                        instrument_id__in=inst_ids,
+                        status=ObservationStatus.PUBLISHED,
+                        is_synthetic=False,
+                    )
+                    .order_by('instrument_id', '-effective_at', '-id')
+                )
                 for row in obs_qs.values('instrument_id', 'effective_at', 'source').iterator(chunk_size=500):
                     if row['instrument_id'] not in latest_obs_map:
                         latest_obs_map[row['instrument_id']] = row
@@ -637,6 +730,7 @@ class AdminAnalyticsService:
         fresh_count = 0
         stale_count = 0
         missing_count = 0
+        future_dated_count = 0
         instrument_statuses = []
 
         for inst in instruments:
@@ -655,8 +749,12 @@ class AdminAnalyticsService:
                 eff_at = latest_obs['effective_at']
                 if dj_timezone.is_naive(eff_at):
                     eff_at = dj_timezone.make_aware(eff_at, timezone.utc)
-                age_hours = round((now_utc - eff_at).total_seconds() / 3600.0, 2)
-                if (now_utc - eff_at) <= timedelta(hours=freshness_hours):
+                delta_secs = (now_utc - eff_at).total_seconds()
+                age_hours = round(delta_secs / 3600.0, 2)
+                if delta_secs < 0:
+                    obs_status = 'FUTURE_DATED'
+                    future_dated_count += 1
+                elif delta_secs <= freshness_hours * 3600.0:
                     obs_status = 'FRESH'
                     fresh_count += 1
                 else:
@@ -682,6 +780,7 @@ class AdminAnalyticsService:
                 'fresh_count': fresh_count,
                 'stale_count': stale_count,
                 'missing_count': missing_count,
+                'future_dated_count': future_dated_count,
             },
         }
         if include_instruments:

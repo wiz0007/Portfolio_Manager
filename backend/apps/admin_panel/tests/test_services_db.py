@@ -552,3 +552,124 @@ class AdminServiceDatabaseTests(TestCase):
 
         call_command('cleanup_inactive_sessions', batch_size=2, max_batches=1)
         self.assertFalse(Session.objects.filter(session_key=inactive_store.session_key).exists())
+
+    def test_fx_lookup_parity_and_historical_growth_query_budget(self):
+        """build_rate_lookup preserves get_rate parity while keeping historical growth O(1) SQL queries."""
+        from django.db import connections
+        from django.test.utils import CaptureQueriesContext
+
+        from apps.analytics.services.fx_service import FXConversionService
+
+        FXRate.objects.create(
+            base_currency='USD', quote_currency='INR',
+            rate=Decimal('85.000000'), effective_date=date(2026, 2, 1),
+        )
+        FXRate.objects.create(
+            base_currency='USD', quote_currency='INR',
+            rate=Decimal('86.000000'), effective_date=date(2026, 2, 5),
+        )
+        # Inverse INR -> GBP
+        FXRate.objects.create(
+            base_currency='INR', quote_currency='GBP',
+            rate=Decimal('0.009200'), effective_date=date(2026, 2, 1),
+        )
+        # USD-triangulated EUR -> INR
+        FXRate.objects.create(
+            base_currency='EUR', quote_currency='USD',
+            rate=Decimal('1.080000'), effective_date=date(2026, 2, 1),
+        )
+        # Expired JPY (> 7 days before 2026-02-15)
+        FXRate.objects.create(
+            base_currency='JPY', quote_currency='INR',
+            rate=Decimal('0.560000'), effective_date=date(2026, 1, 20),
+        )
+
+        lookup = FXConversionService.build_rate_lookup(
+            ['INR', 'USD', 'GBP', 'EUR', 'JPY'], 'INR',
+            start_date=date(2026, 2, 1), end_date=date(2026, 2, 15),
+        )
+        for src in ('INR', 'USD', 'GBP', 'EUR', 'JPY'):
+            for check_d in (date(2026, 2, 1), date(2026, 2, 3), date(2026, 2, 5), date(2026, 2, 15)):
+                self.assertEqual(
+                    lookup(src, check_d),
+                    FXConversionService.get_rate(src, 'INR', check_d),
+                    f"FX lookup parity mismatch for {src} on {check_d}",
+                )
+
+        p = Portfolio.objects.create(user=self.customer, name='FX Growth Port', base_currency='INR')
+        inv_inr = Investment.objects.create(
+            user=self.customer, portfolio=p, category=AssetCategory.EQUITY,
+            asset_type='listed_stock', display_name='INR Stock', currency='INR',
+            current_value=Decimal('1000.00'), is_active=True,
+        )
+        inv_usd = Investment.objects.create(
+            user=self.customer, portfolio=p, category=AssetCategory.CASH,
+            asset_type='savings_account', display_name='USD Cash', currency='USD',
+            current_value=Decimal('100.00'), is_active=True,
+        )
+        for day_num in range(1, 11):
+            d = date(2026, 2, day_num)
+            InvestmentValuation.objects.create(
+                investment=inv_inr, valuation_date=d, amount=Decimal('1000.00') + Decimal(day_num * 10),
+                currency='INR', valuation_method='MARKET_PRICE', source='MANUAL', created_by=self.customer,
+            )
+            InvestmentValuation.objects.create(
+                investment=inv_usd, valuation_date=d, amount=Decimal('100.00'),
+                currency='USD', valuation_method='BANK_BALANCE', source='MANUAL', created_by=self.customer,
+            )
+
+        with CaptureQueriesContext(connections['default']) as ctx:
+            growth = AdminAnalyticsService.get_historical_portfolio_growth(
+                demo_mode='GENUINE_ONLY',
+                reporting_currency='INR',
+                start_date=date(2026, 2, 1),
+                end_date=date(2026, 2, 10),
+            )
+        self.assertLessEqual(len(ctx), 6)
+        self.assertTrue(growth['is_complete'])
+        self.assertEqual(len(growth['series']), 10)
+        self.assertEqual(growth['series'][0]['total_aum'], Decimal('9510.00'))
+        self.assertEqual(growth['series'][-1]['total_aum'], Decimal('9700.00'))
+
+    def test_market_data_sync_status_flags_future_dated_observations(self):
+        """Future-dated observations are disclosed as FUTURE_DATED rather than FRESH."""
+        from datetime import datetime
+        from datetime import timezone as dt_timezone
+
+        from apps.market_data.models import ObservationStatus, PriceObservation, PriceType
+        from apps.market_data.models.observation import TrustClass
+        from apps.market_data.services.system_publisher import SystemPublisher
+
+        obs_time = timezone.now()
+        inst = Instrument.objects.create(
+            symbol='FUTSTK', name='Future Test Stock', asset_class=AssetClass.EQUITY,
+            currency='INR', exchange='NSE', is_active=True,
+        )
+        PriceObservation.objects.using('market_data').create(
+            instrument_id=inst.id,
+            effective_at=obs_time,
+            price_type=PriceType.LTP,
+            value=Decimal('2500.0000'),
+            currency='INR',
+            unit='SHARES',
+            status=ObservationStatus.PUBLISHED,
+            trust_class=TrustClass.VERIFIED_OFFICIAL,
+            is_synthetic=False,
+            source='NSE_OFFICIAL',
+            recorded_by_id=SystemPublisher.id,
+            published_by_id=SystemPublisher.id,
+            published_at=obs_time,
+        )
+        earlier_utc = (obs_time - timedelta(days=2)).astimezone(dt_timezone.utc)
+
+        class _FrozenDateTime(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return earlier_utc.astimezone(tz) if tz else earlier_utc.replace(tzinfo=None)
+
+        with patch('apps.analytics.services.admin_analytics_service.datetime', _FrozenDateTime):
+            sync = AdminAnalyticsService.get_market_data_sync_status(include_instruments=True)
+        self.assertEqual(sync['coverage_summary']['future_dated_count'], 1)
+        matching = [item for item in sync['instruments'] if item['symbol'] == 'FUTSTK']
+        self.assertEqual(len(matching), 1)
+        self.assertEqual(matching[0]['status'], 'FUTURE_DATED')

@@ -66,12 +66,21 @@ class Command(BaseCommand):
             if dry_run:
                 return
             try:
-                sync = InstrumentIdentitySyncService.process_pending_sync_events(limit=100)
-                valuation = ValuationRefreshService.process_pending_publication_events(limit=100)
-                if sync.get('processed') or valuation.get('processed'):
+                total_sync = 0
+                total_val = 0
+                for _ in range(10):
+                    sync = InstrumentIdentitySyncService.process_pending_sync_events(limit=200)
+                    valuation = ValuationRefreshService.process_pending_publication_events(limit=200)
+                    s_proc = sync.get('processed', 0)
+                    v_proc = valuation.get('processed', 0)
+                    total_sync += s_proc
+                    total_val += v_proc
+                    if s_proc == 0 and v_proc == 0:
+                        break
+                if total_sync or total_val:
                     self.stdout.write(
-                        f"[Outbox] Synced: {sync.get('processed', 0)} instruments, "
-                        f"Published: {valuation.get('processed', 0)} valuations."
+                        f"[Outbox] Synced: {total_sync} instruments, "
+                        f"Published: {total_val} valuations."
                     )
             except Exception as e:
                 self.stderr.write(self.style.WARNING(f"[Outbox] Processing warning: {e}"))
