@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { useDashboardHoldings } from '../hooks/useDashboard';
 import { PriceFreshnessBadge } from '@/features/watchlists/components/PriceFreshnessBadge';
+import styles from './DashboardSection.module.css';
 
 interface HoldingsOverviewProps {
   portfolioId?: string;
@@ -59,27 +60,25 @@ export const HoldingsOverview: React.FC<HoldingsOverviewProps> = ({
   const formatAmount = (val?: string | number) => {
     if (val === undefined || val === null) return '0.00';
     const num = typeof val === 'string' ? parseFloat(val) : val;
-    return isNaN(num) ? '0.00' : num.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    return isNaN(num)
+      ? '0.00'
+      : num.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   };
 
   const totalPages = holdingsData ? Math.ceil(holdingsData.count / limit) : 1;
 
   return (
-    <div className={`rounded-2xl border border-theme-border bg-theme-surface p-5 shadow-sm ${className}`}>
-      {/* Header and Filters */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pb-4 border-b border-theme-border/60">
-        <div>
-          <h2 className="text-sm font-bold tracking-tight text-theme-text flex items-center gap-1.5">
-            <Layers className="h-4 w-4 text-theme-primary" />
+    <section className={`${styles.panel} ${className}`.trim()}>
+      <div className={styles.panelHeader}>
+        <div className={styles.panelHeadingGroup}>
+          <h2 className={styles.panelTitle}>
+            <Layers className={styles.panelTitleIcon} aria-hidden="true" />
             <span>Investment Holdings</span>
           </h2>
-          <p className="text-xs text-theme-text-muted mt-0.5">
-            Authoritative values, cost bases, and returns across your holdings
-          </p>
         </div>
 
-        {/* Category Pills */}
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 md:pb-0 scrollbar-none">
+        {/* Scrollable Category Pills */}
+        <div className={styles.filterRail} role="group" aria-label="Filter holdings by category">
           {CATEGORIES.map((cat) => (
             <button
               key={cat.id}
@@ -88,11 +87,9 @@ export const HoldingsOverview: React.FC<HoldingsOverviewProps> = ({
                 setCategory(cat.id);
                 setPage(0);
               }}
-              className={`px-2.5 py-1 text-xs font-semibold rounded-lg whitespace-nowrap transition-all ${
-                category === cat.id
-                  ? 'bg-theme-primary text-theme-text-inverse shadow-sm'
-                  : 'bg-theme-bg text-theme-text-muted hover:text-theme-text hover:bg-theme-hover border border-theme-border/60'
-              }`}
+              className={`${styles.filterChip} ${
+                category === cat.id ? styles.filterChipActive : ''
+              }`.trim()}
             >
               {cat.label}
             </button>
@@ -100,116 +97,113 @@ export const HoldingsOverview: React.FC<HoldingsOverviewProps> = ({
         </div>
       </div>
 
-      {/* Holdings Content */}
       {isLoading ? (
-        <div className="py-16 text-center text-xs text-theme-text-muted animate-pulse">
-          Loading investment holdings...
+        <div className={`${styles.stateCompact} animate-pulse`}>
+          <span className={styles.stateDesc}>Loading investment holdings...</span>
         </div>
       ) : isError || !holdingsData || holdingsData.results.length === 0 ? (
-        <div className="py-16 flex flex-col items-center justify-center text-center">
-          <Briefcase className="h-8 w-8 text-theme-text-muted/40 mb-2" />
-          <span className="text-xs font-semibold text-theme-text">No Holdings Found</span>
-          <span className="text-[11px] text-theme-text-muted mt-1 max-w-xs">
+        <div className={styles.stateCompact}>
+          <Briefcase className="h-6 w-6 text-[var(--color-text-muted)] opacity-50" aria-hidden="true" />
+          <span className={styles.stateTitle}>No Holdings Found</span>
+          <span className={styles.stateDesc}>
             {category
-              ? 'No investments in this asset category. Try selecting All Assets.'
+              ? 'No investments in this category. Try selecting All Assets.'
               : 'You have not added any investments to this portfolio yet.'}
           </span>
         </div>
       ) : (
-        <div className="mt-3">
+        <div className="mt-2.5">
           {/* Desktop Table View */}
           <div className="hidden lg:block overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead>
-                <tr className="border-b border-theme-border/60 text-[11px] text-theme-text-muted uppercase font-semibold">
+                <tr className="border-b border-[var(--color-border-subtle)] text-[11px] text-[var(--color-text-muted)] uppercase font-semibold">
                   <th
-                    className="pb-3 cursor-pointer hover:text-theme-text"
+                    className="pb-2.5 cursor-pointer hover:text-[var(--color-text-primary)]"
                     onClick={() => toggleSort('display_name')}
                   >
                     <div className="flex items-center gap-1">
                       <span>Investment</span>
-                      <ArrowUpDown className="h-3 w-3" />
+                      <ArrowUpDown className="h-3 w-3" aria-hidden="true" />
                     </div>
                   </th>
-                  <th className="pb-3">Portfolio</th>
+                  <th className="pb-2.5">Portfolio</th>
                   <th
-                    className="pb-3 text-right cursor-pointer hover:text-theme-text"
+                    className="pb-2.5 text-right cursor-pointer hover:text-[var(--color-text-primary)]"
                     onClick={() => toggleSort('invested_capital')}
                   >
                     <div className="flex items-center justify-end gap-1">
                       <span>Invested</span>
-                      <ArrowUpDown className="h-3 w-3" />
+                      <ArrowUpDown className="h-3 w-3" aria-hidden="true" />
                     </div>
                   </th>
                   <th
-                    className="pb-3 text-right cursor-pointer hover:text-theme-text"
+                    className="pb-2.5 text-right cursor-pointer hover:text-[var(--color-text-primary)]"
                     onClick={() => toggleSort('current_value')}
                   >
                     <div className="flex items-center justify-end gap-1">
                       <span>Current Value</span>
-                      <ArrowUpDown className="h-3 w-3" />
+                      <ArrowUpDown className="h-3 w-3" aria-hidden="true" />
                     </div>
                   </th>
                   <th
-                    className="pb-3 text-right cursor-pointer hover:text-theme-text"
+                    className="pb-2.5 text-right cursor-pointer hover:text-[var(--color-text-primary)]"
                     onClick={() => toggleSort('gain_loss')}
                   >
                     <div className="flex items-center justify-end gap-1">
                       <span>Return</span>
-                      <ArrowUpDown className="h-3 w-3" />
+                      <ArrowUpDown className="h-3 w-3" aria-hidden="true" />
                     </div>
                   </th>
-                  <th className="pb-3 text-center">Freshness</th>
-                  <th className="pb-3 text-right">Action</th>
+                  <th className="pb-2.5 text-center">Freshness</th>
+                  <th className="pb-2.5 text-right">Action</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-theme-border/40">
+              <tbody className="divide-y divide-[var(--color-border-subtle)]">
                 {holdingsData.results.map((holding) => {
                   const absGain = parseFloat(holding.absolute_gain_loss);
                   const isPos = absGain > 0;
                   const isNeg = absGain < 0;
                   const returnColor = isPos
-                    ? 'text-emerald-400'
+                    ? 'text-[var(--color-positive-text)]'
                     : isNeg
-                    ? 'text-rose-400'
-                    : 'text-theme-text-muted';
+                      ? 'text-[var(--color-negative-text)]'
+                      : 'text-[var(--color-text-muted)]';
 
                   return (
-                    <tr key={holding.id} className="hover:bg-theme-hover/40 transition-colors">
-                      {/* Name & Asset Type */}
-                      <td className="py-3 pr-3">
-                        <div className="font-semibold text-theme-text truncate max-w-xs">
+                    <tr
+                      key={holding.id}
+                      className="hover:bg-[var(--color-surface-hover)] transition-colors"
+                    >
+                      <td className="py-2.5 pr-3">
+                        <div className="font-semibold text-[var(--color-text-primary)] truncate max-w-xs">
                           {holding.display_name}
                         </div>
-                        <div className="text-[10px] text-theme-text-muted flex items-center gap-1.5 mt-0.5">
+                        <div className="text-[10px] text-[var(--color-text-muted)] flex items-center gap-1.5 mt-0.5">
                           <span className="capitalize">{holding.category.replace('_', ' ')}</span>
-                          {holding.quantity && (
-                            <span>• {holding.quantity} units</span>
-                          )}
+                          {holding.quantity && <span>• {holding.quantity} units</span>}
                         </div>
                       </td>
 
-                      {/* Portfolio */}
-                      <td className="py-3 px-2 text-theme-text-muted">
-                        <span className="inline-block px-2 py-0.5 rounded-md bg-theme-bg border border-theme-border/60 text-[11px] font-medium text-theme-text">
+                      <td className="py-2.5 px-2 text-[var(--color-text-secondary)]">
+                        <span className="inline-block px-2 py-0.5 rounded bg-[var(--color-bg-subtle)] text-[11px] font-medium text-[var(--color-text-primary)]">
                           {holding.portfolio_name}
                         </span>
                       </td>
 
-                      {/* Invested Capital */}
-                      <td className="py-3 px-2 text-right font-medium text-theme-text-muted">
+                      <td className="py-2.5 px-2 text-right font-medium text-[var(--color-text-muted)] tabular-nums">
                         {holding.currency} {formatAmount(holding.invested_capital)}
                       </td>
 
-                      {/* Current Value */}
-                      <td className="py-3 px-2 text-right font-bold text-theme-text">
+                      <td className="py-2.5 px-2 text-right font-bold text-[var(--color-text-primary)] tabular-nums">
                         {holding.currency} {formatAmount(holding.current_value)}
                       </td>
 
-                      {/* Return (Gain/Loss) */}
-                      <td className="py-3 px-2 text-right">
+                      <td className="py-2.5 px-2 text-right tabular-nums">
                         <div className={`font-semibold ${returnColor}`}>
-                          {isPos ? `+${formatAmount(holding.absolute_gain_loss)}` : formatAmount(holding.absolute_gain_loss)}
+                          {isPos
+                            ? `+${formatAmount(holding.absolute_gain_loss)}`
+                            : formatAmount(holding.absolute_gain_loss)}
                         </div>
                         <div className={`text-[10px] font-medium ${returnColor}`}>
                           {holding.gain_loss_percentage !== null
@@ -218,8 +212,7 @@ export const HoldingsOverview: React.FC<HoldingsOverviewProps> = ({
                         </div>
                       </td>
 
-                      {/* Price Freshness Badge */}
-                      <td className="py-3 px-2 text-center">
+                      <td className="py-2.5 px-2 text-center">
                         <PriceFreshnessBadge
                           status={holding.price_freshness}
                           effectiveAt={holding.price_effective_at}
@@ -228,14 +221,13 @@ export const HoldingsOverview: React.FC<HoldingsOverviewProps> = ({
                         />
                       </td>
 
-                      {/* Link to detail */}
-                      <td className="py-3 pl-2 text-right">
+                      <td className="py-2.5 pl-2 text-right">
                         <Link
                           to={`/investments/${holding.id}`}
-                          className="inline-flex items-center gap-1 text-[11px] font-semibold text-theme-primary hover:underline"
+                          className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--color-brand-primary)] hover:underline"
                         >
                           <span>Details</span>
-                          <ExternalLink className="h-3 w-3" />
+                          <ExternalLink className="h-3 w-3" aria-hidden="true" />
                         </Link>
                       </td>
                     </tr>
@@ -246,28 +238,28 @@ export const HoldingsOverview: React.FC<HoldingsOverviewProps> = ({
           </div>
 
           {/* Mobile Card View */}
-          <div className="lg:hidden space-y-3">
+          <div className="lg:hidden space-y-2.5">
             {holdingsData.results.map((holding) => {
               const absGain = parseFloat(holding.absolute_gain_loss);
               const isPos = absGain > 0;
               const isNeg = absGain < 0;
               const returnColor = isPos
-                ? 'text-emerald-400'
+                ? 'text-[var(--color-positive-text)]'
                 : isNeg
-                ? 'text-rose-400'
-                : 'text-theme-text-muted';
+                  ? 'text-[var(--color-negative-text)]'
+                  : 'text-[var(--color-text-muted)]';
 
               return (
                 <div
                   key={holding.id}
-                  className="rounded-xl border border-theme-border/60 bg-theme-bg/60 p-4 space-y-2.5"
+                  className="rounded-xl border border-[var(--color-border-subtle)] bg-[var(--color-bg-subtle)] p-3.5 space-y-2 min-w-0"
                 >
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <div className="font-semibold text-theme-text text-sm">
+                  <div className="flex items-start justify-between gap-2 min-w-0">
+                    <div className="min-w-0">
+                      <div className="font-semibold text-[var(--color-text-primary)] text-sm truncate">
                         {holding.display_name}
                       </div>
-                      <div className="text-[10px] text-theme-text-muted mt-0.5">
+                      <div className="text-[10px] text-[var(--color-text-muted)] mt-0.5 truncate">
                         {holding.portfolio_name} • {holding.category.replace('_', ' ')}
                       </div>
                     </div>
@@ -279,36 +271,39 @@ export const HoldingsOverview: React.FC<HoldingsOverviewProps> = ({
                     />
                   </div>
 
-                  <div className="grid grid-cols-2 gap-2 text-xs pt-2 border-t border-theme-border/40">
-                    <div>
-                      <span className="text-[10px] text-theme-text-muted block uppercase">Invested</span>
-                      <span className="font-medium text-theme-text-muted">
+                  <div className="grid grid-cols-2 gap-2 text-xs pt-2 border-t border-[var(--color-border-subtle)]">
+                    <div className="min-w-0">
+                      <span className="text-[10px] text-[var(--color-text-muted)] block uppercase">
+                        Invested
+                      </span>
+                      <span className="font-medium text-[var(--color-text-secondary)] tabular-nums">
                         {holding.currency} {formatAmount(holding.invested_capital)}
                       </span>
                     </div>
-                    <div className="text-right">
-                      <span className="text-[10px] text-theme-text-muted block uppercase">Current Value</span>
-                      <span className="font-bold text-theme-text">
+                    <div className="text-right min-w-0">
+                      <span className="text-[10px] text-[var(--color-text-muted)] block uppercase">
+                        Current Value
+                      </span>
+                      <span className="font-bold text-[var(--color-text-primary)] tabular-nums">
                         {holding.currency} {formatAmount(holding.current_value)}
                       </span>
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-between pt-2 border-t border-theme-border/40 text-xs">
-                    <span className="text-[11px] text-theme-text-muted">Unrealized Return:</span>
-                    <span className={`font-bold ${returnColor}`}>
-                      {isPos ? `+${formatAmount(holding.absolute_gain_loss)}` : formatAmount(holding.absolute_gain_loss)}
-                      {holding.gain_loss_percentage && ` (${isPos ? '+' : ''}${parseFloat(holding.gain_loss_percentage).toFixed(2)}%)`}
+                  <div className="flex items-center justify-between pt-2 border-t border-[var(--color-border-subtle)] text-xs gap-2">
+                    <span className={`font-semibold tabular-nums ${returnColor}`}>
+                      {isPos
+                        ? `+${formatAmount(holding.absolute_gain_loss)}`
+                        : formatAmount(holding.absolute_gain_loss)}
+                      {holding.gain_loss_percentage &&
+                        ` (${isPos ? '+' : ''}${parseFloat(holding.gain_loss_percentage).toFixed(2)}%)`}
                     </span>
-                  </div>
-
-                  <div className="pt-1 text-right">
                     <Link
                       to={`/investments/${holding.id}`}
-                      className="text-xs font-semibold text-theme-primary inline-flex items-center gap-1 hover:underline"
+                      className="text-xs font-semibold text-[var(--color-brand-primary)] inline-flex items-center gap-1 hover:underline shrink-0"
                     >
-                      <span>View Investment</span>
-                      <ExternalLink className="h-3 w-3" />
+                      <span>View</span>
+                      <ExternalLink className="h-3 w-3" aria-hidden="true" />
                     </Link>
                   </div>
                 </div>
@@ -316,11 +311,11 @@ export const HoldingsOverview: React.FC<HoldingsOverviewProps> = ({
             })}
           </div>
 
-          {/* Pagination Controls */}
           {totalPages > 1 && (
-            <div className="flex items-center justify-between pt-4 mt-2 border-t border-theme-border/40 text-xs text-theme-text-muted">
+            <div className={styles.footnoteBar}>
               <span>
-                Showing {page * limit + 1}–{Math.min((page + 1) * limit, holdingsData.count)} of {holdingsData.count} holdings
+                Showing {page * limit + 1}–{Math.min((page + 1) * limit, holdingsData.count)} of{' '}
+                {holdingsData.count} holdings
               </span>
 
               <div className="flex items-center gap-1.5">
@@ -328,26 +323,28 @@ export const HoldingsOverview: React.FC<HoldingsOverviewProps> = ({
                   type="button"
                   disabled={page === 0}
                   onClick={() => setPage((p) => Math.max(0, p - 1))}
-                  className="p-1.5 rounded-lg border border-theme-border bg-theme-surface text-theme-text disabled:opacity-40 disabled:cursor-not-allowed hover:bg-theme-hover"
+                  aria-label="Previous holdings page"
+                  className="p-1.5 rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-surface-base)] text-[var(--color-text-primary)] disabled:opacity-40 disabled:cursor-not-allowed hover:bg-[var(--color-surface-hover)]"
                 >
-                  <ChevronLeft className="h-3.5 w-3.5" />
+                  <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
                 </button>
-                <span className="font-semibold px-2">
+                <span className="font-semibold px-1.5">
                   Page {page + 1} of {totalPages}
                 </span>
                 <button
                   type="button"
                   disabled={page >= totalPages - 1}
                   onClick={() => setPage((p) => p + 1)}
-                  className="p-1.5 rounded-lg border border-theme-border bg-theme-surface text-theme-text disabled:opacity-40 disabled:cursor-not-allowed hover:bg-theme-hover"
+                  aria-label="Next holdings page"
+                  className="p-1.5 rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-surface-base)] text-[var(--color-text-primary)] disabled:opacity-40 disabled:cursor-not-allowed hover:bg-[var(--color-surface-hover)]"
                 >
-                  <ChevronRight className="h-3.5 w-3.5" />
+                  <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
                 </button>
               </div>
             </div>
           )}
         </div>
       )}
-    </div>
+    </section>
   );
 };

@@ -17,18 +17,25 @@ export const NotificationBell: React.FC = () => {
   const markReadMutation = useMarkNotificationRead();
   const markAllReadMutation = useMarkAllNotificationsRead();
 
-  // Close dropdown on outside click
+  // Close dropdown on outside click or Escape key
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
       if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
         setIsOpen(false);
       }
     };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setIsOpen(false);
+      }
+    };
     if (isOpen) {
       document.addEventListener('mousedown', handleClickOutside);
+      window.addEventListener('keydown', handleKeyDown);
     }
     return () => {
       document.removeEventListener('mousedown', handleClickOutside);
+      window.removeEventListener('keydown', handleKeyDown);
     };
   }, [isOpen]);
 
@@ -65,6 +72,8 @@ export const NotificationBell: React.FC = () => {
         onClick={() => setIsOpen(!isOpen)}
         className="relative p-2 rounded-lg text-theme-text-muted hover:text-theme-text hover:bg-theme-hover transition-colors"
         aria-label="Open notifications"
+        aria-expanded={isOpen}
+        aria-haspopup="menu"
         title="Notifications"
       >
         <Bell className="h-5 w-5" />
@@ -76,7 +85,10 @@ export const NotificationBell: React.FC = () => {
       </button>
 
       {isOpen && (
-        <div className="absolute right-0 mt-2 w-80 sm:w-96 rounded-2xl border border-theme-border bg-theme-surface shadow-2xl z-50 overflow-hidden flex flex-col">
+        <div
+          role="menu"
+          className="absolute right-0 mt-2 w-[min(calc(100vw-2rem),22rem)] rounded-xl border border-theme-border bg-theme-surface shadow-[var(--shadow-dropdown)] z-50 overflow-hidden flex flex-col"
+        >
           {/* Header */}
           <div className="flex items-center justify-between px-4 py-3 border-b border-theme-border bg-theme-card/50">
             <div className="flex items-center gap-2">

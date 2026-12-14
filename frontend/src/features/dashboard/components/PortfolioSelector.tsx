@@ -1,5 +1,5 @@
 import React from 'react';
-import { Briefcase, Layers } from 'lucide-react';
+import { ChevronDown } from 'lucide-react';
 import { usePortfolios } from '@/features/portfolios/hooks/usePortfolios';
 
 interface PortfolioSelectorProps {
@@ -20,13 +20,15 @@ export const PortfolioSelector: React.FC<PortfolioSelectorProps> = ({
   }
 
   return (
-    <div className={`flex items-center gap-2 flex-wrap ${className}`}>
-      <label htmlFor="portfolio-scope-select" className="text-xs font-semibold text-theme-text-muted flex items-center gap-1.5 uppercase tracking-wider">
-        <Briefcase className="h-3.5 w-3.5 text-theme-primary" />
-        <span>Portfolio Scope:</span>
+    <div className={`inline-flex items-center gap-2 min-w-0 ${className}`.trim()}>
+      <label
+        htmlFor="portfolio-scope-select"
+        className="text-[11px] font-medium text-[var(--color-text-muted)] shrink-0"
+      >
+        Scope
       </label>
 
-      <div className="relative inline-block">
+      <div className="relative inline-block min-w-0">
         <select
           id="portfolio-scope-select"
           value={selectedPortfolioId || 'all'}
@@ -34,19 +36,17 @@ export const PortfolioSelector: React.FC<PortfolioSelectorProps> = ({
             const val = e.target.value;
             onSelectPortfolio(val === 'all' ? undefined : val);
           }}
-          className="appearance-none rounded-xl border border-theme-border bg-theme-surface py-1.5 pl-3 pr-8 text-xs font-semibold text-theme-text shadow-sm focus:border-theme-primary focus:outline-none focus:ring-1 focus:ring-theme-primary transition-all cursor-pointer hover:bg-theme-hover"
+          className="appearance-none rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-surface-card)] py-1 pl-2.5 pr-7 text-xs font-medium text-[var(--color-text-primary)] focus:border-[var(--color-brand-primary)] focus:outline-none focus:ring-1 focus:ring-[var(--color-focus-ring)] transition-colors cursor-pointer hover:bg-[var(--color-surface-hover)] max-w-full"
         >
-          <option value="all">
-            All Portfolios (Combined View)
-          </option>
+          <option value="all">All Portfolios</option>
           {portfolios.map((p) => (
             <option key={p.id} value={p.id}>
               {p.name} ({p.base_currency})
             </option>
           ))}
         </select>
-        <span className="pointer-events-none absolute inset-y-0 right-0 flex items-center pr-2.5 text-theme-text-muted">
-          <Layers className="h-3 w-3" />
+        <span className="pointer-events-none absolute inset-y-0 right-0 flex items-center pr-2 text-[var(--color-text-muted)]">
+          <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
         </span>
       </div>
     </div>
