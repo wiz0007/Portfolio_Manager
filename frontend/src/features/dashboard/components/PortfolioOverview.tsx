@@ -1,15 +1,7 @@
 import React from 'react';
-import {
-  TrendingUp,
-  TrendingDown,
-  DollarSign,
-  Briefcase,
-  Layers,
-  Activity,
-  AlertCircle,
-  HelpCircle,
-} from 'lucide-react';
+import { AlertCircle, HelpCircle } from 'lucide-react';
 import { DashboardOverview } from '../types/dashboard';
+import styles from './DashboardSection.module.css';
 
 interface PortfolioOverviewProps {
   overview?: DashboardOverview;
@@ -22,9 +14,9 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
 }) => {
   if (isLoading || !overview) {
     return (
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 animate-pulse">
+      <div className={styles.kpiGrid}>
         {[1, 2, 3, 4].map((i) => (
-          <div key={i} className="h-28 rounded-2xl bg-theme-surface/50 border border-theme-border/60 p-5" />
+          <div key={i} className={`${styles.kpiCard} h-24 animate-pulse`} />
         ))}
       </div>
     );
@@ -33,11 +25,12 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
   const summary = overview.summary;
   const currency = summary?.currency || 'INR';
 
-  // Format currency numbers
   const formatCurrency = (val?: string | number) => {
     if (val === undefined || val === null) return '0.00';
     const num = typeof val === 'string' ? parseFloat(val) : val;
-    return isNaN(num) ? '0.00' : num.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    return isNaN(num)
+      ? '0.00'
+      : num.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   };
 
   const totalCurrent = summary?.total_current_value || '0.00';
@@ -48,134 +41,100 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
   const isPositive = parseFloat(absGainLoss) > 0;
   const isNegative = parseFloat(absGainLoss) < 0;
 
-  // Trend color classes
-  const trendColor = isPositive
-    ? 'text-emerald-400'
+  const valueColorClass = isPositive
+    ? styles.kpiValuePositive
     : isNegative
-    ? 'text-rose-400'
-    : 'text-theme-text-muted';
+      ? styles.kpiValueNegative
+      : '';
 
-  const trendBg = isPositive
-    ? 'bg-emerald-500/10 border-emerald-500/20'
+  const trendBadgeClass = isPositive
+    ? styles.kpiTrendPositive
     : isNegative
-    ? 'bg-rose-500/10 border-rose-500/20'
-    : 'bg-theme-bg border-theme-border';
+      ? styles.kpiTrendNegative
+      : styles.kpiTrendNeutral;
 
   const hasMultipleCurrencies =
     overview.totals_by_currency && Object.keys(overview.totals_by_currency).length > 1;
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       {hasMultipleCurrencies && (
-        <div className="flex items-center gap-2 p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-300">
-          <AlertCircle className="h-4 w-4 shrink-0 text-amber-400" />
+        <div className={styles.warningAlert}>
+          <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
           <span>
-            <strong>Multi-Currency Portfolio:</strong> You have assets held across multiple currencies ({Object.keys(overview.totals_by_currency!).join(', ')}). Totals below show the primary currency ({currency}). Consolidated cross-currency totals require explicit FX conversion.
+            <strong>Multi-Currency Portfolio:</strong> Assets span{' '}
+            {Object.keys(overview.totals_by_currency!).join(', ')}. Summary displays{' '}
+            {currency}; see currency breakdown below.
           </span>
         </div>
       )}
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {/* Metric 1: Total Portfolio Value */}
-        <div className="rounded-2xl border border-theme-border bg-theme-surface p-5 shadow-sm hover:border-theme-border/80 transition-all">
-          <div className="flex items-center justify-between text-xs font-semibold text-theme-text-muted mb-2">
-            <span className="uppercase tracking-wider">Total Current Value</span>
-            <div className="p-2 rounded-xl bg-theme-primary/10 text-theme-primary">
-              <DollarSign className="h-4 w-4" />
-            </div>
+      {/* 1 Primary KPI (Total Current Value), 2 Secondary KPIs (Invested, Gain/Loss), 1 Tertiary (Data Reliability) */}
+      <div className={styles.kpiGrid}>
+        <div className={`${styles.kpiCard} ${styles.kpiCardPrimary}`}>
+          <div className={styles.kpiLabel}>Total Current Value</div>
+          <div className={styles.kpiValueRow}>
+            <span className={styles.kpiCurrency}>{currency}</span>
+            <span className={styles.kpiValuePrimary}>{formatCurrency(totalCurrent)}</span>
           </div>
-          <div className="flex items-baseline gap-1.5">
-            <span className="text-xs font-bold text-theme-text-muted">{currency}</span>
-            <span className="text-2xl font-bold tracking-tight text-theme-text">
-              {formatCurrency(totalCurrent)}
-            </span>
+          <div className={styles.kpiFooter}>
+            <span>{overview.active_investment_count ?? 0} active holdings</span>
           </div>
-          <div className="mt-2 text-[11px] text-theme-text-muted flex items-center justify-between">
-            <span>Authoritative valuation</span>
-            <span className="font-medium text-theme-text">
-              {overview.active_investment_count ?? 0} active holdings
+        </div>
+
+        <div className={styles.kpiCard}>
+          <div className={styles.kpiLabel}>Invested Capital</div>
+          <div className={styles.kpiValueRow}>
+            <span className={styles.kpiCurrency}>{currency}</span>
+            <span className={styles.kpiValue}>{formatCurrency(totalInvested)}</span>
+          </div>
+          <div className={styles.kpiFooter}>
+            <span>
+              {overview.portfolio_count}{' '}
+              {overview.portfolio_count === 1 ? 'portfolio' : 'portfolios'}
             </span>
           </div>
         </div>
 
-        {/* Metric 2: Invested Capital */}
-        <div className="rounded-2xl border border-theme-border bg-theme-surface p-5 shadow-sm hover:border-theme-border/80 transition-all">
-          <div className="flex items-center justify-between text-xs font-semibold text-theme-text-muted mb-2">
-            <span className="uppercase tracking-wider">Invested Capital</span>
-            <div className="p-2 rounded-xl bg-theme-bg text-theme-text-muted">
-              <Briefcase className="h-4 w-4" />
-            </div>
-          </div>
-          <div className="flex items-baseline gap-1.5">
-            <span className="text-xs font-bold text-theme-text-muted">{currency}</span>
-            <span className="text-2xl font-bold tracking-tight text-theme-text">
-              {formatCurrency(totalInvested)}
-            </span>
-          </div>
-          <div className="mt-2 text-[11px] text-theme-text-muted flex items-center justify-between">
-            <span>Total cost basis</span>
-            <span className="font-medium text-theme-text">
-              {overview.portfolio_count} {overview.portfolio_count === 1 ? 'portfolio' : 'portfolios'}
-            </span>
-          </div>
-        </div>
-
-        {/* Metric 3: Total Gain/Loss */}
-        <div className="rounded-2xl border border-theme-border bg-theme-surface p-5 shadow-sm hover:border-theme-border/80 transition-all">
-          <div className="flex items-center justify-between text-xs font-semibold text-theme-text-muted mb-2">
-            <span className="uppercase tracking-wider">Unrealized Gain / Loss</span>
-            <div className={`p-2 rounded-xl ${trendBg} ${trendColor}`}>
-              {isPositive ? (
-                <TrendingUp className="h-4 w-4" />
-              ) : isNegative ? (
-                <TrendingDown className="h-4 w-4" />
-              ) : (
-                <Activity className="h-4 w-4" />
-              )}
-            </div>
-          </div>
-          <div className="flex items-baseline gap-1.5">
-            <span className="text-xs font-bold text-theme-text-muted">{currency}</span>
-            <span className={`text-2xl font-bold tracking-tight ${trendColor}`}>
+        <div className={styles.kpiCard}>
+          <div className={styles.kpiLabel}>Unrealized Gain / Loss</div>
+          <div className={styles.kpiValueRow}>
+            <span className={styles.kpiCurrency}>{currency}</span>
+            <span className={`${styles.kpiValue} ${valueColorClass}`.trim()}>
               {isPositive ? `+${formatCurrency(absGainLoss)}` : formatCurrency(absGainLoss)}
             </span>
           </div>
-          <div className="mt-2 flex items-center gap-1.5 text-xs font-semibold">
+          <div className={styles.kpiFooter}>
             {glPct !== null && glPct !== undefined ? (
-              <span className={`inline-flex items-center px-2 py-0.5 rounded-full border text-[11px] ${trendBg} ${trendColor}`}>
+              <span className={`${styles.kpiTrendBadge} ${trendBadgeClass}`}>
                 {isPositive ? `+${parseFloat(glPct).toFixed(2)}%` : `${parseFloat(glPct).toFixed(2)}%`}
               </span>
             ) : (
-              <span className="text-theme-text-muted text-[11px] flex items-center gap-1">
-                <HelpCircle className="h-3 w-3" /> N/A (Zero invested capital)
+              <span className="inline-flex items-center gap-1">
+                <HelpCircle className="h-3 w-3" aria-hidden="true" />
+                <span>N/A (Zero invested capital)</span>
               </span>
             )}
-            <span className="text-[11px] text-theme-text-muted">return</span>
           </div>
         </div>
 
-        {/* Metric 4: Valuation Completeness */}
-        <div className="rounded-2xl border border-theme-border bg-theme-surface p-5 shadow-sm hover:border-theme-border/80 transition-all">
-          <div className="flex items-center justify-between text-xs font-semibold text-theme-text-muted mb-2">
-            <span className="uppercase tracking-wider">Data Reliability</span>
-            <div className="p-2 rounded-xl bg-theme-bg text-theme-text-muted">
-              <Layers className="h-4 w-4" />
-            </div>
-          </div>
-          <div className="flex items-baseline gap-1.5">
-            <span className="text-2xl font-bold tracking-tight text-theme-text">
+        <div className={`${styles.kpiCard} ${styles.kpiCardTertiary}`}>
+          <div className={styles.kpiLabel}>Data Reliability</div>
+          <div className={styles.kpiValueRow}>
+            <span className={styles.kpiValue}>
               {overview.data_completeness?.completeness_percentage !== undefined
                 ? `${overview.data_completeness.completeness_percentage}%`
                 : '100%'}
             </span>
-            <span className="text-xs text-theme-text-muted">coverage</span>
+            <span className={styles.kpiCurrency}>coverage</span>
           </div>
-          <div className="mt-2 text-[11px] text-theme-text-muted flex items-center justify-between">
+          <div className={styles.kpiFooter}>
             <span>
-              {overview.data_completeness?.valued_holdings ?? 0} of {overview.data_completeness?.total_active_holdings ?? 0} valued
+              {overview.data_completeness?.valued_holdings ?? 0} of{' '}
+              {overview.data_completeness?.total_active_holdings ?? 0} valued
             </span>
             {(overview.data_completeness?.unvalued_holdings ?? 0) > 0 && (
-              <span className="text-amber-400 font-semibold">
+              <span className={styles.diagCountWarn}>
                 {overview.data_completeness?.unvalued_holdings} unvalued
               </span>
             )}
@@ -184,43 +143,49 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
       </div>
 
       {hasMultipleCurrencies && overview.totals_by_currency && (
-        <div className="space-y-2 mt-4 pt-2 border-t border-theme-border/60">
-          <div className="text-xs font-semibold text-theme-text-muted uppercase tracking-wider">
-            Currency Breakdown
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+        <div className="space-y-2 pt-1">
+          <div className={styles.kpiLabel}>Currency Breakdown</div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
             {Object.entries(overview.totals_by_currency).map(([currKey, currSummary]) => {
               const cGainLoss = currSummary.absolute_gain_loss || '0.00';
               const cIsPos = parseFloat(cGainLoss) > 0;
               const cIsNeg = parseFloat(cGainLoss) < 0;
-              const cColor = cIsPos ? 'text-emerald-400' : cIsNeg ? 'text-rose-400' : 'text-theme-text-muted';
+              const cColor = cIsPos
+                ? styles.kpiValuePositive
+                : cIsNeg
+                  ? styles.kpiValueNegative
+                  : '';
               return (
-                <div key={currKey} className="p-3.5 rounded-xl border border-theme-border bg-theme-surface/70 space-y-2">
+                <div key={currKey} className={`${styles.kpiCard} ${styles.kpiCardTertiary}`}>
                   <div className="flex items-center justify-between">
-                    <span className="font-bold text-sm text-theme-text">{currKey}</span>
-                    <span className="text-xs text-theme-text-muted">
-                      {currSummary.total_investment_count} {currSummary.total_investment_count === 1 ? 'asset' : 'assets'}
+                    <span className="font-semibold text-xs text-[var(--color-text-primary)]">
+                      {currKey}
+                    </span>
+                    <span className="text-[11px] text-[var(--color-text-muted)]">
+                      {currSummary.total_investment_count}{' '}
+                      {currSummary.total_investment_count === 1 ? 'asset' : 'assets'}
                     </span>
                   </div>
                   <div className="flex items-baseline justify-between text-xs">
-                    <span className="text-theme-text-muted">Value:</span>
-                    <span className="font-semibold text-theme-text">
+                    <span className="text-[var(--color-text-muted)]">Value</span>
+                    <span className="font-semibold text-[var(--color-text-primary)]">
                       {currKey} {formatCurrency(currSummary.total_current_value)}
                     </span>
                   </div>
                   <div className="flex items-baseline justify-between text-xs">
-                    <span className="text-theme-text-muted">Invested:</span>
-                    <span className="text-theme-text-muted">
+                    <span className="text-[var(--color-text-muted)]">Invested</span>
+                    <span className="text-[var(--color-text-secondary)]">
                       {currKey} {formatCurrency(currSummary.total_invested_capital)}
                     </span>
                   </div>
-                  <div className="flex items-baseline justify-between text-xs pt-1 border-t border-theme-border/40">
-                    <span className="text-theme-text-muted">Gain/Loss:</span>
-                    <span className={`font-semibold ${cColor}`}>
+                  <div className="flex items-baseline justify-between text-xs pt-1 border-t border-[var(--color-border-subtle)]">
+                    <span className="text-[var(--color-text-muted)]">Gain/Loss</span>
+                    <span className={`font-semibold ${cColor}`.trim()}>
                       {cIsPos ? `+${formatCurrency(cGainLoss)}` : formatCurrency(cGainLoss)}
                       {currSummary.gain_loss_percentage && (
                         <span className="ml-1 text-[11px]">
-                          ({cIsPos ? '+' : ''}{parseFloat(currSummary.gain_loss_percentage).toFixed(2)}%)
+                          ({cIsPos ? '+' : ''}
+                          {parseFloat(currSummary.gain_loss_percentage).toFixed(2)}%)
                         </span>
                       )}
                     </span>

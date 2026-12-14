@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { PieChart, Layers, Briefcase, Info, AlertTriangle } from 'lucide-react';
 import { useDashboardAllocation } from '../hooks/useDashboard';
+import styles from './DashboardSection.module.css';
 
 interface AssetAllocationChartProps {
   portfolioId?: string;
@@ -9,16 +10,17 @@ interface AssetAllocationChartProps {
 }
 
 const CATEGORY_COLORS: Record<string, string> = {
-  equity: '#6366f1', // Indigo
-  mutual_funds: '#3b82f6', // Blue
-  fixed_income: '#10b981', // Emerald
-  cash: '#14b8a6', // Teal
-  gold: '#f59e0b', // Amber
-  real_estate: '#8b5cf6', // Violet
-  crypto: '#ec4899', // Pink
+  equity: '#6366f1',
+  mutual_funds: '#3b82f6',
+  fixed_income: '#10b981',
+  cash: '#14b8a6',
+  gold: '#f59e0b',
+  real_estate: '#8b5cf6',
+  crypto: '#ec4899',
 };
 
-const DEFAULT_COLOR = '#94a3b8'; // Slate
+const PORTFOLIO_PALETTE = ['#6366f1', '#10b981', '#f59e0b', '#ec4899', '#3b82f6', '#8b5cf6'];
+const DEFAULT_COLOR = '#94a3b8';
 
 export const AssetAllocationChart: React.FC<AssetAllocationChartProps> = ({
   portfolioId,
@@ -30,19 +32,19 @@ export const AssetAllocationChart: React.FC<AssetAllocationChartProps> = ({
 
   if (isLoading) {
     return (
-      <div className={`rounded-2xl border border-theme-border bg-theme-surface p-5 h-80 flex items-center justify-center animate-pulse ${className}`}>
-        <span className="text-xs text-theme-text-muted">Loading asset allocation...</span>
+      <div className={`${styles.panel} ${styles.stateCompact} animate-pulse ${className}`.trim()}>
+        <span className={styles.stateDesc}>Loading asset allocation...</span>
       </div>
     );
   }
 
   if (isError || !allocation) {
     return (
-      <div className={`rounded-2xl border border-theme-border bg-theme-surface p-5 h-80 flex flex-col items-center justify-center text-center ${className}`}>
-        <AlertTriangle className="h-6 w-6 text-amber-400 mb-2" />
-        <span className="text-sm font-semibold text-theme-text">Allocation Data Unavailable</span>
-        <span className="text-xs text-theme-text-muted mt-1 max-w-xs">
-          Unable to calculate current asset allocation. Please verify investment valuations.
+      <div className={`${styles.panel} ${styles.stateCompact} ${className}`.trim()}>
+        <AlertTriangle className="h-5 w-5 text-[var(--color-warning-text)]" aria-hidden="true" />
+        <span className={styles.stateTitle}>Allocation Data Unavailable</span>
+        <span className={styles.stateDesc}>
+          Verify investment valuations to compute distribution.
         </span>
       </div>
     );
@@ -56,78 +58,60 @@ export const AssetAllocationChart: React.FC<AssetAllocationChartProps> = ({
   const denominator = parseFloat(allocation.denominator_value || '0');
 
   return (
-    <div className={`rounded-2xl border border-theme-border bg-theme-surface p-5 shadow-sm ${className}`}>
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-theme-border/60">
-        <div>
-          <h2 className="text-sm font-bold tracking-tight text-theme-text flex items-center gap-1.5">
-            <PieChart className="h-4 w-4 text-theme-primary" />
+    <section className={`${styles.panel} ${className}`.trim()}>
+      <div className={styles.panelHeader}>
+        <div className={styles.panelHeadingGroup}>
+          <h2 className={styles.panelTitle}>
+            <PieChart className={styles.panelTitleIcon} aria-hidden="true" />
             <span>Asset Allocation</span>
           </h2>
-          <p className="text-xs text-theme-text-muted mt-0.5">
-            Distribution by eligible valuation ({allocation.currency})
-          </p>
         </div>
 
-        {/* View mode toggle */}
-        <div className="flex items-center gap-1 bg-theme-bg p-1 rounded-xl border border-theme-border self-start sm:self-auto">
+        <div className={styles.segmentedGroup} role="group" aria-label="Allocation breakdown mode">
           <button
             type="button"
             onClick={() => setViewMode('asset_class')}
-            className={`px-3 py-1 text-xs font-semibold rounded-lg transition-all flex items-center gap-1.5 ${
-              viewMode === 'asset_class'
-                ? 'bg-theme-primary text-theme-text-inverse shadow-sm'
-                : 'text-theme-text-muted hover:text-theme-text hover:bg-theme-hover'
-            }`}
+            className={`${styles.segmentedBtn} ${
+              viewMode === 'asset_class' ? styles.segmentedBtnActive : ''
+            }`.trim()}
           >
-            <Layers className="h-3 w-3" />
+            <Layers className="h-3 w-3" aria-hidden="true" />
             <span>Asset Class</span>
           </button>
           <button
             type="button"
             onClick={() => setViewMode('portfolio')}
-            className={`px-3 py-1 text-xs font-semibold rounded-lg transition-all flex items-center gap-1.5 ${
-              viewMode === 'portfolio'
-                ? 'bg-theme-primary text-theme-text-inverse shadow-sm'
-                : 'text-theme-text-muted hover:text-theme-text hover:bg-theme-hover'
-            }`}
+            className={`${styles.segmentedBtn} ${
+              viewMode === 'portfolio' ? styles.segmentedBtnActive : ''
+            }`.trim()}
           >
-            <Briefcase className="h-3 w-3" />
+            <Briefcase className="h-3 w-3" aria-hidden="true" />
             <span>Portfolio</span>
           </button>
         </div>
       </div>
 
-      {/* Main Content */}
       {items.length === 0 || denominator <= 0 ? (
-        <div className="py-12 flex flex-col items-center justify-center text-center">
-          <PieChart className="h-8 w-8 text-theme-text-muted/50 mb-2" />
-          <span className="text-xs font-medium text-theme-text-muted">
-            No valued holdings to display in this scope.
-          </span>
+        <div className={styles.stateCompact}>
+          <PieChart className="h-6 w-6 text-[var(--color-text-muted)] opacity-50" aria-hidden="true" />
+          <span className={styles.stateDesc}>No valued holdings to display in this scope.</span>
           {allocation.unvalued_count > 0 && (
-            <span className="text-[11px] text-amber-400 mt-1">
+            <span className="text-[11px] text-[var(--color-warning-text)]">
               ({allocation.unvalued_count} holdings currently unvalued)
             </span>
           )}
         </div>
       ) : (
-        <div className="mt-4 space-y-4">
-          {/* Visual Distribution Bar */}
-          <div className="h-3.5 w-full rounded-full bg-theme-bg overflow-hidden flex shadow-inner">
+        <div className="mt-3 space-y-3">
+          {/* Primary Focus: Segmented Visual Distribution Bar */}
+          <div className="h-2.5 w-full rounded-full bg-[var(--color-bg-subtle)] overflow-hidden flex">
             {items.map((item, idx) => {
               const pct = parseFloat(item.percentage);
+              const itemName = 'display_name' in item ? item.display_name : item.portfolio_name;
               const color =
-                viewMode === 'asset_class'
-                  ? CATEGORY_COLORS[(item as any).category] || DEFAULT_COLOR
-                  : [
-                      '#6366f1',
-                      '#10b981',
-                      '#f59e0b',
-                      '#ec4899',
-                      '#3b82f6',
-                      '#8b5cf6',
-                    ][idx % 6];
+                viewMode === 'asset_class' && 'category' in item
+                  ? CATEGORY_COLORS[item.category] || DEFAULT_COLOR
+                  : PORTFOLIO_PALETTE[idx % PORTFOLIO_PALETTE.length];
 
               if (pct <= 0) return null;
 
@@ -135,55 +119,46 @@ export const AssetAllocationChart: React.FC<AssetAllocationChartProps> = ({
                 <div
                   key={idx}
                   style={{ width: `${pct}%`, backgroundColor: color }}
-                  className="h-full transition-all duration-300 first:rounded-l-full last:rounded-r-full"
-                  title={`${(item as any).display_name || (item as any).portfolio_name}: ${pct}%`}
+                  className="h-full transition-all duration-200 first:rounded-l-full last:rounded-r-full"
+                  title={`${itemName}: ${pct}%`}
                 />
               );
             })}
           </div>
 
-          {/* Allocation Breakdown Rows */}
-          <div className="space-y-2.5 max-h-56 overflow-y-auto pr-1">
+          {/* Secondary: Compact Breakdown Rows */}
+          <div className={styles.rowScroll}>
             {items.map((item, idx) => {
-              const name = (item as any).display_name || (item as any).portfolio_name;
+              const name = 'display_name' in item ? item.display_name : item.portfolio_name;
               const val = parseFloat(item.total_value).toLocaleString('en-US', {
                 minimumFractionDigits: 2,
                 maximumFractionDigits: 2,
               });
               const pct = item.percentage;
               const color =
-                viewMode === 'asset_class'
-                  ? CATEGORY_COLORS[(item as any).category] || DEFAULT_COLOR
-                  : [
-                      '#6366f1',
-                      '#10b981',
-                      '#f59e0b',
-                      '#ec4899',
-                      '#3b82f6',
-                      '#8b5cf6',
-                    ][idx % 6];
+                viewMode === 'asset_class' && 'category' in item
+                  ? CATEGORY_COLORS[item.category] || DEFAULT_COLOR
+                  : PORTFOLIO_PALETTE[idx % PORTFOLIO_PALETTE.length];
 
               return (
-                <div
-                  key={idx}
-                  className="flex items-center justify-between text-xs py-1.5 px-2 rounded-lg hover:bg-theme-hover/60 transition-colors"
-                >
+                <div key={idx} className={styles.rowItem}>
                   <div className="flex items-center gap-2 min-w-0">
                     <span
                       className="h-2.5 w-2.5 rounded-full shrink-0"
                       style={{ backgroundColor: color }}
+                      aria-hidden="true"
                     />
-                    <span className="font-medium text-theme-text truncate">{name}</span>
-                    <span className="text-[10px] text-theme-text-muted">
+                    <span className={styles.rowPrimary}>{name}</span>
+                    <span className="text-[10px] text-[var(--color-text-muted)] shrink-0">
                       ({item.count} {item.count === 1 ? 'asset' : 'assets'})
                     </span>
                   </div>
 
-                  <div className="flex items-center gap-3 shrink-0">
-                    <span className="font-semibold text-theme-text">
+                  <div className="flex items-center gap-3 shrink-0 text-xs">
+                    <span className="font-medium text-[var(--color-text-secondary)] tabular-nums">
                       {allocation.currency} {val}
                     </span>
-                    <span className="font-bold text-theme-primary min-w-[45px] text-right">
+                    <span className="font-bold text-[var(--color-brand-primary)] min-w-[44px] text-right tabular-nums">
                       {pct}%
                     </span>
                   </div>
@@ -192,20 +167,27 @@ export const AssetAllocationChart: React.FC<AssetAllocationChartProps> = ({
             })}
           </div>
 
-          {/* Denominator & Completeness Footnote */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between text-[11px] text-theme-text-muted pt-3 border-t border-theme-border/40 gap-1.5">
-            <span className="flex items-center gap-1">
-              <Info className="h-3 w-3 shrink-0" />
-              <span>Valuation Denominator: {allocation.currency} {denominator.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+          {/* Tertiary: Denominator & Completeness Footnote */}
+          <div className={styles.footnoteBar}>
+            <span className="flex items-center gap-1 min-w-0">
+              <Info className="h-3 w-3 shrink-0" aria-hidden="true" />
+              <span className="truncate">
+                Valuation Denominator: {allocation.currency}{' '}
+                {denominator.toLocaleString('en-US', {
+                  minimumFractionDigits: 2,
+                  maximumFractionDigits: 2,
+                })}
+              </span>
             </span>
             {allocation.has_unvalued_assets && (
-              <span className="text-amber-400 font-medium">
-                * Excludes {allocation.unvalued_count} unvalued {allocation.unvalued_count === 1 ? 'holding' : 'holdings'}
+              <span className="text-[var(--color-warning-text)] font-medium">
+                * Excludes {allocation.unvalued_count} unvalued{' '}
+                {allocation.unvalued_count === 1 ? 'holding' : 'holdings'}
               </span>
             )}
           </div>
         </div>
       )}
-    </div>
+    </section>
   );
 };

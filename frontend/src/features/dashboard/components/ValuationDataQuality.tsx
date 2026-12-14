@@ -1,6 +1,7 @@
 import React from 'react';
 import { ShieldCheck, AlertTriangle, AlertCircle, Clock, CheckCircle2, HelpCircle } from 'lucide-react';
 import { useDashboardDataQuality } from '../hooks/useDashboard';
+import styles from './DashboardSection.module.css';
 
 interface ValuationDataQualityProps {
   portfolioId?: string;
@@ -15,8 +16,8 @@ export const ValuationDataQuality: React.FC<ValuationDataQualityProps> = ({
 
   if (isLoading) {
     return (
-      <div className={`rounded-2xl border border-theme-border bg-theme-surface p-5 animate-pulse ${className}`}>
-        <span className="text-xs text-theme-text-muted">Analyzing data reliability...</span>
+      <div className={`${styles.panel} ${styles.stateCompact} animate-pulse ${className}`.trim()}>
+        <span className={styles.stateDesc}>Analyzing data reliability...</span>
       </div>
     );
   }
@@ -31,22 +32,22 @@ export const ValuationDataQuality: React.FC<ValuationDataQualityProps> = ({
     switch (overall_status) {
       case 'HEALTHY':
         return (
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-            <CheckCircle2 className="h-3.5 w-3.5" />
+          <span className={`${styles.statusPill} ${styles.statusHealthy}`}>
+            <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
             <span>Reliable Valuations</span>
           </span>
         );
       case 'WARNING':
         return (
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-500/10 text-amber-400 border border-amber-500/20">
-            <Clock className="h-3.5 w-3.5" />
+          <span className={`${styles.statusPill} ${styles.statusWarn}`}>
+            <Clock className="h-3 w-3" aria-hidden="true" />
             <span>Stale Valuations Detected</span>
           </span>
         );
       case 'INCOMPLETE':
         return (
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-rose-500/10 text-rose-400 border border-rose-500/20">
-            <AlertTriangle className="h-3.5 w-3.5" />
+          <span className={`${styles.statusPill} ${styles.statusError}`}>
+            <AlertTriangle className="h-3 w-3" aria-hidden="true" />
             <span>Incomplete Pricing Data</span>
           </span>
         );
@@ -60,97 +61,79 @@ export const ValuationDataQuality: React.FC<ValuationDataQualityProps> = ({
   const unsupportedCount = categories.unsupported?.count ?? 0;
 
   return (
-    <div className={`rounded-2xl border border-theme-border bg-theme-surface p-5 shadow-sm ${className}`}>
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 border-b border-theme-border/60">
-        <div>
-          <h2 className="text-sm font-bold tracking-tight text-theme-text flex items-center gap-1.5">
-            <ShieldCheck className="h-4 w-4 text-theme-primary" />
-            <span>Data Reliability & Freshness Diagnostics</span>
+    <section className={`${styles.panel} ${className}`.trim()}>
+      <div className={styles.panelHeader}>
+        <div className={styles.panelHeadingGroup}>
+          <h2 className={styles.panelTitle}>
+            <ShieldCheck className={styles.panelTitleIcon} aria-hidden="true" />
+            <span>Data Reliability & Freshness</span>
           </h2>
-          <p className="text-xs text-theme-text-muted mt-0.5">
-            Transparency status on {total_active_holdings} active {total_active_holdings === 1 ? 'holding' : 'holdings'}
+          <p className={styles.panelMeta}>
+            Transparency status on {total_active_holdings} active{' '}
+            {total_active_holdings === 1 ? 'holding' : 'holdings'}
           </p>
         </div>
 
         <div>{getStatusBadge()}</div>
       </div>
 
-      {/* Grid of Diagnostic Metrics */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 mt-4">
-        {/* Valued */}
-        <div className="p-3 rounded-xl bg-theme-bg border border-theme-border/60">
-          <div className="flex items-center justify-between text-[11px] text-theme-text-muted mb-1">
-            <span className="font-medium">Up-to-Date</span>
-            <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
+      {/* Compact 5-cell breakdown; only non-zero issue categories receive alert accent */}
+      <div className={styles.diagGrid}>
+        <div className={styles.diagTile}>
+          <div className={styles.diagLabel}>
+            <span>Up-to-Date</span>
+            <CheckCircle2 className="h-3 w-3 text-[var(--color-positive-text)]" aria-hidden="true" />
           </div>
-          <div className="text-lg font-bold text-emerald-400">{valuedCount}</div>
-          <p className="text-[10px] text-theme-text-muted mt-1 leading-tight">
-            Latest trading session or active schedule
-          </p>
+          <div className={`${styles.diagCount} ${styles.diagCountPositive}`}>{valuedCount}</div>
         </div>
 
-        {/* Stale */}
-        <div className={`p-3 rounded-xl bg-theme-bg border ${staleCount > 0 ? 'border-amber-500/40 bg-amber-500/5' : 'border-theme-border/60'}`}>
-          <div className="flex items-center justify-between text-[11px] text-theme-text-muted mb-1">
-            <span className="font-medium">Stale Price</span>
-            <Clock className={`h-3.5 w-3.5 ${staleCount > 0 ? 'text-amber-400' : 'text-theme-text-muted'}`} />
+        <div className={`${styles.diagTile} ${staleCount > 0 ? styles.diagTileWarn : ''}`.trim()}>
+          <div className={styles.diagLabel}>
+            <span>Stale</span>
+            <Clock
+              className={`h-3 w-3 ${staleCount > 0 ? 'text-[var(--color-warning-text)]' : ''}`.trim()}
+              aria-hidden="true"
+            />
           </div>
-          <div className={`text-lg font-bold ${staleCount > 0 ? 'text-amber-400' : 'text-theme-text'}`}>
+          <div className={`${styles.diagCount} ${staleCount > 0 ? styles.diagCountWarn : ''}`.trim()}>
             {staleCount}
           </div>
-          <p className="text-[10px] text-theme-text-muted mt-1 leading-tight">
-            Older than instrument coverage window
-          </p>
         </div>
 
-        {/* Missing Price */}
-        <div className={`p-3 rounded-xl bg-theme-bg border ${missingCount > 0 ? 'border-rose-500/40 bg-rose-500/5' : 'border-theme-border/60'}`}>
-          <div className="flex items-center justify-between text-[11px] text-theme-text-muted mb-1">
-            <span className="font-medium">Missing Price</span>
-            <AlertCircle className={`h-3.5 w-3.5 ${missingCount > 0 ? 'text-rose-400' : 'text-theme-text-muted'}`} />
+        <div className={`${styles.diagTile} ${missingCount > 0 ? styles.diagTileError : ''}`.trim()}>
+          <div className={styles.diagLabel}>
+            <span>Missing</span>
+            <AlertCircle
+              className={`h-3 w-3 ${missingCount > 0 ? 'text-[var(--color-negative-text)]' : ''}`.trim()}
+              aria-hidden="true"
+            />
           </div>
-          <div className={`text-lg font-bold ${missingCount > 0 ? 'text-rose-400' : 'text-theme-text'}`}>
+          <div className={`${styles.diagCount} ${missingCount > 0 ? styles.diagCountError : ''}`.trim()}>
             {missingCount}
           </div>
-          <p className="text-[10px] text-theme-text-muted mt-1 leading-tight">
-            No published observation available
-          </p>
         </div>
 
-        {/* Awaiting Verification */}
-        <div className={`p-3 rounded-xl bg-theme-bg border ${awaitingCount > 0 ? 'border-indigo-500/40 bg-indigo-500/5' : 'border-theme-border/60'}`}>
-          <div className="flex items-center justify-between text-[11px] text-theme-text-muted mb-1">
-            <span className="font-medium">Awaiting Review</span>
-            <HelpCircle className={`h-3.5 w-3.5 ${awaitingCount > 0 ? 'text-indigo-400' : 'text-theme-text-muted'}`} />
+        <div className={`${styles.diagTile} ${awaitingCount > 0 ? styles.diagTileInfo : ''}`.trim()}>
+          <div className={styles.diagLabel}>
+            <span>Awaiting</span>
+            <HelpCircle
+              className={`h-3 w-3 ${awaitingCount > 0 ? 'text-[var(--color-info-text)]' : ''}`.trim()}
+              aria-hidden="true"
+            />
           </div>
-          <div className={`text-lg font-bold ${awaitingCount > 0 ? 'text-indigo-400' : 'text-theme-text'}`}>
+          <div className={`${styles.diagCount} ${awaitingCount > 0 ? styles.diagCountInfo : ''}`.trim()}>
             {awaitingCount}
           </div>
-          <p className="text-[10px] text-theme-text-muted mt-1 leading-tight">
-            Pending operator verification
-          </p>
         </div>
 
-        {/* Unsupported */}
-        <div className="p-3 rounded-xl bg-theme-bg border border-theme-border/60">
-          <div className="flex items-center justify-between text-[11px] text-theme-text-muted mb-1">
-            <span className="font-medium">Manual/Appraisal</span>
-            <ShieldCheck className="h-3.5 w-3.5 text-theme-text-muted" />
+        <div className={styles.diagTile}>
+          <div className={styles.diagLabel}>
+            <span>Manual</span>
+            <ShieldCheck className="h-3 w-3" aria-hidden="true" />
           </div>
-          <div className="text-lg font-bold text-theme-text">{unsupportedCount}</div>
-          <p className="text-[10px] text-theme-text-muted mt-1 leading-tight">
-            Requires manual cost basis update
-          </p>
+          <div className={styles.diagCount}>{unsupportedCount}</div>
         </div>
       </div>
-
-      {/* Explanatory Note */}
-      <div className="mt-3 pt-3 border-t border-theme-border/40 text-[11px] text-theme-text-muted">
-        <span>
-          💡 <strong>Integrity Guarantee:</strong> Incomplete or missing valuations are never silently replaced with historical purchase prices or zeroed out without explicit indication.
-        </span>
-      </div>
-    </div>
+    </section>
   );
 };

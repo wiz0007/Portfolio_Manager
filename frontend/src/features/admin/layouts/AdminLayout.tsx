@@ -25,7 +25,7 @@ export const AdminLayout: React.FC = () => {
       className="min-h-screen bg-theme-bg text-theme-text flex transition-colors duration-200"
     >
       {/* Desktop Sidebar */}
-      <aside className="hidden md:flex flex-col w-64 border-r border-theme-border bg-theme-surface/90 backdrop-blur shrink-0">
+      <aside className="hidden md:flex flex-col sticky top-0 h-screen max-h-screen overflow-hidden w-64 border-r border-theme-border bg-theme-surface/95 backdrop-blur-md shrink-0 z-30">
         <AdminSidebar />
       </aside>
 

@@ -70,7 +70,7 @@ describe('DashboardPage', () => {
     expect(screen.queryByText('No active portfolios yet')).not.toBeInTheDocument();
     expect(screen.queryByText(/you haven't created a portfolio yet/i)).not.toBeInTheDocument();
     // Must NOT show error banner
-    expect(screen.queryByText(/unable to load dashboard overview/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/unable to load dashboard/i)).not.toBeInTheDocument();
   });
 
   it('renders zero count and empty state when API successfully returns zero portfolios', () => {
@@ -112,7 +112,7 @@ describe('DashboardPage', () => {
     // Ensure primary currency metric is not displayed
     expect(screen.queryByText(/primary currency/i)).not.toBeInTheDocument();
     // Ensure error banner is not displayed
-    expect(screen.queryByText(/unable to load dashboard overview/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/unable to load dashboard/i)).not.toBeInTheDocument();
   });
 
   it('renders actual portfolios and count when API returns valid portfolios, without primary currency metric', () => {
@@ -196,7 +196,7 @@ describe('DashboardPage', () => {
 
     renderWithProviders(<DashboardPage />);
 
-    expect(screen.getByText(/unable to load dashboard overview/i)).toBeInTheDocument();
+    expect(screen.getByText(/unable to load dashboard/i)).toBeInTheDocument();
     expect(screen.getByText('Unable to load count')).toBeInTheDocument();
     // Must NOT show empty state when request fails
     expect(screen.queryByText(/you haven't created a portfolio yet/i)).not.toBeInTheDocument();
@@ -244,7 +244,7 @@ describe('DashboardPage', () => {
     expect(screen.getByText('Long Term Index Fund')).toBeInTheDocument();
     expect(screen.getByText('1')).toBeInTheDocument();
     // Warning banner is displayed for the failed refetch
-    expect(screen.getByText(/unable to load dashboard overview/i)).toBeInTheDocument();
+    expect(screen.getByText(/unable to load dashboard/i)).toBeInTheDocument();
     // NOT replaced with empty state
     expect(screen.queryByText(/you haven't created a portfolio yet/i)).not.toBeInTheDocument();
   });
