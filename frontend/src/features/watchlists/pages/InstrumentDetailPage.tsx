@@ -2,7 +2,7 @@ import React, { useMemo } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import {
   ArrowLeft,
-  PlusCircle,
+  Plus,
   Eye,
   Trash2,
   Building2,
@@ -117,9 +117,10 @@ export const InstrumentDetailPage: React.FC = () => {
           <Link to={`/investments/new?instrument_id=${instrument.id}`}>
             <Button
               variant="primary"
-              leftIcon={<PlusCircle className="h-4 w-4" />}
+              size="sm"
+              leftIcon={<Plus className="h-3.5 w-3.5" aria-hidden="true" />}
             >
-              Add to Portfolio
+              Portfolio
             </Button>
           </Link>
         </div>

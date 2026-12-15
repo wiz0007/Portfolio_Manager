@@ -51,7 +51,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
       >
         {isLoading && <span className={styles.spinner} aria-hidden="true" />}
         {!isLoading && leftIcon}
-        <span>{children}</span>
+        <span className={styles.label}>{children}</span>
         {!isLoading && rightIcon}
       </button>
     );

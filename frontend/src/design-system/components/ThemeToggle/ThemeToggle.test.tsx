@@ -128,4 +128,21 @@ describe('ThemeToggle Hanging Pull-Cord Component', () => {
       );
     });
   });
+
+  it('supports compact inline navbar variant without pull-cord SVG overlap', () => {
+    render(
+      <ThemeProvider defaultTheme="dark">
+        <ThemeToggle variant="compact" />
+      </ThemeProvider>
+    );
+
+    const compactBtn = screen.getByRole('button', { name: /switch to light mode/i });
+    expect(compactBtn).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(compactBtn);
+    expect(document.documentElement.getAttribute('data-theme')).toBe('light');
+    expect(screen.getByRole('button', { name: /switch to dark mode/i })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    );
+  });
 });

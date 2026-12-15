@@ -66,8 +66,8 @@ describe('Dashboard Modular Components', () => {
       expect(screen.getByText('100,000.00')).toBeInTheDocument();
       expect(screen.getByText('+25,000.00')).toBeInTheDocument();
       expect(screen.getByText('+25.00%')).toBeInTheDocument();
-      expect(screen.getByText('100%')).toBeInTheDocument();
       expect(screen.getByText('5 active holdings')).toBeInTheDocument();
+      expect(screen.queryByText(/data reliability/i)).not.toBeInTheDocument();
     });
 
     it('renders N/A return when invested capital is zero without crash or division by zero', () => {
@@ -147,7 +147,7 @@ describe('Dashboard Modular Components', () => {
       expect(screen.getByText('60.00%')).toBeInTheDocument();
       expect(screen.getByText('Mutual Funds')).toBeInTheDocument();
       expect(screen.getByText('40.00%')).toBeInTheDocument();
-      expect(screen.getByText(/Valuation Denominator: INR 100,000.00/i)).toBeInTheDocument();
+      expect(screen.getByText(/Total: INR 100,000.00/i)).toBeInTheDocument();
       expect(screen.getByText(/Excludes 1 unvalued holding/i)).toBeInTheDocument();
     });
   });
@@ -162,6 +162,7 @@ describe('Dashboard Modular Components', () => {
           results: [
             {
               id: 'inv-123',
+              instrument_id: 'inst-infy',
               display_name: 'Infosys Limited',
               category: 'equity',
               asset_type: 'listed_stocks',
@@ -190,6 +191,14 @@ describe('Dashboard Modular Components', () => {
       expect(screen.getAllByText('Core Growth').length).toBeGreaterThan(0);
       expect(screen.getAllByText('+3,500.00').length).toBeGreaterThan(0);
       expect(screen.getAllByText('+23.33%').length).toBeGreaterThan(0);
+      expect(screen.getAllByRole('link', { name: /Infosys Limited/i })[0]).toHaveAttribute(
+        'href',
+        '/markets?instrument=inst-infy'
+      );
+      expect(screen.getAllByRole('link', { name: /Details/i })[0]).toHaveAttribute(
+        'href',
+        '/portfolios/port-1?holding=inv-123'
+      );
     });
   });
 
@@ -248,8 +257,9 @@ describe('Dashboard Modular Components', () => {
 
       renderWithProviders(<ValuationDataQuality />);
 
-      expect(screen.getByText('Stale Valuations Detected')).toBeInTheDocument();
-      expect(screen.getByText('Transparency status on 4 active holdings')).toBeInTheDocument();
+      expect(screen.queryByText('Stale Valuations Detected')).not.toBeInTheDocument();
+      expect(screen.getByText('4 holdings')).toBeInTheDocument();
+      expect(screen.getByText('Up-to-Date')).toBeInTheDocument();
       expect(screen.getByText('3')).toBeInTheDocument();
       expect(screen.getByText('1')).toBeInTheDocument();
     });

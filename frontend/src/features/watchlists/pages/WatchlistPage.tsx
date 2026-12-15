@@ -1,12 +1,8 @@
 import React, { useState, useMemo } from 'react';
 import {
-  Eye,
   Plus,
   Search,
   Loader2,
-  TrendingUp,
-  TrendingDown,
-  BellRing,
   RefreshCw,
   AlertCircle,
 } from 'lucide-react';
@@ -16,6 +12,7 @@ import { WatchlistCard } from '../components/WatchlistCard';
 import { WatchlistEmptyState } from '../components/WatchlistEmptyState';
 import { AddToWatchlistModal } from '../components/AddToWatchlistModal';
 import { Button } from '@/shared/ui/Button';
+import sectionStyles from '@/features/dashboard/components/DashboardSection.module.css';
 
 export const WatchlistPage: React.FC = () => {
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
@@ -82,30 +79,48 @@ export const WatchlistPage: React.FC = () => {
   };
 
   return (
-    <div className="space-y-6">
-      {/* Top Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-theme-primary-subtle text-theme-primary border border-theme-primary/30">
-              <Eye className="h-5 w-5" />
+    <div className="space-y-4 min-w-0">
+      {/* Slim Command Bar (navbar already renders "Watchlist") */}
+      <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[var(--color-border-subtle)]">
+        <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
+          {watchlistItems.length > 0 && (
+            <div className="relative flex-1 min-w-[12rem] max-w-xs">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[var(--color-text-muted)] pointer-events-none" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Filter by symbol or name..."
+                className="w-full h-9 pl-8 pr-3 rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-surface-card)] text-[var(--color-text-primary)] placeholder:text-[var(--color-text-muted)] text-xs focus:outline-none focus:ring-2 focus:ring-[var(--color-focus-ring)]"
+              />
             </div>
-            <div>
-              <h1 className="text-2xl font-bold tracking-tight text-theme-text">Market Watchlist</h1>
-              <p className="text-sm text-theme-text-muted">
-                Track assets with verified central market prices and freshness guarantees
-              </p>
+          )}
+
+          {assetClasses.length > 2 && (
+            <div className={sectionStyles.filterRail}>
+              {assetClasses.map((ac) => (
+                <button
+                  key={ac}
+                  type="button"
+                  onClick={() => setSelectedAssetClass(ac)}
+                  className={`${sectionStyles.filterChip} ${
+                    selectedAssetClass === ac ? sectionStyles.filterChipActive : ''
+                  }`.trim()}
+                >
+                  {ac}
+                </button>
+              ))}
             </div>
-          </div>
+          )}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 shrink-0">
           <Button
             variant="outline"
             size="sm"
             onClick={() => refetch()}
             disabled={isFetching}
-            leftIcon={<RefreshCw className={`h-4 w-4 ${isFetching ? 'animate-spin' : ''}`} />}
+            leftIcon={<RefreshCw className={`h-3.5 w-3.5 ${isFetching ? 'animate-spin' : ''}`} />}
             title="Refresh prices"
           >
             Refresh
@@ -113,79 +128,49 @@ export const WatchlistPage: React.FC = () => {
 
           <Button
             variant="primary"
+            size="sm"
             onClick={() => setIsAddModalOpen(true)}
-            leftIcon={<Plus className="h-4 w-4" />}
+            leftIcon={<Plus className="h-3.5 w-3.5" />}
           >
-            Add Instrument
+            Instrument
           </Button>
         </div>
       </div>
 
-      {/* Summary KPI Cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-        <div className="rounded-2xl border border-theme-border bg-theme-surface p-4 shadow-sm">
-          <div className="text-xs font-medium text-theme-text-muted uppercase">Watched Assets</div>
-          <div className="text-2xl font-bold text-theme-text mt-1">{summaryMetrics.total}</div>
-        </div>
-
-        <div className="rounded-2xl border border-theme-border bg-theme-surface p-4 shadow-sm">
-          <div className="flex items-center gap-1.5 text-xs font-medium text-theme-text-muted uppercase">
-            <TrendingUp className="h-3.5 w-3.5 text-emerald-400" />
-            <span>24h Gainers</span>
-          </div>
-          <div className="text-2xl font-bold text-emerald-400 mt-1">{summaryMetrics.gainers}</div>
-        </div>
-
-        <div className="rounded-2xl border border-theme-border bg-theme-surface p-4 shadow-sm">
-          <div className="flex items-center gap-1.5 text-xs font-medium text-theme-text-muted uppercase">
-            <TrendingDown className="h-3.5 w-3.5 text-rose-400" />
-            <span>24h Decliners</span>
-          </div>
-          <div className="text-2xl font-bold text-rose-400 mt-1">{summaryMetrics.losers}</div>
-        </div>
-
-        <div className="rounded-2xl border border-theme-border bg-theme-surface p-4 shadow-sm">
-          <div className="flex items-center gap-1.5 text-xs font-medium text-theme-text-muted uppercase">
-            <BellRing className="h-3.5 w-3.5 text-theme-primary" />
-            <span>Configured Price Targets</span>
-          </div>
-          <div className="text-2xl font-bold text-theme-primary mt-1">{summaryMetrics.alerts}</div>
-        </div>
-      </div>
-
-      {/* Search and Filters Bar */}
+      {/* Unified Content-Fitted KPI Strip */}
       {watchlistItems.length > 0 && (
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-theme-surface p-3.5 rounded-2xl border border-theme-border shadow-sm">
-          <div className="relative flex-1 max-w-sm">
-            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-theme-text-muted pointer-events-none" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Filter by symbol or name..."
-              className="w-full pl-9 pr-4 py-2 rounded-xl border border-theme-border bg-theme-bg text-theme-text placeholder:text-theme-text-muted text-sm focus:outline-none focus:ring-2 focus:ring-theme-primary/40"
-            />
+        <div className={sectionStyles.kpiStrip}>
+          <div className={`${sectionStyles.kpiSegment} ${sectionStyles.kpiSegmentPrimary}`}>
+            <span className={sectionStyles.kpiLabel}>Watched</span>
+            <div className={sectionStyles.kpiValueRow}>
+              <span className={sectionStyles.kpiValuePrimary}>{summaryMetrics.total}</span>
+            </div>
           </div>
 
-          {/* Asset Class Filter Chips */}
-          {assetClasses.length > 2 && (
-            <div className="flex items-center gap-1 overflow-x-auto pb-1 sm:pb-0">
-              {assetClasses.map((ac) => (
-                <button
-                  key={ac}
-                  type="button"
-                  onClick={() => setSelectedAssetClass(ac)}
-                  className={`px-3 py-1.5 text-xs font-semibold rounded-xl whitespace-nowrap transition-colors ${
-                    selectedAssetClass === ac
-                      ? 'bg-theme-primary text-theme-primary-contrast shadow-sm'
-                      : 'text-theme-text-muted hover:text-theme-text bg-theme-bg hover:bg-theme-hover border border-theme-border'
-                  }`}
-                >
-                  {ac}
-                </button>
-              ))}
+          <div className={sectionStyles.kpiSegment}>
+            <span className={sectionStyles.kpiLabel}>24h Gainers</span>
+            <div className={sectionStyles.kpiValueRow}>
+              <span className={`${sectionStyles.kpiValue} ${sectionStyles.kpiValuePositive}`}>
+                {summaryMetrics.gainers}
+              </span>
             </div>
-          )}
+          </div>
+
+          <div className={sectionStyles.kpiSegment}>
+            <span className={sectionStyles.kpiLabel}>24h Decliners</span>
+            <div className={sectionStyles.kpiValueRow}>
+              <span className={`${sectionStyles.kpiValue} ${sectionStyles.kpiValueNegative}`}>
+                {summaryMetrics.losers}
+              </span>
+            </div>
+          </div>
+
+          <div className={sectionStyles.kpiSegment}>
+            <span className={sectionStyles.kpiLabel}>Price Targets</span>
+            <div className={sectionStyles.kpiValueRow}>
+              <span className={sectionStyles.kpiValue}>{summaryMetrics.alerts}</span>
+            </div>
+          </div>
         </div>
       )}
 

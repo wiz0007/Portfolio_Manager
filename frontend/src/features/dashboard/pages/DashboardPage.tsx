@@ -7,11 +7,9 @@ import {
   Calendar,
   AlertTriangle,
   RotateCw,
-  PlusCircle,
 } from 'lucide-react';
 import { useCurrentUser } from '@/features/authentication/hooks/useAuth';
 import { useDashboardOverview } from '@/features/dashboard/hooks/useDashboard';
-import { useHealthCheck } from '@/shared/hooks/useHealth';
 import { Button } from '@/shared/ui/Button';
 
 import { PortfolioSelector } from '../components/PortfolioSelector';
@@ -34,7 +32,6 @@ export const DashboardPage: React.FC = () => {
     isError,
     refetch,
   } = useDashboardOverview(selectedPortfolioId);
-  const { data: healthData, isLoading: isHealthLoading, isError: isHealthError } = useHealthCheck();
 
   const user = overview?.user || currentUser;
 
@@ -48,30 +45,6 @@ export const DashboardPage: React.FC = () => {
       return dateStr;
     }
   };
-
-  const getDbHealthStatus = () => {
-    if (isHealthLoading) {
-      return {
-        label: 'Checking connection...',
-        dotClass: styles.statusDotWarn,
-        textClass: styles.statusTextWarn,
-      };
-    }
-    if (isHealthError || healthData?.database !== 'connected') {
-      return {
-        label: 'Connection unavailable',
-        dotClass: styles.statusDotErr,
-        textClass: styles.statusTextErr,
-      };
-    }
-    return {
-      label: 'Service connected',
-      dotClass: styles.statusDotOk,
-      textClass: styles.statusTextOk,
-    };
-  };
-
-  const dbHealth = getDbHealthStatus();
 
   const getPortfolioCountLabel = () => {
     if (isLoading && !overview) return 'Loading active portfolios...';
@@ -93,15 +66,9 @@ export const DashboardPage: React.FC = () => {
               selectedPortfolioId={selectedPortfolioId}
               onSelectPortfolio={setSelectedPortfolioId}
             />
-          </div>
-          <div className={styles.inlineStatusMeta}>
-            <span className={styles.statusDotWrap}>
-              <span className={`${styles.statusDot} ${dbHealth.dotClass}`} aria-hidden="true" />
-              <span className={dbHealth.textClass}>{dbHealth.label}</span>
-            </span>
             {overview?.calculated_at && (
-              <span>
-                • Updated{' '}
+              <span className={styles.inlineStatusMeta}>
+                Updated{' '}
                 {new Date(overview.calculated_at).toLocaleTimeString([], {
                   hour: '2-digit',
                   minute: '2-digit',
@@ -111,23 +78,25 @@ export const DashboardPage: React.FC = () => {
           </div>
         </div>
 
-        {/* 1 Primary CTA (+ Add Investment) + 1 Secondary CTA (+ New Portfolio) */}
+        {/* 1 Primary CTA (+ Investment) + 1 Secondary CTA (+ Portfolio) */}
         <div className={styles.commandActions}>
           <Link to="/portfolios/new">
             <Button
               variant="outline"
               size="sm"
+              leftIcon={<Plus className="h-3.5 w-3.5" aria-hidden="true" />}
               className="text-[var(--color-text-primary)] border-[var(--color-border-base)] hover:bg-[var(--color-surface-hover)]"
             >
-              <Plus className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" /> New Portfolio
+              Portfolio
             </Button>
           </Link>
           <Link to="/investments/new">
             <Button
               size="sm"
+              leftIcon={<Plus className="h-3.5 w-3.5" aria-hidden="true" />}
               className="bg-[var(--color-brand-primary)] text-[var(--color-text-inverse)] hover:bg-[var(--color-brand-primary-hover)]"
             >
-              <PlusCircle className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" /> Add Investment
+              Investment
             </Button>
           </Link>
         </div>
@@ -159,8 +128,8 @@ export const DashboardPage: React.FC = () => {
       {/* Primary Focus: Key Portfolio Summary Metrics */}
       <PortfolioOverview overview={overview} isLoading={isLoading && !overview} />
 
-      {/* Secondary Band 1: Asset Allocation & Freshness Diagnostics */}
-      <div className={styles.twoColGrid}>
+      {/* Secondary Band 1: Asset Allocation & Freshness */}
+      <div className={styles.insightsGrid}>
         <AssetAllocationChart portfolioId={selectedPortfolioId} />
         <ValuationDataQuality portfolioId={selectedPortfolioId} />
       </div>

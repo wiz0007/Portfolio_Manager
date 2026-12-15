@@ -47,7 +47,7 @@ describe('AccountPage', () => {
 
     renderWithProviders(<AccountPage />);
 
-    expect(screen.getByText('Account Settings')).toBeInTheDocument();
+    expect(screen.getByText('Account Status')).toBeInTheDocument();
     expect(screen.getByText('alice@example.com')).toBeInTheDocument();
     expect(screen.getByText('Verified')).toBeInTheDocument();
     expect(screen.getByText('Active')).toBeInTheDocument();

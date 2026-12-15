@@ -47,7 +47,7 @@ export const AdminHeader: React.FC<AdminHeaderProps> = ({
             </span>
           </div>
         )}
-        <ThemeToggle />
+        <ThemeToggle variant="compact" />
         <Button
           variant="ghost"
           size="sm"

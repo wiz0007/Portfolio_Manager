@@ -9,6 +9,7 @@ const mockInvestments: InvestmentListItem[] = [
   {
     id: 'inv-1',
     portfolio: 'port-1',
+    instrument: 'inst-tcs',
     category: 'equity',
     asset_type: 'listed_stock',
     display_name: 'Tata Consultancy Services (TCS)',
@@ -60,17 +61,19 @@ describe('HoldingsList Component', () => {
     expect(screen.getByText(/This portfolio has no recorded investments yet/i)).toBeInTheDocument();
   });
 
-  it('renders summary statistics and holdings table when investments exist', () => {
+  it('renders summary statistics, holdings table, and market chart link for market-linked assets', () => {
     renderComponent();
 
-    // Summary cards
-    expect(screen.getByText('Total Holdings')).toBeInTheDocument();
-    expect(screen.getByText('Capital Invested')).toBeInTheDocument();
+    // Compact summary strip
     expect(screen.getByText('Current Valuation')).toBeInTheDocument();
+    expect(screen.getByText('Capital Invested')).toBeInTheDocument();
+    expect(screen.getByText('Net Return (P&L)')).toBeInTheDocument();
+    expect(screen.getByText('2 holdings')).toBeInTheDocument();
 
-    // Holdings rows
-    expect(screen.getByText('Tata Consultancy Services (TCS)')).toBeInTheDocument();
-    expect(screen.getByText('Dehradun Mango Orchard')).toBeInTheDocument();
+    // Market-linked holding links to its chart in Markets; non-market opens details
+    const marketLink = screen.getByRole('link', { name: /Tata Consultancy Services \(TCS\)/i });
+    expect(marketLink).toHaveAttribute('href', '/markets?instrument=inst-tcs');
+    expect(screen.getByRole('button', { name: 'Dehradun Mango Orchard' })).toBeInTheDocument();
   });
 
   it('filters investments by category when filter pill is clicked', () => {

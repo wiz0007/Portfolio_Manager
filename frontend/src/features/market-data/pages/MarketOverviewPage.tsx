@@ -1,8 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  Globe,
-  PlusCircle,
+  Plus,
   RefreshCw,
   TrendingUp,
   ClipboardList,
@@ -23,10 +22,19 @@ import { Button } from '@/shared/ui/Button';
 
 export const MarketOverviewPage: React.FC = () => {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedInstrumentId = searchParams.get('instrument');
+
   const [viewMode, setViewMode] = useState<'OVERVIEW' | 'WORKLIST' | 'REQUESTS'>('OVERVIEW');
   const [selectedInstrument, setSelectedInstrument] = useState<Instrument | null>(null);
   const [selectedRange, setSelectedRange] = useState<string>('1M');
   const [activeTab, setActiveTab] = useState<'EQUITY' | 'MUTUAL_FUND' | 'CRYPTO'>('EQUITY');
+
+  const syncTabForAssetClass = (assetClass?: string) => {
+    if (assetClass === 'MUTUAL_FUND') setActiveTab('MUTUAL_FUND');
+    else if (assetClass === 'CRYPTO') setActiveTab('CRYPTO');
+    else setActiveTab('EQUITY');
+  };
 
   // TanStack Query for Market Overview (5m staleTime, 30m gcTime)
   const {
@@ -52,20 +60,45 @@ export const MarketOverviewPage: React.FC = () => {
   });
   const historyPoints = historyResponse?.points ?? [];
 
-  // Auto-select first equity index or stock if none selected
+  // Deep-link support: /markets?instrument=<uuid> switches tab & loads chart directly
   useEffect(() => {
-    if (!selectedInstrument && overview?.equities && overview.equities.length > 0) {
+    if (!requestedInstrumentId) return;
+    if (selectedInstrument?.id === requestedInstrumentId) return;
+
+    let cancelled = false;
+    setViewMode('OVERVIEW');
+
+    marketDataApi
+      .getInstrument(requestedInstrumentId)
+      .then((inst) => {
+        if (cancelled) return;
+        setSelectedInstrument(inst);
+        syncTabForAssetClass(inst.asset_class);
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [requestedInstrumentId, selectedInstrument?.id]);
+
+  // Auto-select first equity index or stock if none selected and no URL override
+  useEffect(() => {
+    if (!requestedInstrumentId && !selectedInstrument && overview?.equities && overview.equities.length > 0) {
       const firstId = overview.equities[0].id;
       marketDataApi.getInstrument(firstId).then(setSelectedInstrument).catch(() => {});
     }
-  }, [overview, selectedInstrument]);
+  }, [overview, selectedInstrument, requestedInstrumentId]);
 
   const handleSelectFromSearch = async (inst: Instrument) => {
     try {
       const full = await marketDataApi.getInstrument(inst.id);
       setSelectedInstrument(full);
+      syncTabForAssetClass(full.asset_class);
+      setSearchParams({ instrument: full.id }, { replace: true });
     } catch {
       setSelectedInstrument(inst);
+      syncTabForAssetClass(inst.asset_class);
     }
   };
 
@@ -73,70 +106,61 @@ export const MarketOverviewPage: React.FC = () => {
     try {
       const full = await marketDataApi.getInstrument(itemId);
       setSelectedInstrument(full);
-    } catch (err) {
-      console.error('Failed to fetch instrument:', err);
+      syncTabForAssetClass(full.asset_class);
+      setSearchParams({ instrument: full.id }, { replace: true });
+    } catch {
+      // Retain existing selection on transient fetch failure
     }
   };
 
   return (
-    <div className="space-y-6 pb-12 max-w-7xl mx-auto">
-      {/* Demo Notice Banner */}
-      <DemoBadge isBanner className="shadow-sm" />
+    <div className="space-y-4 pb-8 min-w-0">
+      {/* Compact Command Bar (navbar already renders "Market Intelligence") */}
+      <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[var(--color-border-subtle)]">
+        <div className="inline-flex flex-wrap items-center gap-1 p-0.5 rounded-lg bg-[var(--color-bg-subtle)] border border-[var(--color-border-subtle)]">
+          <button
+            onClick={() => setViewMode('OVERVIEW')}
+            className={`px-3 py-1 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+              viewMode === 'OVERVIEW'
+                ? 'bg-[var(--color-brand-primary)] text-[var(--color-text-inverse)]'
+                : 'text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)]'
+            }`}
+          >
+            <TrendingUp className="h-3.5 w-3.5" aria-hidden="true" />
+            Overview
+          </button>
 
-      {/* Header & Search Bar */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-theme-text flex items-center gap-2">
-            <Globe className="h-7 w-7 text-theme-primary" />
-            Market Intelligence
-          </h1>
-          <p className="text-sm text-theme-text-muted mt-1">
-            Indian financial markets, benchmark indices, equities, mutual funds, and cryptocurrencies.
-          </p>
+          <button
+            onClick={() => setViewMode('WORKLIST')}
+            className={`px-3 py-1 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+              viewMode === 'WORKLIST'
+                ? 'bg-[var(--color-brand-primary)] text-[var(--color-text-inverse)]'
+                : 'text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)]'
+            }`}
+          >
+            <ClipboardList className="h-3.5 w-3.5" aria-hidden="true" />
+            Worklist
+          </button>
+
+          <button
+            onClick={() => setViewMode('REQUESTS')}
+            className={`px-3 py-1 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+              viewMode === 'REQUESTS'
+                ? 'bg-[var(--color-brand-primary)] text-[var(--color-text-inverse)]'
+                : 'text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)]'
+            }`}
+          >
+            <FileQuestion className="h-3.5 w-3.5" aria-hidden="true" />
+            Requests
+          </button>
         </div>
 
-        <div className="w-full md:w-96">
-          <InstrumentSearch onSelect={handleSelectFromSearch} />
+        <div className="flex items-center gap-2.5 w-full md:w-auto">
+          <DemoBadge />
+          <div className="flex-1 md:w-80">
+            <InstrumentSearch onSelect={handleSelectFromSearch} />
+          </div>
         </div>
-      </div>
-
-      {/* View Mode Navigation Tabs */}
-      <div className="flex items-center gap-2 border-b border-theme-border pb-3">
-        <button
-          onClick={() => setViewMode('OVERVIEW')}
-          className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors ${
-            viewMode === 'OVERVIEW'
-              ? 'bg-theme-primary text-white shadow-sm'
-              : 'text-theme-text-muted hover:text-theme-text hover:bg-theme-hover'
-          }`}
-        >
-          <TrendingUp className="h-3.5 w-3.5" />
-          Market Overview
-        </button>
-
-        <button
-          onClick={() => setViewMode('WORKLIST')}
-          className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors ${
-            viewMode === 'WORKLIST'
-              ? 'bg-theme-primary text-white shadow-sm'
-              : 'text-theme-text-muted hover:text-theme-text hover:bg-theme-hover'
-          }`}
-        >
-          <ClipboardList className="h-3.5 w-3.5" />
-          Collection Worklist
-        </button>
-
-        <button
-          onClick={() => setViewMode('REQUESTS')}
-          className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors ${
-            viewMode === 'REQUESTS'
-              ? 'bg-theme-primary text-white shadow-sm'
-              : 'text-theme-text-muted hover:text-theme-text hover:bg-theme-hover'
-          }`}
-        >
-          <FileQuestion className="h-3.5 w-3.5" />
-          Instrument Requests
-        </button>
       </div>
 
       {viewMode === 'WORKLIST' && <OperatorWorklistPanel />}
@@ -388,6 +412,8 @@ export const MarketOverviewPage: React.FC = () => {
 
                       {/* Add to Portfolio Button */}
                       <Button
+                        size="sm"
+                        leftIcon={<Plus className="h-3.5 w-3.5" aria-hidden="true" />}
                         onClick={() => {
                           const category =
                             selectedInstrument.asset_class === 'MUTUAL_FUND'
@@ -414,10 +440,9 @@ export const MarketOverviewPage: React.FC = () => {
                           });
                           navigate(`/investments/new?${query.toString()}`);
                         }}
-                        className="flex items-center gap-2 shrink-0"
+                        className="shrink-0"
                       >
-                        <PlusCircle className="h-4 w-4" />
-                        <span>Add to Portfolio</span>
+                        Portfolio
                       </Button>
                     </div>
 
