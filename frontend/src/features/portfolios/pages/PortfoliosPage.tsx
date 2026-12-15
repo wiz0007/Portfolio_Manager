@@ -5,7 +5,6 @@ import {
   Plus,
   Trash2,
   Edit2,
-  ExternalLink,
   Search,
   Calendar,
   AlertTriangle,
@@ -16,6 +15,7 @@ import { Portfolio } from '../types';
 import { Card } from '@/shared/ui/Card';
 import { Button } from '@/shared/ui/Button';
 import { Input } from '@/shared/ui/Input';
+import styles from './PortfoliosPage.module.css';
 
 export const PortfoliosPage: React.FC = () => {
   const navigate = useNavigate();
@@ -40,8 +40,9 @@ export const PortfoliosPage: React.FC = () => {
       onSuccess: () => {
         setDeletingPortfolio(null);
       },
-      onError: (err: any) => {
-        setDeleteError(err?.message || 'Failed to delete portfolio. Please try again.');
+      onError: (err: unknown) => {
+        const message = err instanceof Error ? err.message : undefined;
+        setDeleteError(message || 'Failed to delete portfolio. Please try again.');
       },
     });
   };
@@ -59,151 +60,154 @@ export const PortfoliosPage: React.FC = () => {
   };
 
   return (
-    <div className="space-y-6 max-w-7xl">
-      {/* Top Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-theme-text">Portfolios</h1>
-          <p className="text-sm text-theme-text-muted mt-1">
-            Create and manage independent investment containers and currency allocations.
-          </p>
+    <div className={styles.page}>
+      {/* Compact Command Bar (navbar already renders "Portfolios") */}
+      <div className={styles.commandBar}>
+        <div className={styles.searchCluster}>
+          {portfolios.length > 0 && (
+            <div className={styles.searchWrap}>
+              <Search className={styles.searchIcon} aria-hidden="true" />
+              <Input
+                type="text"
+                placeholder="Filter portfolios..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="pl-9 bg-[var(--color-surface-card)] border-[var(--color-border-subtle)] text-[var(--color-text-primary)] text-xs h-9"
+              />
+            </div>
+          )}
+          {!isLoading && !isError && (
+            <span className={styles.countBadge}>
+              {filteredPortfolios.length} {filteredPortfolios.length === 1 ? 'portfolio' : 'portfolios'}
+            </span>
+          )}
         </div>
+
         <Button
+          size="sm"
+          leftIcon={<Plus className="h-3.5 w-3.5" aria-hidden="true" />}
           onClick={() => navigate('/portfolios/new')}
-          className="bg-theme-primary text-theme-text-inverse hover:bg-theme-primary-hover shrink-0 shadow-sm"
         >
-          <Plus className="mr-2 h-4 w-4" /> Create Portfolio
+          Portfolio
         </Button>
       </div>
 
-      {/* Filter / Search Bar */}
-      {portfolios.length > 0 && (
-        <div className="flex items-center gap-3 max-w-md">
-          <div className="relative flex-1">
-            <Search className="absolute left-3 top-2.5 h-4 w-4 text-theme-text-muted" />
-            <Input
-              type="text"
-              placeholder="Filter by name, currency, or note..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="pl-9 bg-theme-surface border-theme-border text-theme-text text-sm"
-            />
-          </div>
-        </div>
-      )}
-
       {/* Loading state */}
       {isLoading && (
-        <div className="py-16 flex flex-col items-center justify-center text-theme-text-muted">
-          <Loader2 className="h-8 w-8 animate-spin text-theme-primary mb-2" />
-          <p className="text-sm">Loading your portfolios...</p>
+        <div className="py-12 flex flex-col items-center justify-center text-[var(--color-text-muted)]">
+          <Loader2 className="h-6 w-6 animate-spin text-[var(--color-brand-primary)] mb-2" />
+          <p className="text-xs">Loading portfolios...</p>
         </div>
       )}
 
       {/* Error state */}
       {isError && (
-        <Card className="border-rose-900/40 bg-rose-950/10 p-6 text-center text-rose-300">
-          <AlertTriangle className="h-8 w-8 text-rose-400 mx-auto mb-2" />
-          <h3 className="text-base font-semibold text-rose-200">Unable to load portfolios</h3>
+        <Card className="border-rose-900/40 bg-rose-950/10 p-5 text-center text-rose-300">
+          <AlertTriangle className="h-6 w-6 text-rose-400 mx-auto mb-1.5" />
+          <h3 className="text-sm font-semibold text-rose-200">Unable to load portfolios</h3>
           <p className="text-xs text-rose-400/80 mt-1">
-            A network error occurred while connecting to the backend.
+            A network error occurred while loading portfolios.
           </p>
         </Card>
       )}
 
       {/* Empty State */}
       {!isLoading && !isError && portfolios.length === 0 && (
-        <Card className="border-theme-border bg-theme-card/60 border-dashed p-12 text-center">
-          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-theme-primary-subtle text-theme-primary border border-theme-primary/30 mb-4">
-            <Briefcase className="h-7 w-7" />
+        <div className={styles.emptyPanel}>
+          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[var(--color-brand-primary-subtle)] text-[var(--color-brand-primary)]">
+            <Briefcase className="h-5 w-5" aria-hidden="true" />
           </div>
-          <h3 className="text-lg font-semibold text-theme-text">No Portfolios Found</h3>
-          <p className="mx-auto max-w-md text-sm text-theme-text-muted mt-2 mb-6">
-            You haven't created any portfolios yet. Create your first portfolio to organize your assets, holdings, and currencies.
+          <h3 className="text-sm font-semibold text-[var(--color-text-primary)]">No Portfolios Found</h3>
+          <p className="max-w-sm text-xs text-[var(--color-text-muted)]">
+            Create your first portfolio to organize holdings and currencies.
           </p>
           <Button
+            size="sm"
+            leftIcon={<Plus className="h-3.5 w-3.5" aria-hidden="true" />}
             onClick={() => navigate('/portfolios/new')}
-            className="bg-theme-primary text-theme-text-inverse hover:bg-theme-primary-hover shadow-sm"
+            className="mt-1"
           >
-            <Plus className="mr-2 h-4 w-4" /> Create Your First Portfolio
+            Create Your First Portfolio
           </Button>
-        </Card>
+        </div>
       )}
 
-      {/* Portfolio Grid */}
+      {/* Content-Fitted Portfolio Grid (clicking card opens portfolio) */}
       {!isLoading && !isError && portfolios.length > 0 && (
         <>
           {filteredPortfolios.length === 0 ? (
-            <div className="text-center py-12 text-theme-text-muted text-sm">
+            <div className="text-center py-10 text-[var(--color-text-muted)] text-xs">
               No portfolios match "{searchQuery}".
             </div>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+            <div className={styles.portfolioGrid}>
               {filteredPortfolios.map((portfolio) => (
-                <Card
+                <div
                   key={portfolio.id}
-                  className="border-theme-border bg-theme-card hover:border-theme-primary/50 transition-all flex flex-col justify-between p-5 group shadow-sm"
+                  onClick={() => navigate(`/portfolios/${portfolio.id}`)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      navigate(`/portfolios/${portfolio.id}`);
+                    }
+                  }}
+                  role="button"
+                  tabIndex={0}
+                  aria-label={`Open ${portfolio.name}`}
+                  className={styles.portfolioCard}
                 >
-                  <div className="space-y-3">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <Link
-                          to={`/portfolios/${portfolio.id}`}
-                          className="text-base font-semibold text-theme-text group-hover:text-theme-primary transition-colors truncate block"
-                          title={portfolio.name}
-                        >
-                          {portfolio.name}
-                        </Link>
-                        <div className="flex items-center gap-2 mt-1 text-xs text-theme-text-muted">
-                          <Calendar className="h-3.5 w-3.5" />
-                          <span>Created {formatDate(portfolio.created_at)}</span>
-                        </div>
-                      </div>
-                      <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold bg-theme-primary-subtle text-theme-primary border border-theme-primary/20 shrink-0 font-mono">
-                        {portfolio.base_currency}
-                      </span>
+                  <div className={styles.cardTop}>
+                    <div className="min-w-0 flex-1">
+                      <Link
+                        to={`/portfolios/${portfolio.id}`}
+                        onClick={(e) => e.stopPropagation()}
+                        className={styles.cardTitleLink}
+                        title={portfolio.name}
+                      >
+                        {portfolio.name}
+                      </Link>
                     </div>
-
-                    {portfolio.description ? (
-                      <p className="text-xs text-theme-text-secondary line-clamp-2 leading-relaxed">
-                        {portfolio.description}
-                      </p>
-                    ) : (
-                      <p className="text-xs text-theme-text-muted italic">No description provided.</p>
-                    )}
+                    <span className={styles.currencyBadge}>{portfolio.base_currency}</span>
                   </div>
 
-                  {/* Actions footer */}
-                  <div className="pt-4 mt-4 border-t border-theme-border flex items-center justify-between">
-                    <Link
-                      to={`/portfolios/${portfolio.id}`}
-                      className="text-xs text-theme-text-muted hover:text-theme-text flex items-center gap-1 font-medium transition-colors"
-                    >
-                      View Details <ExternalLink className="h-3 w-3" />
-                    </Link>
+                  {portfolio.description && (
+                    <p className={styles.cardDesc}>{portfolio.description}</p>
+                  )}
 
-                    <div className="flex items-center gap-1">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => navigate(`/portfolios/${portfolio.id}/edit`)}
-                        className="h-8 w-8 p-0 text-theme-text-muted hover:text-theme-primary"
+                  <div className={styles.cardMetaRow}>
+                    <span className={styles.cardDate}>
+                      <Calendar className="h-3 w-3" aria-hidden="true" />
+                      <span>{formatDate(portfolio.created_at)}</span>
+                    </span>
+
+                    <div className={styles.cardActions}>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          navigate(`/portfolios/${portfolio.id}/edit`);
+                        }}
+                        className={styles.iconActionBtn}
                         title="Edit portfolio"
+                        aria-label={`Edit ${portfolio.name}`}
                       >
-                        <Edit2 className="h-3.5 w-3.5" />
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => setDeletingPortfolio(portfolio)}
-                        className="h-8 w-8 p-0 text-theme-text-muted hover:text-theme-negative"
+                        <Edit2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setDeletingPortfolio(portfolio);
+                        }}
+                        className={`${styles.iconActionBtn} ${styles.iconActionDanger}`}
                         title="Delete portfolio"
+                        aria-label={`Delete ${portfolio.name}`}
                       >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </Button>
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
                     </div>
                   </div>
-                </Card>
+                </div>
               ))}
             </div>
           )}

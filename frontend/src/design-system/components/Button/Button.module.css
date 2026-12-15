@@ -11,7 +11,13 @@
   text-decoration: none;
   white-space: nowrap;
   user-select: none;
-  gap: var(--space-2);
+  gap: var(--space-1-5);
+}
+
+.label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
 }
 
 .button:active:not(:disabled) {

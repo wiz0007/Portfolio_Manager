@@ -12,7 +12,6 @@ import { AdminDashboardPage } from '@/features/admin/pages/AdminDashboardPage';
 import { ProtectedRoute } from '@/app/layouts/ProtectedRoute';
 import { AuthenticatedLayout } from '@/app/layouts/AuthenticatedLayout';
 import * as authHooks from '@/features/authentication/hooks/useAuth';
-import * as healthHooks from '@/shared/hooks/useHealth';
 
 vi.mock('@/features/admin/api/adminApi', () => ({
   adminApi: {
@@ -32,10 +31,6 @@ vi.mock('@/features/admin/api/dashboardApi', () => ({
 vi.mock('@/features/authentication/hooks/useAuth', () => ({
   useCurrentUser: vi.fn(),
   useLogout: vi.fn(),
-}));
-
-vi.mock('@/shared/hooks/useHealth', () => ({
-  useHealthCheck: vi.fn(),
 }));
 
 function renderAdminApp(initialRoute = '/admin-panel/dashboard') {
@@ -80,11 +75,6 @@ describe('Admin Route Protection & Layout Separation', () => {
     (authHooks.useCurrentUser as any).mockReturnValue({
       data: null,
       isLoading: false,
-    });
-    (healthHooks.useHealthCheck as any).mockReturnValue({
-      data: { status: 'healthy', database: 'connected' },
-      isLoading: false,
-      isError: false,
     });
     (dashboardApi.getOverview as any).mockResolvedValue({
       demo_mode: 'GENUINE_ONLY',

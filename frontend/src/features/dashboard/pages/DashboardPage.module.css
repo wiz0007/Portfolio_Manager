@@ -44,48 +44,9 @@
 }
 
 .inlineStatusMeta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
   font-size: var(--font-size-2xs);
   color: var(--color-text-muted);
-}
-
-.statusDotWrap {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-}
-
-.statusDot {
-  width: 0.4375rem;
-  height: 0.4375rem;
-  border-radius: var(--radius-full);
-}
-
-.statusDotOk {
-  background-color: var(--color-positive);
-}
-
-.statusDotWarn {
-  background-color: var(--color-warning);
-}
-
-.statusDotErr {
-  background-color: var(--color-negative);
-}
-
-.statusTextOk {
-  color: var(--color-positive-text);
-}
-
-.statusTextWarn {
-  color: var(--color-warning-text);
-}
-
-.statusTextErr {
-  color: var(--color-negative-text);
+  white-space: nowrap;
 }
 
 .commandActions {
@@ -95,11 +56,27 @@
   gap: var(--space-2);
 }
 
+/* Asymmetric Insights Band (Allocation + Compact Freshness) */
+.insightsGrid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: var(--space-4);
+  align-items: start;
+  min-width: 0;
+}
+
+@media (min-width: 1024px) {
+  .insightsGrid {
+    grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
+  }
+}
+
 /* Split Two-Column Band */
 .twoColGrid {
   display: grid;
   grid-template-columns: 1fr;
   gap: var(--space-4);
+  align-items: start;
   min-width: 0;
 }
 

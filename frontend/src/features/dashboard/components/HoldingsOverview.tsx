@@ -2,11 +2,12 @@ import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ArrowUpDown,
-  ExternalLink,
   Briefcase,
+  ExternalLink,
   Layers,
   ChevronLeft,
   ChevronRight,
+  TrendingUp,
 } from 'lucide-react';
 import { useDashboardHoldings } from '../hooks/useDashboard';
 import { PriceFreshnessBadge } from '@/features/watchlists/components/PriceFreshnessBadge';
@@ -176,9 +177,20 @@ export const HoldingsOverview: React.FC<HoldingsOverviewProps> = ({
                       className="hover:bg-[var(--color-surface-hover)] transition-colors"
                     >
                       <td className="py-2.5 pr-3">
-                        <div className="font-semibold text-[var(--color-text-primary)] truncate max-w-xs">
-                          {holding.display_name}
-                        </div>
+                        {holding.instrument_id ? (
+                          <Link
+                            to={`/markets?instrument=${holding.instrument_id}`}
+                            title="Open chart in Markets"
+                            className="inline-flex items-center gap-1.5 font-semibold text-[var(--color-text-primary)] hover:text-[var(--color-brand-primary)] transition-colors max-w-xs"
+                          >
+                            <span className="truncate">{holding.display_name}</span>
+                            <TrendingUp className="h-3 w-3 shrink-0 opacity-70" aria-hidden="true" />
+                          </Link>
+                        ) : (
+                          <div className="font-semibold text-[var(--color-text-primary)] truncate max-w-xs">
+                            {holding.display_name}
+                          </div>
+                        )}
                         <div className="text-[10px] text-[var(--color-text-muted)] flex items-center gap-1.5 mt-0.5">
                           <span className="capitalize">{holding.category.replace('_', ' ')}</span>
                           {holding.quantity && <span>• {holding.quantity} units</span>}
@@ -223,7 +235,7 @@ export const HoldingsOverview: React.FC<HoldingsOverviewProps> = ({
 
                       <td className="py-2.5 pl-2 text-right">
                         <Link
-                          to={`/investments/${holding.id}`}
+                          to={`/portfolios/${holding.portfolio_id}?holding=${holding.id}`}
                           className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--color-brand-primary)] hover:underline"
                         >
                           <span>Details</span>
@@ -256,9 +268,18 @@ export const HoldingsOverview: React.FC<HoldingsOverviewProps> = ({
                 >
                   <div className="flex items-start justify-between gap-2 min-w-0">
                     <div className="min-w-0">
-                      <div className="font-semibold text-[var(--color-text-primary)] text-sm truncate">
-                        {holding.display_name}
-                      </div>
+                      {holding.instrument_id ? (
+                        <Link
+                          to={`/markets?instrument=${holding.instrument_id}`}
+                          className="font-semibold text-[var(--color-text-primary)] hover:text-[var(--color-brand-primary)] text-sm truncate block"
+                        >
+                          {holding.display_name}
+                        </Link>
+                      ) : (
+                        <div className="font-semibold text-[var(--color-text-primary)] text-sm truncate">
+                          {holding.display_name}
+                        </div>
+                      )}
                       <div className="text-[10px] text-[var(--color-text-muted)] mt-0.5 truncate">
                         {holding.portfolio_name} • {holding.category.replace('_', ' ')}
                       </div>

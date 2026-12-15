@@ -1,6 +1,7 @@
 export interface InvestmentListItem {
   id: string;
   portfolio: string;
+  instrument?: string | null;
   category: string;
   asset_type: string;
   display_name: string;

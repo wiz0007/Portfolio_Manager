@@ -143,10 +143,10 @@ describe('MarketOverviewPage Crypto and Mutual Funds Integration', () => {
     });
   });
 
-  const renderComponent = () =>
+  const renderComponent = (initialEntries = ['/markets']) =>
     render(
       <QueryClientProvider client={queryClient}>
-        <MemoryRouter>
+        <MemoryRouter initialEntries={initialEntries}>
           <MarketOverviewPage />
         </MemoryRouter>
       </QueryClientProvider>
@@ -211,6 +211,27 @@ describe('MarketOverviewPage Crypto and Mutual Funds Integration', () => {
     await waitFor(() => {
       expect(screen.getByText('Pending Valuation Fund')).toBeInTheDocument();
       expect(screen.getByText('—')).toBeInTheDocument();
+    });
+  });
+
+  it('deep-links via ?instrument=<id> to load the selected instrument chart and tab directly', async () => {
+    vi.mocked(marketDataApi.getInstrument).mockResolvedValueOnce({
+      id: 'mf-1',
+      symbol: '120716',
+      name: 'UTI Nifty 50 Index Fund',
+      asset_class: 'MUTUAL_FUND',
+      exchange: 'AMFI',
+      currency: 'INR',
+      is_active: true,
+      created_at: '2026-11-01T00:00:00Z',
+      updated_at: '2026-11-01T00:00:00Z',
+    });
+
+    renderComponent(['/markets?instrument=mf-1']);
+
+    await waitFor(() => {
+      expect(marketDataApi.getInstrument).toHaveBeenCalledWith('mf-1');
+      expect(screen.getByText('UTI Nifty 50 Index Fund')).toBeInTheDocument();
     });
   });
 });

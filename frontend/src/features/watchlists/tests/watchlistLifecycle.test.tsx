@@ -138,8 +138,8 @@ describe('WatchlistPage Lifecycle', () => {
 
     renderWatchlistPage();
 
-    // Check title and metrics
-    expect(screen.getByText('Market Watchlist')).toBeDefined();
+    // Check metrics and items
+    expect(screen.getByText('Watched')).toBeDefined();
     expect(screen.getByText('2')).toBeDefined(); // Total watched
     expect(screen.getAllByText('1').length).toBeGreaterThan(0); // 1 gainer, 1 loser, 1 alert
 
@@ -196,7 +196,7 @@ describe('WatchlistPage Lifecycle', () => {
 
     renderWatchlistPage();
 
-    const addButton = screen.getByText('Add Instrument');
+    const addButton = screen.getByRole('button', { name: 'Instrument' });
     fireEvent.click(addButton);
 
     expect(screen.getAllByText('Add to Watchlist').length).toBeGreaterThan(0);

@@ -1,5 +1,5 @@
 import React from 'react';
-import { ShieldCheck, AlertTriangle, AlertCircle, Clock, CheckCircle2, HelpCircle } from 'lucide-react';
+import { ShieldCheck, AlertCircle, Clock, CheckCircle2, HelpCircle } from 'lucide-react';
 import { useDashboardDataQuality } from '../hooks/useDashboard';
 import styles from './DashboardSection.module.css';
 
@@ -17,7 +17,7 @@ export const ValuationDataQuality: React.FC<ValuationDataQualityProps> = ({
   if (isLoading) {
     return (
       <div className={`${styles.panel} ${styles.stateCompact} animate-pulse ${className}`.trim()}>
-        <span className={styles.stateDesc}>Analyzing data reliability...</span>
+        <span className={styles.stateDesc}>Loading freshness...</span>
       </div>
     );
   }
@@ -26,33 +26,7 @@ export const ValuationDataQuality: React.FC<ValuationDataQualityProps> = ({
     return null;
   }
 
-  const { overall_status, total_active_holdings, categories } = qualityData;
-
-  const getStatusBadge = () => {
-    switch (overall_status) {
-      case 'HEALTHY':
-        return (
-          <span className={`${styles.statusPill} ${styles.statusHealthy}`}>
-            <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
-            <span>Reliable Valuations</span>
-          </span>
-        );
-      case 'WARNING':
-        return (
-          <span className={`${styles.statusPill} ${styles.statusWarn}`}>
-            <Clock className="h-3 w-3" aria-hidden="true" />
-            <span>Stale Valuations Detected</span>
-          </span>
-        );
-      case 'INCOMPLETE':
-        return (
-          <span className={`${styles.statusPill} ${styles.statusError}`}>
-            <AlertTriangle className="h-3 w-3" aria-hidden="true" />
-            <span>Incomplete Pricing Data</span>
-          </span>
-        );
-    }
-  };
+  const { total_active_holdings, categories } = qualityData;
 
   const valuedCount = categories.valued?.count ?? 0;
   const staleCount = categories.stale?.count ?? 0;
@@ -68,70 +42,58 @@ export const ValuationDataQuality: React.FC<ValuationDataQualityProps> = ({
             <ShieldCheck className={styles.panelTitleIcon} aria-hidden="true" />
             <span>Data Reliability & Freshness</span>
           </h2>
-          <p className={styles.panelMeta}>
-            Transparency status on {total_active_holdings} active{' '}
-            {total_active_holdings === 1 ? 'holding' : 'holdings'}
-          </p>
         </div>
 
-        <div>{getStatusBadge()}</div>
+        <span className={styles.headerCountMeta}>
+          {total_active_holdings} {total_active_holdings === 1 ? 'holding' : 'holdings'}
+        </span>
       </div>
 
-      {/* Compact 5-cell breakdown; only non-zero issue categories receive alert accent */}
-      <div className={styles.diagGrid}>
-        <div className={styles.diagTile}>
-          <div className={styles.diagLabel}>
-            <span>Up-to-Date</span>
-            <CheckCircle2 className="h-3 w-3 text-[var(--color-positive-text)]" aria-hidden="true" />
-          </div>
-          <div className={`${styles.diagCount} ${styles.diagCountPositive}`}>{valuedCount}</div>
+      {/* Compact inline freshness pills sized to content (no stretched empty boxes) */}
+      <div className={styles.diagChipList}>
+        <div className={styles.diagChip}>
+          <CheckCircle2 className="h-3.5 w-3.5 text-[var(--color-positive-text)] shrink-0" aria-hidden="true" />
+          <span className={styles.diagChipLabel}>Up-to-Date</span>
+          <span className={`${styles.diagChipCount} ${styles.diagCountPositive}`}>{valuedCount}</span>
         </div>
 
-        <div className={`${styles.diagTile} ${staleCount > 0 ? styles.diagTileWarn : ''}`.trim()}>
-          <div className={styles.diagLabel}>
-            <span>Stale</span>
-            <Clock
-              className={`h-3 w-3 ${staleCount > 0 ? 'text-[var(--color-warning-text)]' : ''}`.trim()}
-              aria-hidden="true"
-            />
-          </div>
-          <div className={`${styles.diagCount} ${staleCount > 0 ? styles.diagCountWarn : ''}`.trim()}>
+        <div className={`${styles.diagChip} ${staleCount > 0 ? styles.diagTileWarn : ''}`.trim()}>
+          <Clock
+            className={`h-3.5 w-3.5 shrink-0 ${staleCount > 0 ? 'text-[var(--color-warning-text)]' : ''}`.trim()}
+            aria-hidden="true"
+          />
+          <span className={styles.diagChipLabel}>Stale</span>
+          <span className={`${styles.diagChipCount} ${staleCount > 0 ? styles.diagCountWarn : ''}`.trim()}>
             {staleCount}
-          </div>
+          </span>
         </div>
 
-        <div className={`${styles.diagTile} ${missingCount > 0 ? styles.diagTileError : ''}`.trim()}>
-          <div className={styles.diagLabel}>
-            <span>Missing</span>
-            <AlertCircle
-              className={`h-3 w-3 ${missingCount > 0 ? 'text-[var(--color-negative-text)]' : ''}`.trim()}
-              aria-hidden="true"
-            />
-          </div>
-          <div className={`${styles.diagCount} ${missingCount > 0 ? styles.diagCountError : ''}`.trim()}>
+        <div className={`${styles.diagChip} ${missingCount > 0 ? styles.diagTileError : ''}`.trim()}>
+          <AlertCircle
+            className={`h-3.5 w-3.5 shrink-0 ${missingCount > 0 ? 'text-[var(--color-negative-text)]' : ''}`.trim()}
+            aria-hidden="true"
+          />
+          <span className={styles.diagChipLabel}>Missing</span>
+          <span className={`${styles.diagChipCount} ${missingCount > 0 ? styles.diagCountError : ''}`.trim()}>
             {missingCount}
-          </div>
+          </span>
         </div>
 
-        <div className={`${styles.diagTile} ${awaitingCount > 0 ? styles.diagTileInfo : ''}`.trim()}>
-          <div className={styles.diagLabel}>
-            <span>Awaiting</span>
-            <HelpCircle
-              className={`h-3 w-3 ${awaitingCount > 0 ? 'text-[var(--color-info-text)]' : ''}`.trim()}
-              aria-hidden="true"
-            />
-          </div>
-          <div className={`${styles.diagCount} ${awaitingCount > 0 ? styles.diagCountInfo : ''}`.trim()}>
+        <div className={`${styles.diagChip} ${awaitingCount > 0 ? styles.diagTileInfo : ''}`.trim()}>
+          <HelpCircle
+            className={`h-3.5 w-3.5 shrink-0 ${awaitingCount > 0 ? 'text-[var(--color-info-text)]' : ''}`.trim()}
+            aria-hidden="true"
+          />
+          <span className={styles.diagChipLabel}>Awaiting</span>
+          <span className={`${styles.diagChipCount} ${awaitingCount > 0 ? styles.diagCountInfo : ''}`.trim()}>
             {awaitingCount}
-          </div>
+          </span>
         </div>
 
-        <div className={styles.diagTile}>
-          <div className={styles.diagLabel}>
-            <span>Manual</span>
-            <ShieldCheck className="h-3 w-3" aria-hidden="true" />
-          </div>
-          <div className={styles.diagCount}>{unsupportedCount}</div>
+        <div className={styles.diagChip}>
+          <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span className={styles.diagChipLabel}>Manual</span>
+          <span className={styles.diagChipCount}>{unsupportedCount}</span>
         </div>
       </div>
     </section>

@@ -1,4 +1,5 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
+import { Moon, Sun } from 'lucide-react';
 import { ThemeTransitionOrigin, useTheme } from '@/app/providers';
 import { ThemeToggleProps } from './ThemeToggle.types';
 import styles from './ThemeToggle.module.css';
@@ -8,6 +9,7 @@ const MAX_PULL_DISTANCE_PX = 22;
 
 export const ThemeToggle: React.FC<ThemeToggleProps> = ({
   className = '',
+  variant = 'lamp',
 }) => {
   const { theme, toggleTheme } = useTheme();
   const isDark = theme === 'dark';
@@ -120,6 +122,27 @@ export const ThemeToggle: React.FC<ThemeToggleProps> = ({
   };
 
   const actionLabel = isDark ? 'Switch to light mode' : 'Switch to dark mode';
+
+  if (variant === 'compact') {
+    return (
+      <button
+        ref={buttonRef}
+        type="button"
+        onClick={() => toggleTheme(getLampOrigin())}
+        aria-label={actionLabel}
+        aria-pressed={!isDark}
+        title={actionLabel}
+        className={`${styles.compactButton} ${className}`.trim()}
+      >
+        {isDark ? (
+          <Sun className="h-4 w-4" aria-hidden="true" />
+        ) : (
+          <Moon className="h-4 w-4" aria-hidden="true" />
+        )}
+      </button>
+    );
+  }
+
   const lampOffset = isDragging ? dragOffset * 0.65 : 0;
   const knobExtraOffset = isDragging ? dragOffset * 0.35 : 0;
 

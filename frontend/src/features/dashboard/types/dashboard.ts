@@ -93,6 +93,7 @@ export interface AssetAllocationResponse {
 
 export interface HoldingOverviewItem {
   id: string;
+  instrument_id?: string | null;
   display_name: string;
   category: string;
   asset_type: string;

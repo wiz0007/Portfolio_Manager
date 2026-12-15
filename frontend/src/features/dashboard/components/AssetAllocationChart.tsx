@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { PieChart, Layers, Briefcase, Info, AlertTriangle } from 'lucide-react';
+import { PieChart, Layers, Briefcase, AlertTriangle } from 'lucide-react';
 import { useDashboardAllocation } from '../hooks/useDashboard';
 import styles from './DashboardSection.module.css';
 
@@ -167,17 +167,14 @@ export const AssetAllocationChart: React.FC<AssetAllocationChartProps> = ({
             })}
           </div>
 
-          {/* Tertiary: Denominator & Completeness Footnote */}
+          {/* Tertiary: Total & Completeness Footnote */}
           <div className={styles.footnoteBar}>
-            <span className="flex items-center gap-1 min-w-0">
-              <Info className="h-3 w-3 shrink-0" aria-hidden="true" />
-              <span className="truncate">
-                Valuation Denominator: {allocation.currency}{' '}
-                {denominator.toLocaleString('en-US', {
-                  minimumFractionDigits: 2,
-                  maximumFractionDigits: 2,
-                })}
-              </span>
+            <span className="truncate tabular-nums">
+              Total: {allocation.currency}{' '}
+              {denominator.toLocaleString('en-US', {
+                minimumFractionDigits: 2,
+                maximumFractionDigits: 2,
+              })}
             </span>
             {allocation.has_unvalued_assets && (
               <span className="text-[var(--color-warning-text)] font-medium">

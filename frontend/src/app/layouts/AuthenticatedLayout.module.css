@@ -1,5 +1,5 @@
 .shell {
-  --shell-header-height: 3.25rem;
+  --shell-header-height: 3.75rem;
   min-height: 100vh;
   display: flex;
   background-color: var(--color-bg-app);
@@ -9,7 +9,12 @@
               color var(--motion-duration-normal) var(--motion-ease-standard);
 }
 
-/* Desktop Sidebar: pinned to viewport height so scroll never stretches or strands footer */
+.shellResizing {
+  user-select: none;
+  cursor: col-resize;
+}
+
+/* Desktop Sidebar: pinned to viewport height & resizable via right-edge handle */
 .desktopSidebar {
   display: none;
   flex-direction: column;
@@ -28,8 +33,46 @@
               border-color var(--motion-duration-normal) var(--motion-ease-standard);
 }
 
+.desktopSidebarResizing {
+  transition: background-color var(--motion-duration-normal) var(--motion-ease-standard),
+              border-color var(--motion-duration-normal) var(--motion-ease-standard);
+}
+
 .desktopSidebarCollapsed {
   width: var(--layout-sidebar-collapsed-width);
+}
+
+.resizeHandle {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 0.5rem;
+  cursor: col-resize;
+  touch-action: none;
+  z-index: 2;
+}
+
+.resizeHandle::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 2px;
+  background-color: var(--color-brand-primary);
+  opacity: 0;
+  transition: opacity var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+.resizeHandle:hover::after,
+.resizeHandle:focus-visible::after,
+.resizeHandleActive::after {
+  opacity: 0.85;
+}
+
+.resizeHandle:focus-visible {
+  outline: none;
 }
 
 @media (min-width: 768px) {
@@ -86,56 +129,18 @@
 }
 
 .sidebarHeader {
-  height: var(--shell-header-height);
+  min-height: var(--shell-header-height);
   flex-shrink: 0;
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  padding: 0 var(--space-3);
+  padding: var(--space-2) var(--space-3-5);
   border-bottom: 1px solid var(--color-border-subtle);
 }
 
 .sidebarHeaderCollapsed {
   justify-content: center;
-  padding: 0 var(--space-2);
-}
-
-.sidebarToggleBtn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 2.375rem;
-  height: 2.375rem;
-  flex-shrink: 0;
-  border: 1px solid transparent;
-  border-radius: var(--radius-lg);
-  background: transparent;
-  color: var(--color-text-secondary);
-  cursor: pointer;
-  transition: background-color var(--motion-duration-fast) var(--motion-ease-out),
-              color var(--motion-duration-fast) var(--motion-ease-out),
-              border-color var(--motion-duration-fast) var(--motion-ease-out),
-              transform var(--motion-duration-fast) var(--motion-ease-out);
-}
-
-.sidebarToggleBtn:hover {
-  background-color: var(--color-surface-hover);
-  color: var(--color-text-primary);
-}
-
-.sidebarToggleBtn:active {
-  transform: scale(0.96);
-}
-
-.sidebarToggleBtn:focus-visible {
-  outline: 2px solid var(--color-focus-ring);
-  outline-offset: 2px;
-}
-
-.sidebarToggleBtnCollapsed {
-  background-color: var(--color-surface-card);
-  border-color: var(--color-border-base);
-  color: var(--color-text-primary);
+  padding: var(--space-2);
 }
 
 .brandLink {
@@ -147,6 +152,11 @@
   text-decoration: none;
   border-radius: var(--radius-lg);
   padding: var(--space-1);
+}
+
+.brandLinkCollapsed {
+  flex: 0 0 auto;
+  justify-content: center;
 }
 
 .brandLink:focus-visible {
@@ -333,68 +343,12 @@
   padding: var(--space-3);
   display: flex;
   flex-direction: column;
-  gap: var(--space-2-5);
+  gap: var(--space-2);
 }
 
 .sidebarFooterCollapsed {
   padding: var(--space-2-5) var(--space-2);
   align-items: center;
-}
-
-.dbStatusRow {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-1-5) var(--space-2);
-  border-radius: var(--radius-md);
-  background-color: var(--color-bg-subtle);
-  font-size: var(--font-size-2xs);
-  color: var(--color-text-secondary);
-  min-width: 0;
-}
-
-.dbStatusRowCollapsed {
-  justify-content: center;
-  width: 2.375rem;
-  height: 2rem;
-  padding: 0;
-}
-
-.dbDot {
-  width: 0.4375rem;
-  height: 0.4375rem;
-  border-radius: var(--radius-full);
-  flex-shrink: 0;
-}
-
-.dbDotConnected {
-  background-color: var(--color-positive);
-}
-
-.dbDotChecking {
-  background-color: var(--color-warning);
-}
-
-.dbDotUnavailable {
-  background-color: var(--color-negative);
-}
-
-.dbIconConnected {
-  color: var(--color-positive-text);
-}
-
-.dbIconChecking {
-  color: var(--color-warning-text);
-}
-
-.dbIconUnavailable {
-  color: var(--color-negative-text);
-}
-
-.dbLabel {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .userRow {
@@ -522,9 +476,9 @@
   position: sticky;
   top: 0;
   z-index: var(--z-index-header);
-  height: var(--shell-header-height);
+  min-height: var(--shell-header-height);
   flex-shrink: 0;
-  padding: 0 var(--space-5);
+  padding: var(--space-2) var(--space-5);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -639,13 +593,6 @@
   }
 }
 
-.lampAnchor {
-  position: absolute;
-  top: 100%;
-  right: var(--space-5);
-  z-index: var(--z-index-header);
-}
-
 /* Verification Banner */
 .verificationBanner {
   display: flex;
@@ -695,11 +642,7 @@
 
 @media (max-width: 768px) {
   .navbar {
-    padding: 0 var(--space-4);
-  }
-
-  .lampAnchor {
-    right: var(--space-4);
+    padding: var(--space-2) var(--space-4);
   }
 
   .main {

@@ -64,7 +64,8 @@ describe('PortfoliosPage', () => {
     expect(screen.getByText('Retirement Growth')).toBeInTheDocument();
     expect(screen.getByText('Long term index funds')).toBeInTheDocument();
     expect(screen.getByText('INR')).toBeInTheDocument();
-    expect(screen.getByText(/view details/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Open Retirement Growth' })).toBeInTheDocument();
+    expect(screen.queryByText(/view details/i)).not.toBeInTheDocument();
   });
 
   it('opens delete confirmation modal when delete button is clicked', () => {

@@ -5,7 +5,6 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { DashboardPage } from './DashboardPage';
 import * as authHooks from '@/features/authentication/hooks/useAuth';
 import * as dashboardHooks from '@/features/dashboard/hooks/useDashboard';
-import * as healthHooks from '@/shared/hooks/useHealth';
 
 vi.mock('@/features/authentication/hooks/useAuth', () => ({
   useCurrentUser: vi.fn(),
@@ -18,10 +17,6 @@ vi.mock('@/features/dashboard/hooks/useDashboard', () => ({
   useDashboardRecentActivity: vi.fn().mockReturnValue({ data: [], isLoading: false, isError: false }),
   useDashboardDataQuality: vi.fn().mockReturnValue({ data: undefined, isLoading: false, isError: false }),
   useDashboardWatchlistPreview: vi.fn().mockReturnValue({ data: [], isLoading: false, isError: false }),
-}));
-
-vi.mock('@/shared/hooks/useHealth', () => ({
-  useHealthCheck: vi.fn(),
 }));
 
 const renderWithProviders = (ui: React.ReactElement) => {
@@ -56,16 +51,13 @@ describe('DashboardPage', () => {
       refetch: vi.fn(),
     });
 
-    (healthHooks.useHealthCheck as any).mockReturnValue({
-      data: { status: 'healthy', database: 'connected' },
-      isLoading: false,
-      isError: false,
-    });
-
     renderWithProviders(<DashboardPage />);
 
     expect(screen.getByText(/welcome back, ayush kumar!/i)).toBeInTheDocument();
     expect(screen.getByText('Loading active portfolios...')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Portfolio' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Investment' })).toBeInTheDocument();
+    expect(screen.queryByText(/service connected/i)).not.toBeInTheDocument();
     // Must NOT show 0 or empty state message
     expect(screen.queryByText('No active portfolios yet')).not.toBeInTheDocument();
     expect(screen.queryByText(/you haven't created a portfolio yet/i)).not.toBeInTheDocument();
@@ -95,12 +87,6 @@ describe('DashboardPage', () => {
       isLoading: false,
       isError: false,
       refetch: vi.fn(),
-    });
-
-    (healthHooks.useHealthCheck as any).mockReturnValue({
-      data: { status: 'healthy', database: 'connected' },
-      isLoading: false,
-      isError: false,
     });
 
     renderWithProviders(<DashboardPage />);
@@ -152,12 +138,6 @@ describe('DashboardPage', () => {
       refetch: vi.fn(),
     });
 
-    (healthHooks.useHealthCheck as any).mockReturnValue({
-      data: { status: 'healthy', database: 'connected' },
-      isLoading: false,
-      isError: false,
-    });
-
     renderWithProviders(<DashboardPage />);
 
     expect(screen.getByText('2')).toBeInTheDocument();
@@ -186,12 +166,6 @@ describe('DashboardPage', () => {
       isLoading: false,
       isError: true,
       refetch: mockRefetch,
-    });
-
-    (healthHooks.useHealthCheck as any).mockReturnValue({
-      data: { status: 'healthy', database: 'connected' },
-      isLoading: false,
-      isError: false,
     });
 
     renderWithProviders(<DashboardPage />);
@@ -232,12 +206,6 @@ describe('DashboardPage', () => {
       refetch: mockRefetch,
     });
 
-    (healthHooks.useHealthCheck as any).mockReturnValue({
-      data: { status: 'healthy', database: 'connected' },
-      isLoading: false,
-      isError: false,
-    });
-
     renderWithProviders(<DashboardPage />);
 
     // Existing data remains visible
@@ -247,75 +215,5 @@ describe('DashboardPage', () => {
     expect(screen.getByText(/unable to load dashboard/i)).toBeInTheDocument();
     // NOT replaced with empty state
     expect(screen.queryByText(/you haven't created a portfolio yet/i)).not.toBeInTheDocument();
-  });
-
-  it('displays Checking connection... when database health check is loading', () => {
-    (authHooks.useCurrentUser as any).mockReturnValue({
-      data: { id: 'u-123', full_name: 'Ayush Kumar', email: 'ayush@example.com' },
-    });
-    (dashboardHooks.useDashboardOverview as any).mockReturnValue({
-      data: { user: { id: 'u-123', full_name: 'Ayush Kumar', email: 'ayush@example.com' }, portfolio_count: 0, recent_portfolios: [] },
-      isLoading: false,
-      isError: false,
-      refetch: vi.fn(),
-    });
-    (healthHooks.useHealthCheck as any).mockReturnValue({
-      data: null,
-      isLoading: true,
-      isError: false,
-    });
-
-    renderWithProviders(<DashboardPage />);
-
-    const checkingElements = screen.getAllByText(/checking connection\.\.\./i);
-    expect(checkingElements.length).toBeGreaterThan(0);
-    expect(screen.queryByText(/service connected/i)).not.toBeInTheDocument();
-  });
-
-  it('displays Service connected when database health check succeeds', () => {
-    (authHooks.useCurrentUser as any).mockReturnValue({
-      data: { id: 'u-123', full_name: 'Ayush Kumar', email: 'ayush@example.com' },
-    });
-    (dashboardHooks.useDashboardOverview as any).mockReturnValue({
-      data: { user: { id: 'u-123', full_name: 'Ayush Kumar', email: 'ayush@example.com' }, portfolio_count: 0, recent_portfolios: [] },
-      isLoading: false,
-      isError: false,
-      refetch: vi.fn(),
-    });
-    (healthHooks.useHealthCheck as any).mockReturnValue({
-      data: { status: 'healthy', database: 'connected' },
-      isLoading: false,
-      isError: false,
-    });
-
-    renderWithProviders(<DashboardPage />);
-
-    const connectedElements = screen.getAllByText(/service connected/i);
-    expect(connectedElements.length).toBeGreaterThan(0);
-  });
-
-  it('displays Connection unavailable when database health check fails, without crashing dashboard', () => {
-    (authHooks.useCurrentUser as any).mockReturnValue({
-      data: { id: 'u-123', full_name: 'Ayush Kumar', email: 'ayush@example.com' },
-    });
-    (dashboardHooks.useDashboardOverview as any).mockReturnValue({
-      data: { user: { id: 'u-123', full_name: 'Ayush Kumar', email: 'ayush@example.com' }, portfolio_count: 0, recent_portfolios: [] },
-      isLoading: false,
-      isError: false,
-      refetch: vi.fn(),
-    });
-    (healthHooks.useHealthCheck as any).mockReturnValue({
-      data: null,
-      isLoading: false,
-      isError: true,
-    });
-
-    renderWithProviders(<DashboardPage />);
-
-    const unavailableElements = screen.getAllByText(/connection unavailable/i);
-    expect(unavailableElements.length).toBeGreaterThan(0);
-    // Dashboard content remains rendered and functional
-    expect(screen.getByText(/welcome back, ayush kumar!/i)).toBeInTheDocument();
-    expect(screen.getByText(/you haven't created a portfolio yet/i)).toBeInTheDocument();
   });
 });

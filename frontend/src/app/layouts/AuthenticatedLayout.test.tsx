@@ -1,19 +1,14 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AuthenticatedLayout } from './AuthenticatedLayout';
 import { ThemeProvider } from '@/app/providers';
 import * as authHooks from '@/features/authentication/hooks/useAuth';
-import * as healthHooks from '@/shared/hooks/useHealth';
 
 vi.mock('@/features/authentication/hooks/useAuth', () => ({
   useCurrentUser: vi.fn(),
   useLogout: vi.fn(),
-}));
-
-vi.mock('@/shared/hooks/useHealth', () => ({
-  useHealthCheck: vi.fn(),
 }));
 
 const renderLayout = (initialRoute = '/dashboard') => {
@@ -41,7 +36,11 @@ const renderLayout = (initialRoute = '/dashboard') => {
 };
 
 describe('AuthenticatedLayout', () => {
-  it('renders sidebar navigation links and active page title', () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+  });
+
+  it('renders sidebar navigation links, active page title, and omits DB status noise and desktop menu button', () => {
     (authHooks.useCurrentUser as any).mockReturnValue({
       data: {
         id: '123-uuid',
@@ -54,17 +53,14 @@ describe('AuthenticatedLayout', () => {
       mutate: vi.fn(),
       isPending: false,
     });
-    (healthHooks.useHealthCheck as any).mockReturnValue({
-      data: { status: 'healthy', database: 'connected' },
-      isLoading: false,
-      isError: false,
-    });
 
     renderLayout('/dashboard');
 
     expect(screen.getAllByText(/portfolio manager/i)[0]).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Dashboard' })).toBeInTheDocument();
     expect(screen.queryByText('Dashboard Overview')).not.toBeInTheDocument();
+    expect(screen.queryByText(/DB: Connected/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /collapse sidebar/i })).not.toBeInTheDocument();
     expect(screen.getAllByText('Portfolios')[0]).toBeInTheDocument();
     expect(screen.getAllByText('Analytics')[0]).toBeInTheDocument();
     expect(screen.getAllByText('Watchlist')[0]).toBeInTheDocument();
@@ -87,11 +83,6 @@ describe('AuthenticatedLayout', () => {
       mutate: mockLogout,
       isPending: false,
     });
-    (healthHooks.useHealthCheck as any).mockReturnValue({
-      data: { status: 'healthy', database: 'connected' },
-      isLoading: false,
-      isError: false,
-    });
 
     renderLayout('/dashboard');
 
@@ -102,89 +93,66 @@ describe('AuthenticatedLayout', () => {
     }
   });
 
-  it('displays DB: Checking... when health status is loading', () => {
+  it('supports resizing and collapsing the desktop sidebar via edge handle and Ctrl+B', () => {
+    if (typeof window.PointerEvent === 'undefined') {
+      class MockPointerEvent extends MouseEvent {
+        pointerId: number;
+        pointerType: string;
+        constructor(type: string, params: PointerEventInit = {}) {
+          super(type, params);
+          this.pointerId = params.pointerId ?? 1;
+          this.pointerType = params.pointerType ?? 'mouse';
+        }
+      }
+      window.PointerEvent = MockPointerEvent as unknown as typeof PointerEvent;
+    }
+
     (authHooks.useCurrentUser as any).mockReturnValue({
       data: { id: '123-uuid', full_name: 'Jane Doe', email: 'jane@example.com' },
       isLoading: false,
     });
     (authHooks.useLogout as any).mockReturnValue({ mutate: vi.fn(), isPending: false });
-    (healthHooks.useHealthCheck as any).mockReturnValue({
-      data: null,
-      isLoading: true,
-      isError: false,
-    });
-
-    renderLayout('/dashboard');
-    expect(screen.getAllByText('DB: Checking...')[0]).toBeInTheDocument();
-  });
-
-  it('displays DB: Unavailable when health check fails or reports disconnected', () => {
-    (authHooks.useCurrentUser as any).mockReturnValue({
-      data: { id: '123-uuid', full_name: 'Jane Doe', email: 'jane@example.com' },
-      isLoading: false,
-    });
-    (authHooks.useLogout as any).mockReturnValue({ mutate: vi.fn(), isPending: false });
-    (healthHooks.useHealthCheck as any).mockReturnValue({
-      data: null,
-      isLoading: false,
-      isError: true,
-    });
-
-    renderLayout('/dashboard');
-    expect(screen.getAllByText('DB: Unavailable')[0]).toBeInTheDocument();
-  });
-
-  it('keeps desktop sidebar fixed to viewport height and supports collapsing', () => {
-    window.localStorage.clear();
-    (authHooks.useCurrentUser as any).mockReturnValue({
-      data: { id: '123-uuid', full_name: 'Jane Doe', email: 'jane@example.com' },
-      isLoading: false,
-    });
-    (authHooks.useLogout as any).mockReturnValue({ mutate: vi.fn(), isPending: false });
-    (healthHooks.useHealthCheck as any).mockReturnValue({
-      data: { status: 'healthy', database: 'connected' },
-      isLoading: false,
-      isError: false,
-    });
 
     renderLayout('/dashboard');
 
     const desktopSidebar = screen.getByTestId('desktop-sidebar');
     expect(desktopSidebar).toHaveAttribute('data-collapsed', 'false');
+    expect(desktopSidebar).toHaveStyle({ width: '248px' });
 
-    const collapseBtn = screen.getByRole('button', { name: 'Collapse sidebar' });
-    expect(collapseBtn).toHaveAttribute('aria-expanded', 'true');
-    fireEvent.click(collapseBtn);
+    const resizeHandle = screen.getByRole('separator', { name: 'Resize sidebar' });
 
+    // Double-clicking the resize handle toggles collapsed rail
+    fireEvent.doubleClick(resizeHandle);
     expect(desktopSidebar).toHaveAttribute('data-collapsed', 'true');
+    expect(desktopSidebar).toHaveStyle({ width: '72px' });
     expect(window.localStorage.getItem('pm_sidebar_collapsed')).toBe('true');
 
-    // Expand toggle remains in the exact same top-left header slot and re-opens the sidebar
-    const expandBtn = screen.getByRole('button', { name: 'Expand sidebar' });
-    expect(expandBtn).toHaveAttribute('aria-expanded', 'false');
-    fireEvent.click(expandBtn);
+    // Keyboard ArrowRight expands from collapsed rail and widens cleanly
+    fireEvent.keyDown(resizeHandle, { key: 'ArrowRight' });
     expect(desktopSidebar).toHaveAttribute('data-collapsed', 'false');
-    expect(window.localStorage.getItem('pm_sidebar_collapsed')).toBe('false');
+    expect(desktopSidebar).toHaveStyle({ width: '188px' });
 
-    // Ctrl+B keyboard shortcut toggles sidebar cleanly when not inside an input
+    // Pointer drag widens within clamped bounds and persists width
+    fireEvent.pointerDown(resizeHandle, { button: 0, pointerType: 'mouse', clientX: 188 });
+    fireEvent.pointerMove(window, { clientX: 290 });
+    fireEvent.pointerUp(window, { clientX: 290 });
+    expect(desktopSidebar).toHaveStyle({ width: '290px' });
+    expect(window.localStorage.getItem('pm_sidebar_width')).toBe('290');
+
+    // Ctrl+B keyboard shortcut collapses and restores cleanly when not inside an input
     fireEvent.keyDown(window, { key: 'b', ctrlKey: true });
     expect(desktopSidebar).toHaveAttribute('data-collapsed', 'true');
     fireEvent.keyDown(window, { key: 'b', ctrlKey: true });
     expect(desktopSidebar).toHaveAttribute('data-collapsed', 'false');
+    expect(desktopSidebar).toHaveStyle({ width: '290px' });
   });
 
   it('opens and closes mobile drawer via button and Escape key and resolves sub-route titles', () => {
-    window.localStorage.clear();
     (authHooks.useCurrentUser as any).mockReturnValue({
       data: { id: '123-uuid', full_name: '', email: 'fallback@example.com' },
       isLoading: false,
     });
     (authHooks.useLogout as any).mockReturnValue({ mutate: vi.fn(), isPending: false });
-    (healthHooks.useHealthCheck as any).mockReturnValue({
-      data: { status: 'healthy', database: 'connected' },
-      isLoading: false,
-      isError: false,
-    });
 
     renderLayout('/investments/new');
     expect(screen.getByRole('heading', { name: 'Add Investment' })).toBeInTheDocument();

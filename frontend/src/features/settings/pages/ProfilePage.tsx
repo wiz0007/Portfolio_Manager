@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { User, Mail, Calendar, Shield, Save, Database } from 'lucide-react';
+import { User, Mail, Calendar, Save } from 'lucide-react';
 import { useCurrentUser, useUpdateProfile } from '@/features/authentication/hooks/useAuth';
 import { Card, CardTitle, CardDescription } from '@/shared/ui/Card';
 import { Button } from '@/shared/ui/Button';
@@ -58,14 +58,7 @@ export const ProfilePage: React.FC = () => {
     : 'Recent';
 
   return (
-    <div className="space-y-6 max-w-4xl">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight text-theme-text">Profile Settings</h1>
-        <p className="text-sm text-theme-text-muted">
-          Manage your personal identity and account details across the platform.
-        </p>
-      </div>
-
+    <div className="space-y-4 max-w-2xl">
       {successMessage && (
         <Alert variant="success" title="Success">
           {successMessage}
@@ -79,15 +72,15 @@ export const ProfilePage: React.FC = () => {
       )}
 
       {/* Editable Profile Information */}
-      <Card className="border-theme-border bg-theme-card p-6">
-        <CardTitle className="text-lg text-theme-text mb-1">Personal Details</CardTitle>
-        <CardDescription className="text-xs text-theme-text-muted mb-6">
-          Your full name is used across dashboards, portfolio reports, and session headers.
+      <Card className="border-[var(--color-border-subtle)] bg-[var(--color-surface-card)] p-5">
+        <CardTitle className="text-base text-[var(--color-text-primary)] mb-1">Personal Details</CardTitle>
+        <CardDescription className="text-xs text-[var(--color-text-muted)] mb-4">
+          Update the display name shown across your portfolios and header.
         </CardDescription>
 
-        <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
-          <div className="space-y-2">
-            <Label htmlFor="full_name" className="text-theme-text-secondary">
+        <form onSubmit={handleSubmit(onSubmit)} className="space-y-3">
+          <div className="space-y-1.5">
+            <Label htmlFor="full_name" className="text-[var(--color-text-secondary)]">
               Full Name
             </Label>
             <div className="relative">
@@ -96,80 +89,51 @@ export const ProfilePage: React.FC = () => {
                 type="text"
                 disabled={isPending}
                 placeholder="Enter your full name"
-                className="bg-theme-surface border-theme-border text-theme-text pl-10"
+                className="bg-[var(--color-bg-subtle)] border-[var(--color-border-subtle)] text-[var(--color-text-primary)] pl-10"
                 {...register('full_name')}
               />
-              <User className="absolute left-3 top-3 h-4 w-4 text-theme-text-muted pointer-events-none" />
+              <User className="absolute left-3 top-3 h-4 w-4 text-[var(--color-text-muted)] pointer-events-none" />
             </div>
             {errors.full_name && (
-              <p className="text-xs text-theme-negative">{errors.full_name.message}</p>
+              <p className="text-xs text-[var(--color-negative-text)]">{errors.full_name.message}</p>
             )}
           </div>
 
-          <div className="flex items-center gap-3 pt-2">
+          <div className="flex items-center gap-3 pt-1">
             <Button
               type="submit"
+              size="sm"
               disabled={isPending || !isDirty}
-              className="bg-theme-primary text-theme-text-inverse hover:bg-theme-primary-hover shadow-sm"
+              leftIcon={<Save className="h-3.5 w-3.5" aria-hidden="true" />}
             >
-              <Save className="mr-2 h-4 w-4" />
               {isPending ? 'Saving...' : 'Save Changes'}
             </Button>
             {isDirty && !isPending && (
-              <span className="text-xs text-amber-400">Unsaved changes</span>
+              <span className="text-xs text-[var(--color-warning-text)]">Unsaved changes</span>
             )}
           </div>
         </form>
       </Card>
 
-      {/* Read-Only Account Attributes */}
-      <Card className="border-theme-border bg-theme-card p-6">
-        <CardTitle className="text-lg text-theme-text mb-1">Account Credentials & Metadata</CardTitle>
-        <CardDescription className="text-xs text-theme-text-muted mb-6">
-          Verified system attributes maintained on the database.
-        </CardDescription>
+      {/* Account Identity Summary (no internal DB/UUID infra noise) */}
+      <Card className="border-[var(--color-border-subtle)] bg-[var(--color-surface-card)] p-5">
+        <CardTitle className="text-base text-[var(--color-text-primary)] mb-3">Account Identity</CardTitle>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div className="p-4 rounded-lg bg-theme-surface border border-theme-border space-y-1">
-            <div className="flex items-center gap-2 text-xs font-semibold text-theme-text-muted uppercase tracking-wider">
-              <Mail className="h-4 w-4 text-theme-primary" /> Registered Email
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="p-3.5 rounded-lg bg-[var(--color-bg-subtle)] border border-[var(--color-border-subtle)] space-y-1">
+            <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--color-text-muted)] uppercase tracking-wider">
+              <Mail className="h-3.5 w-3.5 text-[var(--color-brand-primary)]" aria-hidden="true" />
+              <span>Registered Email</span>
             </div>
-            <div className="text-sm font-medium text-theme-text break-all">{user?.email}</div>
-            <div className="text-[11px] text-theme-text-muted">
-              Unique identifier used for authentication and login.
-            </div>
+            <div className="text-xs font-medium text-[var(--color-text-primary)] break-all">{user?.email}</div>
           </div>
 
-          <div className="p-4 rounded-lg bg-theme-surface border border-theme-border space-y-1">
-            <div className="flex items-center gap-2 text-xs font-semibold text-theme-text-muted uppercase tracking-wider">
-              <Calendar className="h-4 w-4 text-theme-primary" /> Date Joined
+          <div className="p-3.5 rounded-lg bg-[var(--color-bg-subtle)] border border-[var(--color-border-subtle)] space-y-1">
+            <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--color-text-muted)] uppercase tracking-wider">
+              <Calendar className="h-3.5 w-3.5 text-[var(--color-brand-primary)]" aria-hidden="true" />
+              <span>Member Since</span>
             </div>
-            <div className="text-sm font-medium text-theme-text">{formattedDate}</div>
-            <div className="text-[11px] text-theme-text-muted">
-              Stored in UTC on PostgreSQL (displayed in your timezone).
-            </div>
-          </div>
-
-          <div className="p-4 rounded-lg bg-theme-surface border border-theme-border space-y-1">
-            <div className="flex items-center gap-2 text-xs font-semibold text-theme-text-muted uppercase tracking-wider">
-              <Shield className="h-4 w-4 text-theme-positive" /> Account ID (UUID)
-            </div>
-            <div className="text-xs font-mono text-theme-positive break-all">
-              {user?.id || '—'}
-            </div>
-            <div className="text-[11px] text-theme-text-muted">
-              Immutable primary key with UUIDv4 generation.
-            </div>
-          </div>
-
-          <div className="p-4 rounded-lg bg-theme-surface border border-theme-border space-y-1">
-            <div className="flex items-center gap-2 text-xs font-semibold text-theme-text-muted uppercase tracking-wider">
-              <Database className="h-4 w-4 text-theme-primary" /> Database Branch
-            </div>
-            <div className="text-sm font-medium text-theme-text">production (neondb)</div>
-            <div className="text-[11px] text-theme-text-muted">
-              Role: main_dev • AWS Singapore (ap-southeast-1).
-            </div>
+            <div className="text-xs font-medium text-[var(--color-text-primary)]">{formattedDate}</div>
           </div>
         </div>
       </Card>

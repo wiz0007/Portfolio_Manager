@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useNavigate, useLocation } from 'react-router-dom';
 import {
   LayoutDashboard,
@@ -11,16 +11,25 @@ import {
   Menu,
   X,
   TrendingUp,
-  Database,
   Globe,
 } from 'lucide-react';
 import { useCurrentUser, useLogout } from '@/features/authentication/hooks/useAuth';
-import { useHealthCheck } from '@/shared/hooks/useHealth';
 import { ThemeToggle } from '@/design-system';
 import { NotificationBell } from '@/features/notifications';
 import styles from './AuthenticatedLayout.module.css';
 
 const SIDEBAR_COLLAPSE_STORAGE_KEY = 'pm_sidebar_collapsed';
+const SIDEBAR_WIDTH_STORAGE_KEY = 'pm_sidebar_width';
+const DEFAULT_SIDEBAR_WIDTH = 248;
+const COLLAPSED_SIDEBAR_WIDTH = 72;
+const MIN_EXPANDED_WIDTH = 188;
+const MAX_SIDEBAR_WIDTH = 340;
+const COLLAPSE_SNAP_THRESHOLD = 130;
+
+const clampSidebarWidth = (value: number): number => {
+  if (!Number.isFinite(value)) return DEFAULT_SIDEBAR_WIDTH;
+  return Math.min(MAX_SIDEBAR_WIDTH, Math.max(MIN_EXPANDED_WIDTH, Math.round(value)));
+};
 
 const NAV_ITEMS = [
   { label: 'Dashboard', path: '/dashboard', icon: LayoutDashboard },
@@ -35,19 +44,10 @@ const SETTINGS_ITEMS = [
   { label: 'Account', path: '/settings/account', icon: Settings },
 ] as const;
 
-type DbStatusState = 'checking' | 'connected' | 'unavailable';
-
-interface DbStatusInfo {
-  label: string;
-  state: DbStatusState;
-}
-
 interface SidebarContentProps {
   collapsed?: boolean;
-  onToggleCollapse?: () => void;
   onCloseMobile?: () => void;
   onNavigate?: () => void;
-  dbStatus: DbStatusInfo;
   user?: {
     full_name?: string;
     email?: string;
@@ -66,30 +66,14 @@ const getUserInitial = (user?: { full_name?: string; email?: string } | null): s
 
 const SidebarContent: React.FC<SidebarContentProps> = ({
   collapsed = false,
-  onToggleCollapse,
   onCloseMobile,
   onNavigate,
-  dbStatus,
   user,
   onLogout,
   isLoggingOut,
 }) => {
   const userInitial = getUserInitial(user);
   const displayName = user?.full_name?.trim() || user?.email?.trim() || 'User';
-
-  const dbDotClass =
-    dbStatus.state === 'connected'
-      ? styles.dbDotConnected
-      : dbStatus.state === 'checking'
-        ? styles.dbDotChecking
-        : styles.dbDotUnavailable;
-
-  const dbIconClass =
-    dbStatus.state === 'connected'
-      ? styles.dbIconConnected
-      : dbStatus.state === 'checking'
-        ? styles.dbIconChecking
-        : styles.dbIconUnavailable;
 
   const renderLinkGroup = (
     title: string,
@@ -139,39 +123,26 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
 
   return (
     <div className={styles.sidebarInner}>
-      {/* Sidebar Header: Toggle icon FIRST, then Brand icon + name beside it */}
+      {/* Sidebar Header: Brand logo + name cleanly aligned with top navbar */}
       <div
         className={`${styles.sidebarHeader} ${collapsed ? styles.sidebarHeaderCollapsed : ''}`.trim()}
       >
-        {onToggleCollapse && (
-          <button
-            type="button"
-            onClick={onToggleCollapse}
-            title={collapsed ? 'Expand sidebar (Ctrl+B)' : 'Collapse sidebar (Ctrl+B)'}
-            aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            aria-expanded={!collapsed}
-            className={`${styles.sidebarToggleBtn} ${collapsed ? styles.sidebarToggleBtnCollapsed : ''}`.trim()}
-          >
-            <Menu className="h-4 w-4" aria-hidden="true" />
-          </button>
-        )}
-
-        {!collapsed && (
-          <NavLink
-            to="/dashboard"
-            onClick={onNavigate}
-            title="Portfolio Manager"
-            className={styles.brandLink}
-          >
-            <div className={styles.brandIcon} aria-hidden="true">
-              <TrendingUp className="h-4 w-4" />
-            </div>
+        <NavLink
+          to="/dashboard"
+          onClick={onNavigate}
+          title="Portfolio Manager"
+          className={`${styles.brandLink} ${collapsed ? styles.brandLinkCollapsed : ''}`.trim()}
+        >
+          <div className={styles.brandIcon} aria-hidden="true">
+            <TrendingUp className="h-4 w-4" />
+          </div>
+          {!collapsed && (
             <div className={styles.brandTextWrap}>
               <div className={styles.brandName}>Portfolio Manager</div>
               <div className={styles.brandSub}>Financial Intelligence</div>
             </div>
-          </NavLink>
-        )}
+          )}
+        </NavLink>
 
         {onCloseMobile && (
           <button
@@ -193,18 +164,10 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
         {renderLinkGroup('Settings', SETTINGS_ITEMS)}
       </div>
 
-      {/* Pinned Database & User Footer */}
+      {/* Pinned User Footer */}
       <div
         className={`${styles.sidebarFooter} ${collapsed ? styles.sidebarFooterCollapsed : ''}`.trim()}
       >
-        <div
-          title={dbStatus.label}
-          className={`${styles.dbStatusRow} ${collapsed ? styles.dbStatusRowCollapsed : ''}`.trim()}
-        >
-          <span className={`${styles.dbDot} ${dbDotClass}`} aria-hidden="true" />
-          <Database className={`h-3.5 w-3.5 shrink-0 ${dbIconClass}`} aria-hidden="true" />
-          {!collapsed && <span className={styles.dbLabel}>{dbStatus.label}</span>}
-        </div>
 
         <div
           className={`${styles.userRow} ${collapsed ? styles.userRowCollapsed : ''}`.trim()}
@@ -252,24 +215,126 @@ export const AuthenticatedLayout: React.FC = () => {
       return false;
     }
   });
+  const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
+    try {
+      const saved = window.localStorage.getItem(SIDEBAR_WIDTH_STORAGE_KEY);
+      return saved ? clampSidebarWidth(Number(saved)) : DEFAULT_SIDEBAR_WIDTH;
+    } catch {
+      return DEFAULT_SIDEBAR_WIDTH;
+    }
+  });
+  const [isResizing, setIsResizing] = useState(false);
+
+  const sidebarRef = useRef<HTMLElement | null>(null);
+  const cleanupDragRef = useRef<(() => void) | null>(null);
 
   const { data: user } = useCurrentUser();
   const { mutate: logout, isPending: isLoggingOut } = useLogout();
-  const { data: healthData, isError: isHealthError, isLoading: isHealthLoading } = useHealthCheck();
   const navigate = useNavigate();
   const location = useLocation();
 
-  const toggleSidebarCollapsed = () => {
+  const persistCollapsed = useCallback((nextCollapsed: boolean) => {
+    try {
+      window.localStorage.setItem(SIDEBAR_COLLAPSE_STORAGE_KEY, String(nextCollapsed));
+    } catch {
+      // Ignore storage errors in restricted browser contexts
+    }
+  }, []);
+
+  const persistWidth = useCallback((nextWidth: number) => {
+    try {
+      window.localStorage.setItem(SIDEBAR_WIDTH_STORAGE_KEY, String(nextWidth));
+    } catch {
+      // Ignore storage errors in restricted browser contexts
+    }
+  }, []);
+
+  const toggleSidebarCollapsed = useCallback(() => {
     setSidebarCollapsed((prev) => {
       const next = !prev;
-      try {
-        window.localStorage.setItem(SIDEBAR_COLLAPSE_STORAGE_KEY, String(next));
-      } catch {
-        // Ignore storage errors in restricted browser contexts
-      }
+      persistCollapsed(next);
       return next;
     });
+  }, [persistCollapsed]);
+
+  const handleResizePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0 && event.pointerType === 'mouse') return;
+    event.preventDefault();
+
+    cleanupDragRef.current?.();
+    const sidebarLeft = sidebarRef.current?.getBoundingClientRect().left ?? 0;
+    setIsResizing(true);
+
+    const handlePointerMove = (moveEvent: PointerEvent) => {
+      const rawWidth = moveEvent.clientX - sidebarLeft;
+      if (!Number.isFinite(rawWidth)) return;
+      if (rawWidth < COLLAPSE_SNAP_THRESHOLD) {
+        setSidebarCollapsed(true);
+        persistCollapsed(true);
+        return;
+      }
+      const nextWidth = clampSidebarWidth(rawWidth);
+      setSidebarCollapsed(false);
+      setSidebarWidth(nextWidth);
+      persistCollapsed(false);
+      persistWidth(nextWidth);
+    };
+
+    const stopResize = () => {
+      setIsResizing(false);
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', stopResize);
+      window.removeEventListener('pointercancel', stopResize);
+      cleanupDragRef.current = null;
+    };
+
+    cleanupDragRef.current = stopResize;
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', stopResize);
+    window.addEventListener('pointercancel', stopResize);
   };
+
+  const handleResizeKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      toggleSidebarCollapsed();
+      return;
+    }
+
+    if (event.key === 'ArrowLeft') {
+      event.preventDefault();
+      if (sidebarCollapsed) return;
+      const candidate = sidebarWidth - 16;
+      if (candidate < MIN_EXPANDED_WIDTH) {
+        setSidebarCollapsed(true);
+        persistCollapsed(true);
+      } else {
+        setSidebarWidth(candidate);
+        persistWidth(candidate);
+      }
+      return;
+    }
+
+    if (event.key === 'ArrowRight') {
+      event.preventDefault();
+      if (sidebarCollapsed) {
+        setSidebarCollapsed(false);
+        setSidebarWidth(MIN_EXPANDED_WIDTH);
+        persistCollapsed(false);
+        persistWidth(MIN_EXPANDED_WIDTH);
+      } else {
+        const nextWidth = clampSidebarWidth(sidebarWidth + 16);
+        setSidebarWidth(nextWidth);
+        persistWidth(nextWidth);
+      }
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      cleanupDragRef.current?.();
+    };
+  }, []);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -291,19 +356,7 @@ export const AuthenticatedLayout: React.FC = () => {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [mobileMenuOpen]);
-
-  const getDbStatus = (): DbStatusInfo => {
-    if (isHealthLoading) {
-      return { label: 'DB: Checking...', state: 'checking' };
-    }
-    if (isHealthError || healthData?.database !== 'connected') {
-      return { label: 'DB: Unavailable', state: 'unavailable' };
-    }
-    return { label: 'DB: Connected', state: 'connected' };
-  };
-
-  const dbStatus = getDbStatus();
+  }, [mobileMenuOpen, toggleSidebarCollapsed]);
 
   const handleLogout = () => {
     logout(undefined, {
@@ -329,22 +382,40 @@ export const AuthenticatedLayout: React.FC = () => {
   };
 
   const userInitial = getUserInitial(user);
+  const effectiveSidebarWidth = sidebarCollapsed ? COLLAPSED_SIDEBAR_WIDTH : sidebarWidth;
 
   return (
-    <div className={styles.shell}>
+    <div className={`${styles.shell} ${isResizing ? styles.shellResizing : ''}`.trim()}>
       {/* Desktop Sidebar */}
       <aside
+        ref={sidebarRef}
         data-testid="desktop-sidebar"
         data-collapsed={sidebarCollapsed ? 'true' : 'false'}
-        className={`${styles.desktopSidebar} ${sidebarCollapsed ? styles.desktopSidebarCollapsed : ''}`.trim()}
+        data-resizing={isResizing ? 'true' : 'false'}
+        style={{ width: `${effectiveSidebarWidth}px` }}
+        className={`${styles.desktopSidebar} ${sidebarCollapsed ? styles.desktopSidebarCollapsed : ''} ${isResizing ? styles.desktopSidebarResizing : ''}`.trim()}
       >
         <SidebarContent
           collapsed={sidebarCollapsed}
-          onToggleCollapse={toggleSidebarCollapsed}
-          dbStatus={dbStatus}
           user={user}
           onLogout={handleLogout}
           isLoggingOut={isLoggingOut}
+        />
+
+        {/* Drag-to-resize edge handle */}
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize sidebar"
+          aria-valuenow={effectiveSidebarWidth}
+          aria-valuemin={COLLAPSED_SIDEBAR_WIDTH}
+          aria-valuemax={MAX_SIDEBAR_WIDTH}
+          tabIndex={0}
+          title="Drag to resize sidebar (double-click to toggle)"
+          onPointerDown={handleResizePointerDown}
+          onDoubleClick={toggleSidebarCollapsed}
+          onKeyDown={handleResizeKeyDown}
+          className={`${styles.resizeHandle} ${isResizing ? styles.resizeHandleActive : ''}`.trim()}
         />
       </aside>
 
@@ -367,7 +438,6 @@ export const AuthenticatedLayout: React.FC = () => {
         <SidebarContent
           onCloseMobile={() => setMobileMenuOpen(false)}
           onNavigate={() => setMobileMenuOpen(false)}
-          dbStatus={dbStatus}
           user={user}
           onLogout={handleLogout}
           isLoggingOut={isLoggingOut}
@@ -392,6 +462,7 @@ export const AuthenticatedLayout: React.FC = () => {
           </div>
 
           <div className={styles.navbarRight}>
+            <ThemeToggle variant="compact" />
             <NotificationBell />
 
             <NavLink
@@ -406,11 +477,6 @@ export const AuthenticatedLayout: React.FC = () => {
                 <span className={styles.navbarUserName}>{user.full_name}</span>
               )}
             </NavLink>
-          </div>
-
-          {/* Hanging Lamp Theme Switcher */}
-          <div className={styles.lampAnchor}>
-            <ThemeToggle />
           </div>
         </header>
 

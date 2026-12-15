@@ -14,9 +14,9 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
 }) => {
   if (isLoading || !overview) {
     return (
-      <div className={styles.kpiGrid}>
-        {[1, 2, 3, 4].map((i) => (
-          <div key={i} className={`${styles.kpiCard} h-24 animate-pulse`} />
+      <div className={styles.kpiStrip}>
+        {[1, 2, 3].map((i) => (
+          <div key={i} className={`${styles.kpiSegment} h-20 w-48 animate-pulse`} />
         ))}
       </div>
     );
@@ -69,9 +69,9 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
         </div>
       )}
 
-      {/* 1 Primary KPI (Total Current Value), 2 Secondary KPIs (Invested, Gain/Loss), 1 Tertiary (Data Reliability) */}
-      <div className={styles.kpiGrid}>
-        <div className={`${styles.kpiCard} ${styles.kpiCardPrimary}`}>
+      {/* Unified content-fitted 3-metric strip (eliminates duplicate Data Reliability & wide card voids) */}
+      <div className={styles.kpiStrip}>
+        <div className={`${styles.kpiSegment} ${styles.kpiSegmentPrimary}`}>
           <div className={styles.kpiLabel}>Total Current Value</div>
           <div className={styles.kpiValueRow}>
             <span className={styles.kpiCurrency}>{currency}</span>
@@ -82,7 +82,7 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
           </div>
         </div>
 
-        <div className={styles.kpiCard}>
+        <div className={styles.kpiSegment}>
           <div className={styles.kpiLabel}>Invested Capital</div>
           <div className={styles.kpiValueRow}>
             <span className={styles.kpiCurrency}>{currency}</span>
@@ -96,43 +96,28 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
           </div>
         </div>
 
-        <div className={styles.kpiCard}>
+        <div className={styles.kpiSegment}>
           <div className={styles.kpiLabel}>Unrealized Gain / Loss</div>
           <div className={styles.kpiValueRow}>
             <span className={styles.kpiCurrency}>{currency}</span>
             <span className={`${styles.kpiValue} ${valueColorClass}`.trim()}>
               {isPositive ? `+${formatCurrency(absGainLoss)}` : formatCurrency(absGainLoss)}
             </span>
-          </div>
-          <div className={styles.kpiFooter}>
-            {glPct !== null && glPct !== undefined ? (
+            {glPct !== null && glPct !== undefined && (
               <span className={`${styles.kpiTrendBadge} ${trendBadgeClass}`}>
                 {isPositive ? `+${parseFloat(glPct).toFixed(2)}%` : `${parseFloat(glPct).toFixed(2)}%`}
               </span>
+            )}
+          </div>
+          <div className={styles.kpiFooter}>
+            {glPct !== null && glPct !== undefined ? (
+              <span>Net return</span>
             ) : (
               <span className="inline-flex items-center gap-1">
                 <HelpCircle className="h-3 w-3" aria-hidden="true" />
                 <span>N/A (Zero invested capital)</span>
               </span>
             )}
-          </div>
-        </div>
-
-        <div className={`${styles.kpiCard} ${styles.kpiCardTertiary}`}>
-          <div className={styles.kpiLabel}>Data Reliability</div>
-          <div className={styles.kpiValueRow}>
-            <span className={styles.kpiValue}>
-              {overview.data_completeness?.completeness_percentage !== undefined
-                ? `${overview.data_completeness.completeness_percentage}%`
-                : '100%'}
-            </span>
-            <span className={styles.kpiCurrency}>coverage</span>
-          </div>
-          <div className={styles.kpiFooter}>
-            <span>
-              {overview.data_completeness?.valued_holdings ?? 0} of{' '}
-              {overview.data_completeness?.total_active_holdings ?? 0} valued
-            </span>
             {(overview.data_completeness?.unvalued_holdings ?? 0) > 0 && (
               <span className={styles.diagCountWarn}>
                 {overview.data_completeness?.unvalued_holdings} unvalued

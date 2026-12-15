@@ -12,6 +12,7 @@ import { AllocationBreakdownCard } from '../components/AllocationBreakdownCard';
 import { Card } from '@/shared/ui/Card';
 import { Loader2, BarChart3, Sparkles } from 'lucide-react';
 import { AiAssistantModal } from '@/features/ai-insights';
+import sectionStyles from '@/features/dashboard/components/DashboardSection.module.css';
 
 export const AnalyticsPage: React.FC = () => {
   const { data: portfolios, isLoading: isPortfoliosLoading } = usePortfolios();
@@ -92,22 +93,15 @@ export const AnalyticsPage: React.FC = () => {
   const currency = performance?.currency || 'INR';
 
   return (
-    <div className="space-y-6 max-w-7xl">
-      {/* Page Header and Controls */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-theme-text">Personal & Portfolio Analytics</h1>
-          <p className="text-xs text-theme-text-muted mt-0.5">
-            Reconstructed historical performance, money-weighted XIRR, and verified benchmark alignment.
-          </p>
-        </div>
-
-        {/* Portfolio Selector and Range Filter */}
-        <div className="flex flex-wrap items-center gap-3">
+    <div className="space-y-4 min-w-0">
+      {/* Slim Command Bar (navbar already renders "Analytics & Insights") */}
+      <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[var(--color-border-subtle)]">
+        <div className="flex flex-wrap items-center gap-2">
           <select
             value={activePortfolioId}
             onChange={(e) => setSelectedPortfolioId(e.target.value)}
-            className="text-xs rounded-xl border border-theme-border bg-theme-surface text-theme-text px-3 py-2 font-medium"
+            aria-label="Select portfolio"
+            className="text-xs rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-surface-card)] text-[var(--color-text-primary)] px-2.5 py-1.5 font-medium"
           >
             {portfolios.map((p) => (
               <option key={p.id} value={p.id}>
@@ -116,31 +110,31 @@ export const AnalyticsPage: React.FC = () => {
             ))}
           </select>
 
-          <div className="flex rounded-xl border border-theme-border bg-theme-surface p-0.5">
+          <div className={sectionStyles.segmentedGroup} role="group" aria-label="Time range">
             {ranges.map((r) => (
               <button
                 key={r}
+                type="button"
                 onClick={() => setSelectedRange(r)}
-                className={`px-2.5 py-1 text-xs font-semibold rounded-lg transition-colors ${
-                  selectedRange === r
-                    ? 'bg-theme-primary text-theme-primary-foreground'
-                    : 'text-theme-text-muted hover:text-theme-text'
-                }`}
+                className={`${sectionStyles.segmentedBtn} ${
+                  selectedRange === r ? sectionStyles.segmentedBtnActive : ''
+                }`.trim()}
               >
                 {r}
               </button>
             ))}
           </div>
-
-          <button
-            onClick={() => setIsAiModalOpen(true)}
-            className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl bg-purple-600 text-white hover:bg-purple-700 transition shadow-sm hover:shadow"
-            title="Ask AI to explain your performance and allocation"
-          >
-            <Sparkles className="h-3.5 w-3.5" />
-            AI Insights
-          </button>
         </div>
+
+        <button
+          type="button"
+          onClick={() => setIsAiModalOpen(true)}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-[var(--color-brand-primary-subtle)] text-[var(--color-brand-primary)] hover:bg-[var(--color-surface-hover)] transition-colors shrink-0"
+          title="Ask AI to explain your performance and allocation"
+        >
+          <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>AI Insights</span>
+        </button>
       </div>
 
       <AiAssistantModal
@@ -151,66 +145,77 @@ export const AnalyticsPage: React.FC = () => {
         as_of_date={endDate}
       />
 
-      {/* Primary KPI Metrics Summary */}
+      {/* Unified Content-Fitted KPI Strip */}
       {performance && (
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-          <div className="p-4 rounded-xl border border-theme-border bg-theme-surface">
-            <span className="text-xs font-semibold text-theme-text-muted uppercase tracking-wider">Current Market Value</span>
-            <div className="text-xl font-bold text-theme-text mt-1">
-              {currency} {parseFloat(performance.current_value).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+        <div className={sectionStyles.kpiStrip}>
+          <div className={`${sectionStyles.kpiSegment} ${sectionStyles.kpiSegmentPrimary}`}>
+            <span className={sectionStyles.kpiLabel}>Current Market Value</span>
+            <div className={sectionStyles.kpiValueRow}>
+              <span className={sectionStyles.kpiCurrency}>{currency}</span>
+              <span className={sectionStyles.kpiValuePrimary}>
+                {parseFloat(performance.current_value).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+              </span>
             </div>
-            <span className="text-[11px] text-theme-text-muted">
-              Invested: {currency} {parseFloat(performance.current_cost_basis).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+            <span className={sectionStyles.kpiFooter}>
+              Invested: {currency}{' '}
+              {parseFloat(performance.current_cost_basis).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
             </span>
           </div>
 
-          <div className="p-4 rounded-xl border border-theme-border bg-theme-surface">
-            <span className="text-xs font-semibold text-theme-text-muted uppercase tracking-wider">Total Profit / Loss</span>
-            <div
-              className={`text-xl font-bold mt-1 ${
-                parseFloat(performance.total_pnl) >= 0 ? 'text-emerald-400' : 'text-rose-400'
-              }`}
-            >
-              {currency} {parseFloat(performance.total_pnl).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+          <div className={sectionStyles.kpiSegment}>
+            <span className={sectionStyles.kpiLabel}>Total Profit / Loss</span>
+            <div className={sectionStyles.kpiValueRow}>
+              <span className={sectionStyles.kpiCurrency}>{currency}</span>
+              <span
+                className={`${sectionStyles.kpiValue} ${
+                  parseFloat(performance.total_pnl) >= 0
+                    ? sectionStyles.kpiValuePositive
+                    : sectionStyles.kpiValueNegative
+                }`.trim()}
+              >
+                {parseFloat(performance.total_pnl) >= 0 ? '+' : ''}
+                {parseFloat(performance.total_pnl).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+              </span>
             </div>
-            <span className="text-[11px] text-theme-text-muted">
-              Realized: {currency} {parseFloat(performance.realized_pnl).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+            <span className={sectionStyles.kpiFooter}>
+              Realized: {currency}{' '}
+              {parseFloat(performance.realized_pnl).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
             </span>
           </div>
 
-          <div className="p-4 rounded-xl border border-theme-border bg-theme-surface">
-            <span className="text-xs font-semibold text-theme-text-muted uppercase tracking-wider">Absolute Return</span>
-            <div className="text-xl font-bold text-theme-text mt-1">
-              {performance.absolute_return_pct ? `${parseFloat(performance.absolute_return_pct).toFixed(2)}%` : '—'}
+          <div className={sectionStyles.kpiSegment}>
+            <span className={sectionStyles.kpiLabel}>Absolute Return</span>
+            <div className={sectionStyles.kpiValueRow}>
+              <span className={sectionStyles.kpiValue}>
+                {performance.absolute_return_pct ? `${parseFloat(performance.absolute_return_pct).toFixed(2)}%` : '—'}
+              </span>
             </div>
-            <span className="text-[11px] text-theme-text-muted">
-              Cumulative Growth
-            </span>
+            <span className={sectionStyles.kpiFooter}>Cumulative growth</span>
           </div>
 
-          <div className="p-4 rounded-xl border border-theme-border bg-theme-surface">
-            <span className="text-xs font-semibold text-theme-text-muted uppercase tracking-wider">Money-Weighted (XIRR)</span>
-            <div className="text-xl font-bold text-theme-primary mt-1">
-              {performance.xirr_pct ? `${parseFloat(performance.xirr_pct).toFixed(2)}%` : '—'}
+          <div className={sectionStyles.kpiSegment}>
+            <span className={sectionStyles.kpiLabel}>XIRR</span>
+            <div className={sectionStyles.kpiValueRow}>
+              <span className={sectionStyles.kpiValue} style={{ color: 'var(--color-brand-primary)' }}>
+                {performance.xirr_pct ? `${parseFloat(performance.xirr_pct).toFixed(2)}%` : '—'}
+              </span>
             </div>
-            <span className="text-[11px] text-theme-text-muted">
-              Status: {performance.xirr_status}
-            </span>
+            <span className={sectionStyles.kpiFooter}>{performance.xirr_status}</span>
           </div>
         </div>
       )}
 
       {/* Historical Growth Chart */}
       {isPerfLoading ? (
-        <div className="py-16 flex justify-center text-theme-text-muted">
-          <Loader2 className="h-6 w-6 animate-spin text-theme-primary" />
+        <div className="py-12 flex justify-center text-[var(--color-text-muted)]">
+          <Loader2 className="h-6 w-6 animate-spin text-[var(--color-brand-primary)]" />
         </div>
       ) : performance ? (
         <HistoricalPerformanceChart points={performance.history} currency={currency} />
       ) : null}
 
       {/* Grid: Allocation and Benchmark Comparison */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
         {allocation && (
           <AllocationBreakdownCard
             categories={allocation.by_asset_category}

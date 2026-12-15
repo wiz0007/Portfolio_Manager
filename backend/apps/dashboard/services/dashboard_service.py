@@ -558,6 +558,7 @@ class DashboardService:
 
             annotated.append({
                 'id': str(inv.id),
+                'instrument_id': str(inv.instrument.id) if inv.instrument else None,
                 'display_name': inv.display_name,
                 'category': inv.category,
                 'asset_type': inv.asset_type,
