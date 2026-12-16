@@ -106,6 +106,7 @@ class AssetAllocationResponseSerializer(serializers.Serializer):
 
 class HoldingOverviewItemSerializer(serializers.Serializer):
     id = serializers.UUIDField(read_only=True)
+    instrument_id = serializers.UUIDField(read_only=True, allow_null=True, required=False)
     display_name = serializers.CharField(read_only=True)
     category = serializers.CharField(read_only=True)
     asset_type = serializers.CharField(read_only=True)

@@ -1,7 +1,6 @@
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db.models import Q
 from django.utils import timezone as dj_timezone
@@ -390,34 +389,6 @@ class MarketDataHistoryView(APIView):
             }
             for point in history_res.points
         ]
-        if not points_payload and getattr(settings, 'MARKET_DATA_PROVIDER_MODE', 'DEMO') == 'DEMO':
-            provider = provider_registry.get_provider_for_instrument(instrument)
-            if provider and getattr(provider, 'provider_name', '') == 'DEMO':
-                demo_points = provider.get_history(
-                    instrument,
-                    start_date or (dj_timezone.now().date() - timedelta(days=30)),
-                    end_date or dj_timezone.now().date(),
-                    interval,
-                )
-                points_payload = [
-                    {
-                        'timestamp': point.timestamp.isoformat(),
-                        'price': str(point.price),
-                        'open_price': str(point.open_price) if point.open_price is not None else None,
-                        'high_price': str(point.high_price) if point.high_price is not None else None,
-                        'low_price': str(point.low_price) if point.low_price is not None else None,
-                        'close_price': str(point.close_price or point.price),
-                        'volume': point.volume,
-                        'interval': interval,
-                        'is_synthetic': True,
-                        'source': 'DEMO',
-                        'trust_class': 'SYNTHETIC',
-                        'price_type': 'LTP',
-                        'currency': instrument.currency,
-                        'unit': 'UNITS',
-                    }
-                    for point in demo_points
-                ]
 
         if request.query_params.get('period') or request.query_params.get('series_id'):
             return Response({

@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 from decimal import Decimal
 
 import pytest
@@ -11,8 +11,7 @@ from apps.market_data.models.reference_data import (
     InstrumentReferenceData,
     MarketCapCategory,
 )
-from apps.market_data.providers.demo_provider import DemoMarketDataProvider
-from apps.market_data.providers.registry import provider_registry
+from apps.market_data.providers.registry import ProviderUnavailableError, provider_registry
 
 User = get_user_model()
 
@@ -175,62 +174,137 @@ class TestInstrumentAPI:
 
 @pytest.mark.django_db
 class TestMarketDataAPI:
-    """Tests corresponding to MKT-001, MKT-002, MKT-003, MKT-004, MKT-005."""
+    """Tests corresponding to MKT-001, MKT-002, MKT-003, MKT-004."""
 
     def test_mkt_001_latest_quote_single_and_bulk(self, auth_client, sample_instruments):
+        from django.utils import timezone
+
+        from apps.market_data.models import (
+            MarketDataSeries,
+            ObservationStatus,
+            PriceObservation,
+            PriceType,
+        )
+        from apps.market_data.models.observation import TrustClass
+
         client, _ = auth_client
         reliance = sample_instruments['reliance']
+        series = MarketDataSeries.objects.create(
+            instrument_id=reliance.id,
+            exchange='NSE',
+            source='YAHOO_FINANCE_FEED',
+            price_type=PriceType.CLOSE,
+            currency='INR',
+            is_active=True,
+        )
+        PriceObservation.objects.create(
+            instrument_id=reliance.id,
+            series=series,
+            price_type=PriceType.CLOSE,
+            unit=series.unit,
+            value=Decimal('1350.2500'),
+            currency='INR',
+            effective_at=timezone.now() - timedelta(hours=2),
+            published_at=timezone.now() - timedelta(hours=1),
+            source='YAHOO_FINANCE_FEED',
+            status=ObservationStatus.PUBLISHED,
+            trust_class=TrustClass.VERIFIED_PERMITTED_SECONDARY,
+            is_synthetic=False,
+        )
 
-        # Single quote retrieval
+        # Single quote retrieval returns real published observation (no synthetic fallback)
         response = client.get(f'/api/v1/market-data/quotes/{reliance.id}/')
         assert response.status_code == status.HTTP_200_OK
         data = response.data
         assert data['symbol'] == 'RELIANCE'
-        assert Decimal(data['price']) > 0
-        assert data['is_synthetic'] is True
-        assert data['provider'] == 'DEMO'
+        assert Decimal(data['price']) == Decimal('1350.2500')
+        assert data['is_synthetic'] is False
+        assert data['provider'] == 'YAHOO_FINANCE_FEED'
 
-        # Bulk quote retrieval by symbol list
+        # Unpriced instrument (TCS) returns null price rather than synthetic DEMO fallback
         response = client.get('/api/v1/market-data/quotes/?symbols=RELIANCE,TCS')
         assert response.status_code == status.HTTP_200_OK
         assert 'RELIANCE' in response.data
         assert 'TCS' in response.data
-        assert Decimal(response.data['RELIANCE']['price']) > 0
-        assert Decimal(response.data['TCS']['price']) > 0
+        assert Decimal(response.data['RELIANCE']['price']) == Decimal('1350.2500')
+        assert response.data['TCS']['price'] is None
+        assert response.data['TCS']['provider'] == 'NONE'
+        assert response.data['TCS']['is_synthetic'] is False
 
         # Non-existent instrument ID returns 404
         response = client.get('/api/v1/market-data/quotes/00000000-0000-0000-0000-000000000000/')
         assert response.status_code == status.HTTP_404_NOT_FOUND
 
     def test_mkt_002_historical_timeseries_retrieval(self, auth_client, sample_instruments):
+        from django.utils import timezone
+
+        from apps.market_data.models import (
+            MarketDataSeries,
+            ObservationStatus,
+            PriceObservation,
+            PriceType,
+        )
+        from apps.market_data.models.observation import TrustClass
+
         client, _ = auth_client
         tcs = sample_instruments['tcs']
+        reliance = sample_instruments['reliance']
 
-        # Request 15 days of history
+        # Instrument without observations returns empty history (never synthetic demo data)
+        empty_res = client.get(f'/api/v1/market-data/history/{reliance.id}/?days=15&interval=1D')
+        assert empty_res.status_code == status.HTTP_200_OK
+        assert empty_res.data == []
+
+        series = MarketDataSeries.objects.create(
+            instrument_id=tcs.id,
+            exchange='NSE',
+            source='YAHOO_FINANCE_FEED',
+            price_type=PriceType.CLOSE,
+            currency='INR',
+            is_active=True,
+        )
+        now = timezone.now()
+        for idx in range(1, 6):
+            obs_time = now - timedelta(days=idx)
+            PriceObservation.objects.create(
+                instrument_id=tcs.id,
+                series=series,
+                price_type=PriceType.CLOSE,
+                unit=series.unit,
+                value=Decimal('3900.0000') + Decimal(idx * 10),
+                currency='INR',
+                effective_at=obs_time,
+                published_at=obs_time,
+                source='YAHOO_FINANCE_FEED',
+                status=ObservationStatus.PUBLISHED,
+                trust_class=TrustClass.VERIFIED_PERMITTED_SECONDARY,
+                is_synthetic=False,
+            )
+
+        # Request 15 days of history returns real verified points
         response = client.get(f'/api/v1/market-data/history/{tcs.id}/?days=15&interval=1D')
         assert response.status_code == status.HTTP_200_OK
         points = response.data
-        assert len(points) >= 5
+        assert len(points) == 5
         for p in points:
             assert 'timestamp' in p
             assert Decimal(p['price']) > 0
-            assert p['is_synthetic'] is True
+            assert p['is_synthetic'] is False
 
     def test_mkt_003_provider_registry_resolution(self, sample_instruments):
         reliance = sample_instruments['reliance']
         ppfas = sample_instruments['ppfas']
 
-        # In default DEMO mode, DEMO provider handles requests
-        prov_rel = provider_registry.get_provider_for_instrument(reliance)
-        assert prov_rel.provider_name == 'DEMO'
-
         prov_ppfas = provider_registry.get_provider_for_instrument(ppfas)
-        assert prov_ppfas.provider_name in ['AMFI', 'DEMO']
+        assert prov_ppfas.provider_name in ['MFAPI', 'AMFI']
 
-        # Provider list contains DEMO, AMFI, TRUEDATA, COINGECKO, MFAPI
+        with pytest.raises(ProviderUnavailableError):
+            provider_registry.get_provider_for_instrument(reliance)
+
+        # Provider list excludes DEMO and keeps real providers
         providers = provider_registry.list_providers()
         names = [p['name'] for p in providers]
-        assert 'DEMO' in names
+        assert 'DEMO' not in names
         assert 'AMFI' in names
         assert 'TRUEDATA' in names
         assert 'COINGECKO' in names
@@ -241,29 +315,11 @@ class TestMarketDataAPI:
         response = client.get('/api/v1/market-data/health/')
         assert response.status_code == status.HTTP_200_OK
         reports = {r['name']: r for r in response.data}
-        assert 'DEMO' in reports
-        assert reports['DEMO']['is_available'] is True
-        assert reports['DEMO']['mode'] == 'DEMO'
+        assert 'DEMO' not in reports
+        assert 'MFAPI' in reports
+        assert 'COINGECKO' in reports
         assert 'TRUEDATA' in reports
         assert reports['TRUEDATA']['mode'] == 'PENDING_CREDENTIALS'
-
-    def test_mkt_005_demo_provider_deterministic_behavior(self, sample_instruments):
-        demo = DemoMarketDataProvider()
-        reliance = sample_instruments['reliance']
-
-        quote = demo.get_quote(reliance)
-        assert quote.symbol == 'RELIANCE'
-        assert quote.is_synthetic is True
-        # Researched anchor for RELIANCE is 1344.80, variations should stay within +/- 5%
-        assert Decimal('1200.0000') <= quote.price <= Decimal('1500.0000')
-
-        # Historical series length and bounds
-        today = datetime.now(timezone.utc).date()
-        start = today - timedelta(days=20)
-        history = demo.get_history(reliance, start, today)
-        assert len(history) >= 10
-        for pt in history:
-            assert Decimal('1000.0000') <= pt.price <= Decimal('1700.0000')
 
     def test_market_overview_endpoint(self, auth_client, sample_instruments):
         client, _ = auth_client
@@ -274,8 +330,8 @@ class TestMarketDataAPI:
         assert 'equities' in data
         assert 'mutual_funds' in data
         assert 'cryptocurrencies' in data
-        assert data['is_demo_mode'] is True
-        assert 'DEMO DATA' in data['demo_notice']
+        assert data['is_demo_mode'] is False
+        assert data['demo_notice'] == ''
 
     def test_mutual_funds_search_endpoint(self, auth_client, sample_instruments):
         client, _ = auth_client
@@ -287,3 +343,55 @@ class TestMarketDataAPI:
         response_filtered = client.get('/api/v1/instruments/mutual-funds/search/?plan_type=DIRECT')
         assert response_filtered.status_code == status.HTTP_200_OK
         assert any(item['symbol'] == '122639' for item in response_filtered.data)
+
+    def test_history_with_existing_real_series_does_not_fallback_to_synthetic(self, auth_client):
+        """
+        Regression: When an instrument has a real MarketDataSeries whose observations
+        fall outside the requested window (e.g. 1W), the API returns points == [].
+        """
+        from django.utils import timezone
+
+        from apps.market_data.models import (
+            MarketDataSeries,
+            ObservationStatus,
+            PriceObservation,
+            PriceType,
+        )
+        from apps.market_data.models.observation import TrustClass
+
+        client, _ = auth_client
+        inst = Instrument.objects.create(
+            symbol='REAL20M',
+            name='Real 20 Microns Test',
+            asset_class=AssetClass.EQUITY,
+            exchange='NSE',
+            currency='INR',
+        )
+        series = MarketDataSeries.objects.create(
+            instrument_id=inst.id,
+            exchange='NSE',
+            source='YAHOO_FINANCE_FEED',
+            price_type=PriceType.CLOSE,
+            currency='INR',
+            is_active=True,
+        )
+        PriceObservation.objects.create(
+            instrument_id=inst.id,
+            series=series,
+            price_type=PriceType.CLOSE,
+            unit=series.unit,
+            value=Decimal('176.6700'),
+            currency='INR',
+            effective_at=timezone.now() - timedelta(days=20),
+            published_at=timezone.now() - timedelta(days=20),
+            source='YAHOO_FINANCE_FEED',
+            status=ObservationStatus.PUBLISHED,
+            trust_class=TrustClass.VERIFIED_PERMITTED_SECONDARY,
+            is_synthetic=False,
+        )
+
+        response = client.get(f'/api/v1/market-data/history/{inst.id}/?period=1W')
+        assert response.status_code == status.HTTP_200_OK
+        assert response.data['points'] == []
+        assert response.data['series_id'] == str(series.id)
+

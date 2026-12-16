@@ -1,15 +1,12 @@
 import logging
 from typing import Dict, List, Optional
 
-from django.conf import settings
-
 from apps.market_data.providers.amfi_provider import AMFIMarketDataProvider
 from apps.market_data.providers.base import (
     BaseMarketDataProvider,
     ProviderHealth,
 )
 from apps.market_data.providers.coingecko import CoinGeckoMarketDataProvider
-from apps.market_data.providers.demo_provider import DemoMarketDataProvider
 from apps.market_data.providers.mfapi import MFAPIMarketDataProvider
 from apps.market_data.providers.truedata_provider import TrueDataMarketDataProvider
 
@@ -22,9 +19,9 @@ class ProviderUnavailableError(RuntimeError):
 
 class MarketDataProviderRegistry:
     """
-    Centralized registry for market data providers.
+    Centralized registry for real market data providers.
     Directs quote and historical requests to the appropriate provider based on
-    asset class, application mode ('DEMO' vs 'PRODUCTION'), and provider availability.
+    asset class and provider availability.
     """
 
     def __init__(self):
@@ -32,13 +29,11 @@ class MarketDataProviderRegistry:
         self._initialize_defaults()
 
     def _initialize_defaults(self):
-        demo = DemoMarketDataProvider()
         amfi = AMFIMarketDataProvider()
         mfapi = MFAPIMarketDataProvider()
         coingecko = CoinGeckoMarketDataProvider()
         truedata = TrueDataMarketDataProvider()
 
-        self.register(demo)
         self.register(amfi)
         self.register(mfapi)
         self.register(coingecko)
@@ -51,12 +46,6 @@ class MarketDataProviderRegistry:
         return self._providers.get(name.upper())
 
     def get_provider_for_instrument(self, instrument) -> BaseMarketDataProvider:
-        mode = getattr(settings, 'MARKET_DATA_PROVIDER_MODE', 'DEMO').upper()
-        if mode == 'DEMO':
-            return self._providers['DEMO']
-        if mode != 'PRODUCTION':
-            raise ProviderUnavailableError(f'Unsupported MARKET_DATA_PROVIDER_MODE: {mode}')
-
         asset_class = getattr(instrument, 'asset_class', 'EQUITY')
         if asset_class == 'MUTUAL_FUND':
             provider = self._providers.get('MFAPI') or self._providers.get('AMFI')
@@ -69,7 +58,7 @@ class MarketDataProviderRegistry:
 
         if provider is None:
             raise ProviderUnavailableError(
-                f'No production market-data provider is configured for asset class {asset_class}.'
+                f'No market-data provider is configured for asset class {asset_class}.'
             )
         capabilities = provider.capabilities
         if asset_class not in capabilities.supported_asset_classes:
@@ -79,7 +68,7 @@ class MarketDataProviderRegistry:
         if not any((capabilities.realtime, capabilities.intraday, capabilities.daily_eod, capabilities.historical)):
             raise ProviderUnavailableError(f'{provider.provider_name} has no implemented capabilities.')
         if provider.provider_name == 'TRUEDATA' and not getattr(provider, 'is_implemented', False):
-            raise ProviderUnavailableError('TrueData adapter is not implemented; no demo fallback is allowed in production.')
+            raise ProviderUnavailableError('TrueData adapter is not implemented.')
         return provider
 
     def list_providers(self) -> List[Dict[str, any]]:

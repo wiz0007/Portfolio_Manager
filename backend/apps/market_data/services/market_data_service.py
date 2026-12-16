@@ -4,11 +4,9 @@ from datetime import date, datetime, timezone
 from decimal import Decimal
 from typing import Any, Dict, List, Optional
 
-from django.conf import settings
 from django.core.exceptions import ValidationError
 
 from apps.market_data.models.instrument import Instrument
-from apps.market_data.providers.registry import provider_registry
 from apps.market_data.services.history_service import MarketHistoryService
 from apps.market_data.services.movement_service import PriceMovementService
 from apps.market_data.services.price_resolver import PriceResolver
@@ -91,31 +89,6 @@ class MarketDataService:
                 notes='Legacy market data point.',
             )
 
-        if getattr(settings, 'MARKET_DATA_PROVIDER_MODE', 'DEMO') == 'DEMO':
-            provider = provider_registry.get_provider_for_instrument(instrument)
-            if provider and getattr(provider, 'provider_name', '') == 'DEMO':
-                quote_data = provider.get_quote(instrument)
-                return ResolvedQuote(
-                    id=None,
-                    instrument_id=str(instrument.id),
-                    instrument=instrument,
-                    price=quote_data.price,
-                    open_price=quote_data.open_price,
-                    high_price=quote_data.high_price,
-                    low_price=quote_data.low_price,
-                    close_price=quote_data.close_price,
-                    volume=quote_data.volume,
-                    change_amount=quote_data.change_amount,
-                    change_percent=quote_data.change_percent,
-                    provider='DEMO',
-                    is_synthetic=True,
-                    interval='1D',
-                    timestamp=quote_data.timestamp,
-                    currency=instrument.currency,
-                    status='AVAILABLE',
-                    notes='Synthetic demo quote.',
-                )
-
         movement = PriceMovementService.calculate_movement(
             instrument=instrument, current_price=None,
             current_dt=None, price_type=None,
@@ -147,10 +120,10 @@ class MarketDataService:
 
     @classmethod
     def get_market_overview(cls) -> Dict[str, Any]:
-        indices = list(Instrument.objects.filter(asset_class='INDEX', is_active=True)[:5])
-        equities = list(Instrument.objects.filter(asset_class='EQUITY', is_active=True)[:8])
-        mutual_funds = list(Instrument.objects.filter(asset_class='MUTUAL_FUND', is_active=True)[:8])
-        cryptos = list(Instrument.objects.filter(asset_class='CRYPTO', is_active=True)[:10])
+        indices = list(Instrument.objects.filter(asset_class='INDEX', is_active=True).order_by('symbol')[:5])
+        equities = list(Instrument.objects.filter(asset_class='EQUITY', is_active=True).order_by('symbol')[:8])
+        mutual_funds = list(Instrument.objects.filter(asset_class='MUTUAL_FUND', is_active=True).order_by('symbol')[:8])
+        cryptos = list(Instrument.objects.filter(asset_class='CRYPTO', is_active=True).order_by('symbol')[:10])
         all_instruments = indices + equities + mutual_funds + cryptos
         resolved_map = PriceResolver.resolve_prices_bulk(all_instruments)
         movement_map = PriceMovementService.calculate_movements_bulk(resolved_map)
@@ -206,13 +179,11 @@ class MarketDataService:
                     'is_synthetic': False, 'timestamp': None, 'status': 'UNAVAILABLE',
                 }
 
-        from django.conf import settings
         return {
             'indices': [safe_format(i) for i in indices],
             'equities': [safe_format(i) for i in equities],
             'mutual_funds': [safe_format(i) for i in mutual_funds],
             'cryptocurrencies': [safe_format(i) for i in cryptos],
-            'is_demo_mode': getattr(settings, 'MARKET_DATA_PROVIDER_MODE', 'DEMO').upper() == 'DEMO',
-            'demo_notice': 'DEMO DATA — Synthetic prices, not live market quotations.'
-                if getattr(settings, 'MARKET_DATA_PROVIDER_MODE', 'DEMO').upper() == 'DEMO' else '',
+            'is_demo_mode': False,
+            'demo_notice': '',
         }

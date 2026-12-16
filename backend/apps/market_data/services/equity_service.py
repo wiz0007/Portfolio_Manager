@@ -49,25 +49,45 @@ class EquityMarketDataService:
                 'errors': ['Equity market data feed is disabled in settings.'],
             }
 
-        qs = Instrument.objects.using('default').filter(
-            asset_class=AssetClass.EQUITY,
-            is_active=True,
-        ).order_by('symbol')
         if symbols:
             normalized = [str(s).upper().strip() for s in symbols if str(s).strip()]
-            qs = qs.filter(symbol__in=normalized)
+            qs = Instrument.objects.using('default').filter(
+                asset_class__in=[AssetClass.EQUITY, AssetClass.INDEX],
+                is_active=True,
+                symbol__in=normalized,
+            ).order_by('symbol')
         else:
             from apps.assets.models.investment import Investment
-            held_ids = list(
+            held_ids = set(
                 Investment.objects.using('default')
                 .filter(is_active=True, instrument_id__isnull=False)
                 .values_list('instrument_id', flat=True)
                 .distinct()
             )
-            if held_ids:
-                qs = qs.filter(id__in=held_ids)
+            overview_equity_ids = set(
+                Instrument.objects.using('default')
+                .filter(asset_class=AssetClass.EQUITY, is_active=True)
+                .order_by('symbol')
+                .values_list('id', flat=True)[:8]
+            )
+            index_ids = set(
+                Instrument.objects.using('default')
+                .filter(asset_class=AssetClass.INDEX, is_active=True)
+                .order_by('symbol')
+                .values_list('id', flat=True)[:10]
+            )
+            target_ids = held_ids | overview_equity_ids | index_ids
+            if target_ids:
+                qs = Instrument.objects.using('default').filter(
+                    id__in=target_ids,
+                    asset_class__in=[AssetClass.EQUITY, AssetClass.INDEX],
+                    is_active=True,
+                ).order_by('symbol')
             else:
-                qs = qs[:50]
+                qs = Instrument.objects.using('default').filter(
+                    asset_class=AssetClass.EQUITY,
+                    is_active=True,
+                ).order_by('symbol')[:50]
 
         instruments = list(qs)
         if not instruments:
@@ -78,7 +98,7 @@ class EquityMarketDataService:
         today = timezone.now().astimezone(MARKET_TZ).date()
         lookback_start = today - timedelta(days=7)
 
-        mode = getattr(settings, 'MARKET_DATA_PROVIDER_MODE', 'DEMO').upper()
+        mode = getattr(settings, 'MARKET_DATA_PROVIDER_MODE', 'PRODUCTION').upper()
         truedata = provider_registry.get('TRUEDATA')
         use_truedata = (
             mode == 'PRODUCTION'
@@ -92,12 +112,12 @@ class EquityMarketDataService:
 
         for instrument in instruments:
             try:
-                latest_obs: Optional[NormalizedObservation] = None
+                obs_batch: List[NormalizedObservation] = []
 
                 if use_truedata:
                     quote = truedata.get_quote(instrument)
                     if quote and quote.price is not None and quote.price > 0:
-                        latest_obs = NormalizedObservation(
+                        obs_batch = [NormalizedObservation(
                             instrument_id=str(instrument.id),
                             effective_at=quote.timestamp,
                             price_type='LTP',
@@ -110,7 +130,7 @@ class EquityMarketDataService:
                             source=quote.provider or 'TRUEDATA',
                             source_reference=instrument.symbol,
                             is_synthetic=False,
-                        )
+                        )]
                 else:
                     if not eq_adapter.supports(instrument):
                         skipped += 1
@@ -125,79 +145,101 @@ class EquityMarketDataService:
                         errors.append(f"{instrument.symbol}: No data returned by provider")
                         continue
                     valid.sort(key=lambda o: o.effective_at)
-                    latest_obs = valid[-1]
+                    obs_batch = valid
 
-                if latest_obs is None:
+                if not obs_batch:
                     errors.append(f"{instrument.symbol}: Provider returned empty quote")
                     continue
 
-                eff_dt = latest_obs.effective_at
-                if timezone.is_naive(eff_dt):
-                    eff_dt = timezone.make_aware(eff_dt, MARKET_TZ)
-
-                series, _ = MarketDataSeries.objects.using('market_data').get_or_create(
-                    instrument_id=instrument.id,
-                    exchange=instrument.exchange or 'NSE',
-                    source=latest_obs.source,
-                    price_type=latest_obs.price_type,
-                    currency=latest_obs.currency,
-                    unit=latest_obs.unit,
-                    pricing_methodology='EOD',
-                    adjustment_methodology='RAW',
-                    defaults={'description': f'Equity series for {instrument.symbol}'},
+                first_obs = obs_batch[-1]
+                existing_series = list(
+                    MarketDataSeries.objects.using('market_data')
+                    .filter(
+                        instrument_id=instrument.id,
+                        exchange=instrument.exchange or 'NSE',
+                        source=first_obs.source,
+                        price_type=first_obs.price_type,
+                        currency=first_obs.currency,
+                        unit=first_obs.unit,
+                        adjustment_methodology='RAW',
+                        is_active=True,
+                    )
+                    .order_by('created_at', 'id')
                 )
+                if existing_series:
+                    series = next(
+                        (s for s in existing_series if s.pricing_methodology == 'EOD'),
+                        existing_series[0],
+                    )
+                else:
+                    series, _ = MarketDataSeries.objects.using('market_data').get_or_create(
+                        instrument_id=instrument.id,
+                        exchange=instrument.exchange or 'NSE',
+                        source=first_obs.source,
+                        price_type=first_obs.price_type,
+                        currency=first_obs.currency,
+                        unit=first_obs.unit,
+                        pricing_methodology='EOD',
+                        adjustment_methodology='RAW',
+                        defaults={'description': f'Equity series for {instrument.symbol}'},
+                    )
 
                 InstrumentCoverage.objects.using('market_data').update_or_create(
                     instrument_id=instrument.id,
                     defaults={
-                        'price_type': latest_obs.price_type,
+                        'price_type': first_obs.price_type,
                         'cadence': CollectionCadence.EVERY_TRADING_DAY,
                         'freshness_hours': 24,
                         'grace_period_hours': 48,
-                        'currency': latest_obs.currency,
-                        'unit': latest_obs.unit,
-                        'preferred_source': latest_obs.source,
+                        'currency': first_obs.currency,
+                        'unit': first_obs.unit,
+                        'preferred_source': first_obs.source,
                     },
                 )
 
-                existing = PriceObservation.objects.using('market_data').filter(
-                    instrument_id=instrument.id,
-                    series=series,
-                    effective_at=eff_dt,
-                    price_type=latest_obs.price_type,
-                    source=latest_obs.source,
-                    status=ObservationStatus.PUBLISHED,
-                ).first()
+                for cand_obs in obs_batch:
+                    eff_dt = cand_obs.effective_at
+                    if timezone.is_naive(eff_dt):
+                        eff_dt = timezone.make_aware(eff_dt, MARKET_TZ)
 
-                if existing:
-                    skipped += 1
-                    continue
-
-                with transaction.atomic(using='market_data'):
-                    obs = PriceObservation(
+                    existing = PriceObservation.objects.using('market_data').filter(
                         instrument_id=instrument.id,
                         series=series,
-                        price_type=latest_obs.price_type,
-                        value=latest_obs.value,
-                        open_price=latest_obs.open_price,
-                        high_price=latest_obs.high_price,
-                        low_price=latest_obs.low_price,
-                        volume=latest_obs.volume,
-                        currency=latest_obs.currency,
-                        unit=latest_obs.unit,
                         effective_at=eff_dt,
-                        source=latest_obs.source,
-                        source_reference=latest_obs.source_reference,
-                        status=ObservationStatus.DRAFT,
-                        trust_class=latest_obs.trust_class,
-                        is_synthetic=False,
-                        recorded_by_id=getattr(pub, 'id', None),
-                    )
-                    obs.save(using='market_data')
-                    obs.status = ObservationStatus.PENDING_REVIEW
-                    obs.save(using='market_data', update_fields=['status', 'updated_at'])
-                    obs.publish(pub)
-                    synced += 1
+                        price_type=cand_obs.price_type,
+                        source=cand_obs.source,
+                        status=ObservationStatus.PUBLISHED,
+                    ).first()
+
+                    if existing:
+                        skipped += 1
+                        continue
+
+                    with transaction.atomic(using='market_data'):
+                        obs = PriceObservation(
+                            instrument_id=instrument.id,
+                            series=series,
+                            price_type=cand_obs.price_type,
+                            value=cand_obs.value,
+                            open_price=cand_obs.open_price,
+                            high_price=cand_obs.high_price,
+                            low_price=cand_obs.low_price,
+                            volume=cand_obs.volume,
+                            currency=cand_obs.currency,
+                            unit=cand_obs.unit,
+                            effective_at=eff_dt,
+                            source=cand_obs.source,
+                            source_reference=cand_obs.source_reference,
+                            status=ObservationStatus.DRAFT,
+                            trust_class=cand_obs.trust_class,
+                            is_synthetic=False,
+                            recorded_by_id=getattr(pub, 'id', None),
+                        )
+                        obs.save(using='market_data')
+                        obs.status = ObservationStatus.PENDING_REVIEW
+                        obs.save(using='market_data', update_fields=['status', 'updated_at'])
+                        obs.publish(pub)
+                        synced += 1
 
             except Exception as exc:
                 logger.exception("Equity sync failed for %s: %s", instrument.symbol, exc)
