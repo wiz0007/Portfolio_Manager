@@ -2,6 +2,7 @@
 from datetime import date
 from decimal import Decimal
 from unittest.mock import patch
+from zoneinfo import ZoneInfo
 
 from django.core.exceptions import ValidationError
 from django.test import TestCase, override_settings
@@ -65,8 +66,8 @@ class AdminPortfolioAssetManagementTests(TestCase):
             is_active=False,
         )
 
-        # FX rate USD -> INR = 84 in default DB
-        eff_date = timezone.now().date()
+        # FX rate USD -> INR = 84 in default DB aligned with market calendar (Asia/Kolkata)
+        eff_date = timezone.now().astimezone(ZoneInfo('Asia/Kolkata')).date()
         FXRate.objects.create(
             base_currency='USD',
             quote_currency='INR',

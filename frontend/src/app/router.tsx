@@ -12,6 +12,7 @@ import { PortfolioDetailPage } from '@/features/portfolios/pages/PortfolioDetail
 import { PortfolioEditPage } from '@/features/portfolios/pages/PortfolioEditPage';
 import { InvestmentCreatePage } from '@/features/investments/pages/InvestmentCreatePage';
 import { MarketOverviewPage } from '@/features/market-data/pages/MarketOverviewPage';
+import { MarketInstrumentDetailPage } from '@/features/market-data/pages/MarketInstrumentDetailPage';
 import { ProfilePage } from '@/features/settings/pages/ProfilePage';
 import { AccountPage } from '@/features/settings/pages/AccountPage';
 import { AnalyticsPage } from '@/features/analytics/pages/AnalyticsPage';
@@ -55,6 +56,7 @@ export const AppRouter: React.FC = () => {
           <Route path="/portfolios/:id" element={<PortfolioDetailPage />} />
           <Route path="/portfolios/:id/edit" element={<PortfolioEditPage />} />
           <Route path="/markets" element={<MarketOverviewPage />} />
+          <Route path="/markets/:id" element={<MarketInstrumentDetailPage />} />
           <Route path="/investments/new" element={<InvestmentCreatePage />} />
           <Route path="/analytics" element={<AnalyticsPage />} />
           <Route path="/watchlist" element={<WatchlistPage />} />

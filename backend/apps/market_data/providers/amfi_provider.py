@@ -2,7 +2,7 @@ import logging
 import urllib.request
 from datetime import date, datetime, timezone
 from decimal import Decimal
-from typing import Dict, List, Optional, Tuple
+from typing import List, Optional, Tuple
 from zoneinfo import ZoneInfo
 
 from apps.market_data.providers.base import (
@@ -15,37 +15,12 @@ from apps.market_data.providers.base import (
 
 logger = logging.getLogger(__name__)
 
-# Researched fallback anchors for development/demo testing
-# Explicitly flagged with is_synthetic=True and fixed anchor date (November 15, 2026)
-AMFI_SCHEME_FALLBACKS: Dict[str, Dict[str, str]] = {
-    '122639': {
-        'name': 'Parag Parikh Flexi Cap Fund - Direct Plan - Growth',
-        'nav': '94.2590',
-        'date': '2026-11-15',
-    },
-    '118834': {
-        'name': 'Mirae Asset Large Cap Fund - Direct Plan - Growth Option',
-        'nav': '124.5000',
-        'date': '2026-11-15',
-    },
-    '119598': {
-        'name': 'SBI Bluechip Fund - Direct Plan - Growth',
-        'nav': '88.7500',
-        'date': '2026-11-15',
-    },
-    '101181': {
-        'name': 'HDFC Top 100 Fund - Growth',
-        'nav': '1120.3500',
-        'date': '2026-11-15',
-    },
-}
-
 
 class AMFIMarketDataProvider(BaseMarketDataProvider):
     """
     AMFI India Mutual Fund NAV Provider.
     Retrieves official daily Net Asset Value for Indian mutual fund schemes.
-    Preserves strict data provenance and marks offline samples as synthetic.
+    Preserves strict data provenance and raises on unreachable feeds.
     """
 
     provider_name = 'AMFI'
@@ -118,26 +93,10 @@ class AMFIMarketDataProvider(BaseMarketDataProvider):
                 currency='INR',
             )
 
-        # Static NAV anchors are synthetic development fixtures only.
-        from django.conf import settings
-        if getattr(settings, 'MARKET_DATA_PROVIDER_MODE', 'DEMO').upper() == 'DEMO' and scheme_code in AMFI_SCHEME_FALLBACKS:
-            fallback = AMFI_SCHEME_FALLBACKS[scheme_code]
-            nav = Decimal(fallback['nav'])
-            obs_date = datetime.strptime(fallback['date'], '%Y-%m-%d').replace(tzinfo=timezone.utc)
-            return QuoteData(
-                symbol=instrument.symbol,
-                price=nav,
-                close_price=nav,
-                timestamp=obs_date,
-                provider=f"{self.provider_name}_DEMO_FALLBACK",
-                is_synthetic=True,
-                currency='INR',
-            )
-
         # Do NOT invent an arbitrary fallback such as 100.0000; raise explicit error
         raise ValueError(
             f"Current NAV is unavailable for AMFI scheme '{scheme_code}'. "
-            "Live network connection was unreachable and no static anchor is configured."
+            "Live network connection was unreachable."
         )
 
     def get_history(

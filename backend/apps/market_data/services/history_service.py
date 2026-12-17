@@ -5,7 +5,6 @@ from decimal import Decimal
 from typing import List, Optional
 from zoneinfo import ZoneInfo
 
-from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.utils import timezone as dj_timezone
 
@@ -145,11 +144,10 @@ class MarketHistoryService:
         )
         if as_of_cutoff:
             observations_qs = observations_qs.filter(published_at__lte=as_of_cutoff)
-        if getattr(settings, 'MARKET_DATA_PROVIDER_MODE', 'DEMO') != 'DEMO':
-            observations_qs = observations_qs.filter(
-                is_synthetic=False,
-                trust_class__in=['VERIFIED_OFFICIAL', 'VERIFIED_PERMITTED_SECONDARY', 'MANUAL_VERIFIED', 'CORRECTED'],
-            )
+        observations_qs = observations_qs.filter(
+            is_synthetic=False,
+            trust_class__in=['VERIFIED_OFFICIAL', 'VERIFIED_PERMITTED_SECONDARY', 'MANUAL_VERIFIED', 'CORRECTED'],
+        )
         observations = list(
             observations_qs.exclude(
                 corrections__status=ObservationStatus.PUBLISHED,

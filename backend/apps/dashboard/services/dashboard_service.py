@@ -1,3 +1,4 @@
+import logging
 import uuid
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -7,6 +8,7 @@ from zoneinfo import ZoneInfo
 from django.core.exceptions import ObjectDoesNotExist
 from django.db.models import DecimalField, ExpressionWrapper, F
 
+from apps.analytics.services.financial_math import LotMatchingEngine, TaxLot
 from apps.assets.models.investment import AssetCategory, Investment
 from apps.assets.models.transactions import InvestmentTransaction
 from apps.market_data.services.price_resolver import PriceResolver
@@ -14,6 +16,8 @@ from apps.portfolios.models import Portfolio
 from apps.users.models import User
 from apps.valuation.services.calculation.decimal_utils import quantize_currency, to_decimal
 from apps.watchlists.services.watchlist_service import WatchlistService
+
+logger = logging.getLogger(__name__)
 
 
 class DashboardService:
@@ -124,6 +128,73 @@ class DashboardService:
                     "Holding has zero valuation and zero cost basis.",
                 )
 
+    @staticmethod
+    def _calculate_realized_sell_pnl(transactions: List[InvestmentTransaction]) -> Decimal:
+        """
+        Compute FIFO realized gain/loss across active SELL disposals from prefetched
+        transactions without extra database queries.
+        """
+        if not any((tx.transaction_type or '').upper() == 'SELL' for tx in transactions):
+            return Decimal('0.00')
+
+        reversed_ids = {
+            str(tx.reversal_of_id)
+            for tx in transactions
+            if (tx.transaction_type or '').upper() == 'REVERSAL' and tx.reversal_of_id
+        }
+
+        open_lots: List[TaxLot] = []
+        realized_gain = Decimal('0.00')
+
+        ordered = sorted(transactions, key=lambda tx: (tx.transaction_date, tx.created_at))
+        for tx in ordered:
+            tx_type = (tx.transaction_type or '').upper()
+            if tx_type == 'REVERSAL' or str(tx.id) in reversed_ids:
+                continue
+
+            gross = to_decimal(tx.gross_amount if tx.gross_amount is not None else tx.amount)
+            fees = to_decimal(tx.fees)
+            taxes = to_decimal(tx.taxes)
+            units = to_decimal(tx.units)
+            price = to_decimal(tx.price_per_unit)
+
+            if tx_type in ('INITIAL_PURCHASE', 'BUY', 'DEPOSIT'):
+                lot_cost = gross + fees + taxes
+                open_lots.append(
+                    TaxLot(
+                        lot_id=str(tx.id),
+                        acquisition_date=tx.transaction_date,
+                        units=units,
+                        price_per_unit=price,
+                        acquisition_cost=lot_cost,
+                        remaining_units=units,
+                        remaining_cost=lot_cost,
+                    )
+                )
+            elif tx_type == 'SELL':
+                if units <= Decimal('0'):
+                    continue
+                available_units = sum((lot.remaining_units for lot in open_lots), Decimal('0'))
+                if available_units < units:
+                    logger.warning(
+                        "Skipping FIFO realized PnL for SELL tx=%s: sold units (%s) exceed open lots (%s).",
+                        tx.id,
+                        units,
+                        available_units,
+                    )
+                    continue
+                sell_price = price if price > Decimal('0') else (gross / units)
+                match = LotMatchingEngine.match_fifo(
+                    open_lots=open_lots,
+                    sell_units=units,
+                    sell_price_per_unit=sell_price,
+                    sell_fees=fees,
+                    sell_taxes=taxes,
+                )
+                realized_gain += match.realized_gain_loss
+
+        return realized_gain
+
     @classmethod
     def get_user_dashboard_overview(
         cls,
@@ -186,11 +257,8 @@ class DashboardService:
             c_val = to_decimal(inv.current_value)
             i_val = to_decimal(inv.initial_value)
 
-            # Track realized gains from transactions
-            realized_gain = Decimal('0.00')
-            for tx in inv.transactions.all():
-                if tx.transaction_type == 'SELL' and tx.realized_pnl:
-                    realized_gain += to_decimal(tx.realized_pnl)
+            # Track FIFO realized gains from prefetched transactions
+            realized_gain = cls._calculate_realized_sell_pnl(list(inv.transactions.all()))
 
             group['total_current_value'] += c_val
             group['total_invested_capital'] += i_val

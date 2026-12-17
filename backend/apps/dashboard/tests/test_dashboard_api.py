@@ -10,6 +10,7 @@ from rest_framework.test import APIClient
 from apps.assets.models.investment import Investment
 from apps.assets.models.transactions import InvestmentTransaction
 from apps.assets.models.valuations import InvestmentValuation
+from apps.dashboard.services.dashboard_service import DashboardService
 from apps.market_data.models.coverage import InstrumentCoverage
 from apps.market_data.models.instrument import Instrument, InstrumentStatus
 from apps.market_data.models.observation import ObservationStatus, PriceObservation, TrustClass
@@ -260,6 +261,84 @@ class TestDashboardOverviewMetrics:
         # Invalid UUID returns 404
         res_invalid = api_client.get(f"{url}?portfolio_id=not-a-valid-uuid")
         assert res_invalid.status_code == status.HTTP_404_NOT_FOUND
+
+    def test_overview_handles_sell_transactions_without_error_and_computes_realized_pnl(self, api_client, user_a, portfolio_a):
+        url = reverse('dashboard_api_v1:dashboard-overview')
+        api_client.force_authenticate(user=user_a)
+
+        inv = Investment.objects.create(
+            user=user_a,
+            portfolio=portfolio_a,
+            category='equity',
+            asset_type='listed_stocks',
+            display_name='TCS (NSE)',
+            currency='INR',
+            initial_value=Decimal('10000.00'),
+            current_value=Decimal('6000.00'),
+        )
+        # Buy 100 units @ 100.00 = 10,000 cost
+        InvestmentTransaction.objects.create(
+            investment=inv,
+            portfolio=portfolio_a,
+            user=user_a,
+            transaction_type='INITIAL_PURCHASE',
+            transaction_date=date(2026, 1, 10),
+            units=Decimal('100'),
+            price_per_unit=Decimal('100.00'),
+            amount=Decimal('10000.00'),
+            currency='INR',
+        )
+        # Sell 50 units @ 120.00 = 6,000 proceeds on 5,000 cost => +1,000 realized PnL
+        InvestmentTransaction.objects.create(
+            investment=inv,
+            portfolio=portfolio_a,
+            user=user_a,
+            transaction_type='SELL',
+            transaction_date=date(2026, 2, 10),
+            units=Decimal('50'),
+            price_per_unit=Decimal('120.00'),
+            amount=Decimal('6000.00'),
+            currency='INR',
+        )
+
+        res = api_client.get(url)
+        assert res.status_code == status.HTTP_200_OK
+        summary = res.data['summary']
+        # Unrealized (6,000 - 10,000 = -4,000) + Realized (+1,000) = -3,000
+        assert Decimal(summary['absolute_gain_loss']) == Decimal('-3000.00')
+        service_data = DashboardService.get_user_dashboard_overview(user_a)
+        assert Decimal(service_data['summary']['realized_gain_loss']) == Decimal('1000.00')
+
+    def test_overview_handles_unreconciled_sell_transaction_safely(self, api_client, user_a, portfolio_a):
+        url = reverse('dashboard_api_v1:dashboard-overview')
+        api_client.force_authenticate(user=user_a)
+
+        inv = Investment.objects.create(
+            user=user_a,
+            portfolio=portfolio_a,
+            category='crypto',
+            asset_type='cryptocurrency',
+            display_name='BTC Wallet',
+            currency='INR',
+            initial_value=Decimal('5000.00'),
+            current_value=Decimal('5000.00'),
+        )
+        # SELL without an opening lot record must not raise ValueError or 500
+        InvestmentTransaction.objects.create(
+            investment=inv,
+            portfolio=portfolio_a,
+            user=user_a,
+            transaction_type='SELL',
+            transaction_date=date(2026, 2, 10),
+            units=Decimal('1'),
+            price_per_unit=Decimal('5000.00'),
+            amount=Decimal('5000.00'),
+            currency='INR',
+        )
+
+        res = api_client.get(url)
+        assert res.status_code == status.HTTP_200_OK
+        assert Decimal(res.data['summary']['absolute_gain_loss']) == Decimal('0.00')
 
 
 @pytest.mark.django_db

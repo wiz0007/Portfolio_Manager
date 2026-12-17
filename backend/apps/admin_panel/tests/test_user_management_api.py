@@ -2,6 +2,7 @@
 from datetime import date, timedelta
 from decimal import Decimal
 from unittest.mock import patch
+from zoneinfo import ZoneInfo
 
 from django.contrib.sessions.models import Session
 from django.test import TestCase, override_settings
@@ -62,7 +63,7 @@ class AdminUserManagementApiTests(TestCase):
         FXRate.objects.create(
             base_currency='USD',
             quote_currency='INR',
-            effective_date=date.today(),
+            effective_date=timezone.now().astimezone(ZoneInfo('Asia/Kolkata')).date(),
             rate=Decimal('84.000000'),
         )
 
