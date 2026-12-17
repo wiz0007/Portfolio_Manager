@@ -2,6 +2,7 @@
 from datetime import date, timedelta
 from decimal import Decimal
 from unittest.mock import patch
+from zoneinfo import ZoneInfo
 
 from django.contrib.sessions.models import Session
 from django.core.cache import cache
@@ -66,7 +67,7 @@ class AdminServiceDatabaseTests(TestCase):
         )
 
     def test_multi_currency_global_portfolio_and_investment_sorting_and_missing_fx(self):
-        today = timezone.now().date()
+        today = timezone.now().astimezone(ZoneInfo('Asia/Kolkata')).date()
         # 1 USD = 85 INR; 1 EUR = 90 INR; CHF has NO FX rate
         FXRate.objects.create(base_currency='USD', quote_currency='INR', rate=Decimal('85.000000'), effective_date=today)
         FXRate.objects.create(base_currency='EUR', quote_currency='INR', rate=Decimal('90.000000'), effective_date=today)
@@ -459,7 +460,7 @@ class AdminServiceDatabaseTests(TestCase):
         self.assertEqual(Session.objects.count(), 0)
 
     def test_unverified_and_stale_fx_completeness_across_user_portfolio_and_dashboard(self):
-        today = timezone.now().date()
+        today = timezone.now().astimezone(ZoneInfo('Asia/Kolkata')).date()
         # USD FX exactly 7 days old -> STALE within policy (included with STALE_DATA notice)
         FXRate.objects.create(
             base_currency='USD', quote_currency='INR',
