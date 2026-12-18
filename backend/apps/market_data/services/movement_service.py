@@ -37,17 +37,17 @@ class PriceMovementService:
 
     @classmethod
     def calculate_movements_bulk(cls, resolved_map):
-        """Resolve previous observations for many exact series in one bounded query."""
+        """Resolve previous observations across compatible series per instrument in one query."""
         eligible = {
             key: value for key, value in resolved_map.items()
             if value and value.price is not None and value.series_id and value.effective_at
         }
         if not eligible:
             return {}
-        series_ids = list({value.series_id for value in eligible.values()})
+        instrument_ids = list(eligible.keys())
         ranked = (
             PriceObservation.objects.using('market_data').filter(
-                series_id__in=series_ids,
+                instrument_id__in=instrument_ids,
                 status=ObservationStatus.PUBLISHED,
                 is_synthetic=False,
                 trust_class__in=[TrustClass.VERIFIED_OFFICIAL, TrustClass.VERIFIED_PERMITTED_SECONDARY,
@@ -55,27 +55,44 @@ class PriceMovementService:
             )
             .exclude(corrections__status=ObservationStatus.PUBLISHED)
             .annotate(row_number=Window(
-                expression=RowNumber(), partition_by=[F('series_id')],
+                expression=RowNumber(),
+                partition_by=[F('instrument_id'), F('price_type'), F('currency'), F('unit')],
                 order_by=[F('effective_at').desc(), F('published_at').desc(), F('created_at').desc()],
             ))
-            .filter(row_number__lte=2)
-            .order_by('series_id', '-effective_at', '-published_at', '-created_at')
+            .filter(row_number__lte=4)
+            .order_by('instrument_id', '-effective_at', '-published_at', '-created_at')
         )
-        previous_by_series = {}
+        previous_by_instrument = {}
         for observation in ranked:
-            previous_by_series.setdefault(str(observation.series_id), []).append(observation)
+            previous_by_instrument.setdefault(str(observation.instrument_id), []).append(observation)
 
         results = {}
         for key, current in eligible.items():
-            candidates = previous_by_series.get(current.series_id, [])
-            previous = next((obs for obs in candidates if obs.effective_at < current.effective_at), None)
+            candidates = previous_by_instrument.get(str(key), [])
+            # Prefer exact series match first; fall back to compatible prior observation on another provider series
+            previous = next(
+                (
+                    obs for obs in candidates
+                    if str(obs.series_id) == str(current.series_id)
+                    and obs.effective_at < current.effective_at
+                    and obs.currency == current.currency
+                    and obs.unit == current.unit
+                    and obs.price_type == current.price_type
+                ),
+                None,
+            ) or next(
+                (
+                    obs for obs in candidates
+                    if obs.effective_at < current.effective_at
+                    and obs.currency == current.currency
+                    and obs.unit == current.unit
+                    and obs.price_type == current.price_type
+                ),
+                None,
+            )
             if previous is None:
                 results[key] = PriceMovement(None, None, None, None, MovementStatus.UNAVAILABLE,
-                                             'No eligible prior observation exists in this exact series.')
-            elif previous.currency != current.currency or previous.unit != current.unit or previous.price_type != current.price_type:
-                results[key] = PriceMovement(None, None, previous.value, previous.effective_at,
-                                             MovementStatus.INCOMPATIBLE,
-                                             'Previous observation has incompatible currency, unit or price type.')
+                                             'No eligible prior observation exists in compatible price series.')
             elif previous.value <= Decimal('0'):
                 results[key] = PriceMovement(None, None, previous.value, previous.effective_at,
                                              MovementStatus.ZERO_BASE, 'Previous price is zero.')
@@ -84,7 +101,7 @@ class PriceMovementService:
                 percent = (change / previous.value * Decimal('100')).quantize(Decimal('0.0001'))
                 results[key] = PriceMovement(change, percent, previous.value, previous.effective_at,
                                              MovementStatus.CALCULATED,
-                                             'Calculated from the same published price series.')
+                                             'Calculated from compatible published price observations.')
         return results
 
     @classmethod

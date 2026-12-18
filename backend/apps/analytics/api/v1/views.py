@@ -12,6 +12,7 @@ from apps.analytics.api.v1.serializers import (
     DateRangeFilterSerializer,
     InvestmentPerformanceResponseSerializer,
     PortfolioPerformanceResponseSerializer,
+    UserAnalyticsOverviewResponseSerializer,
 )
 from apps.analytics.services.allocation_service import AllocationAnalyticsService
 from apps.analytics.services.benchmark_service import BenchmarkService
@@ -55,6 +56,35 @@ class InvestmentPerformanceView(APIView):
         return Response(serializer.data, status=status.HTTP_200_OK)
 
 
+class UserAnalyticsOverviewView(APIView):
+    """Retrieve aggregated analytics across all active portfolios owned by the user."""
+    permission_classes = [IsAuthenticatedAndEmailVerified]
+
+    @extend_schema(
+        summary="All Portfolios Analytics Overview",
+        description="Returns combined portfolio valuation, investment start date, weekly/monthly/annual/overall growth, and per-portfolio summaries.",
+        parameters=[
+            OpenApiParameter('start_date', str, OpenApiParameter.QUERY, required=False, description='YYYY-MM-DD start date'),
+            OpenApiParameter('end_date', str, OpenApiParameter.QUERY, required=False, description='YYYY-MM-DD end date'),
+        ],
+        responses={200: UserAnalyticsOverviewResponseSerializer},
+        tags=["Analytics"],
+    )
+    def get(self, request):
+        filter_serializer = DateRangeFilterSerializer(data=request.query_params)
+        filter_serializer.is_valid(raise_exception=True)
+        start_d = filter_serializer.validated_data.get('start_date')
+        end_d = filter_serializer.validated_data.get('end_date')
+
+        result = PortfolioPerformanceService.get_user_analytics_overview(
+            user=request.user,
+            start_date=start_d,
+            end_date=end_d,
+        )
+        serializer = UserAnalyticsOverviewResponseSerializer(result)
+        return Response(serializer.data, status=status.HTTP_200_OK)
+
+
 class PortfolioPerformanceView(APIView):
     """Retrieve portfolio performance, capital contributions, and multi-holding time-series."""
     permission_classes = [IsAuthenticatedAndEmailVerified]
@@ -88,7 +118,7 @@ class PortfolioPerformanceView(APIView):
 
 
 class PortfolioAllocationView(APIView):
-    """Retrieve current asset allocation breakdown for a portfolio."""
+    """Retrieve current asset allocation breakdown for a portfolio or all active portfolios."""
     permission_classes = [IsAuthenticatedAndEmailVerified]
 
     @extend_schema(
@@ -97,8 +127,8 @@ class PortfolioAllocationView(APIView):
         responses={200: AllocationResponseSerializer},
         tags=["Analytics"],
     )
-    def get(self, request, pk):
-        portfolio = get_object_or_404(Portfolio, id=pk, user=request.user)
+    def get(self, request, pk=None):
+        portfolio = get_object_or_404(Portfolio, id=pk, user=request.user) if pk else None
         as_of_param = request.query_params.get('as_of_date')
         as_of_d = None
         if as_of_param:

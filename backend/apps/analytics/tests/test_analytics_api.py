@@ -277,3 +277,132 @@ class TestAnalyticsAPIEndpoints:
         assert Decimal(p_data['current_value']) == Decimal('16800.00')
         assert p_data['currency'] == 'INR'
         assert p_data['data_completeness']['is_complete'] is True
+
+    def test_portfolio_growth_metrics_and_user_analytics_overview(self, auth_client, sample_portfolio):
+        client, user = auth_client
+        today = date.today()
+        start_d = today - timedelta(days=40)
+
+        inst = Instrument.objects.create(
+            symbol='TCS',
+            name='TCS Limited',
+            asset_class=AssetClass.EQUITY,
+            exchange='NSE',
+            currency='INR',
+        )
+        series = MarketDataSeries.objects.using('market_data').create(
+            instrument_id=inst.id,
+            price_type='LTP',
+            source='NSE_FEED',
+            currency='INR',
+            unit='UNITS',
+            is_active=True,
+        )
+        # Seed price observations from 40 days ago (1000) -> 7 days ago (1100) -> today (1210)
+        from django.utils import timezone as dj_tz
+        for day_offset, px in [(40, '1000.00'), (30, '1050.00'), (7, '1100.00'), (0, '1210.00')]:
+            obs_d = today - timedelta(days=day_offset)
+            eff_at = (
+                (dj_tz.now() - timedelta(minutes=5))
+                if day_offset == 0
+                else f'{obs_d.isoformat()}T10:00:00Z'
+            )
+            PriceObservation.objects.using('market_data').create(
+                series=series,
+                instrument=inst,
+                price_type='LTP',
+                value=Decimal(px),
+                currency='INR',
+                unit='UNITS',
+                effective_at=eff_at,
+                source='NSE_FEED',
+                trust_class=TrustClass.VERIFIED_OFFICIAL,
+                status=ObservationStatus.PUBLISHED,
+            )
+
+        inv = Investment.objects.create(
+            portfolio=sample_portfolio,
+            user=user,
+            instrument=inst,
+            category=AssetCategory.EQUITY,
+            asset_type='STOCK',
+            display_name='TCS Limited',
+            currency='INR',
+            acquisition_date=start_d,
+            initial_value=Decimal('10000.00'),
+            current_value=Decimal('12100.00'),
+        )
+        InvestmentTransaction.objects.create(
+            investment=inv,
+            portfolio=sample_portfolio,
+            user=user,
+            transaction_type='INITIAL_PURCHASE',
+            transaction_date=start_d,
+            units=Decimal('10.0000'),
+            price_per_unit=Decimal('1000.0000'),
+            amount=Decimal('10000.0000'),
+            gross_amount=Decimal('10000.0000'),
+            net_cash_flow=Decimal('10000.0000'),
+        )
+
+        second_portfolio = Portfolio.objects.create(
+            user=user,
+            name='Cash Reserve',
+            base_currency='INR',
+        )
+        cash_start = today - timedelta(days=10)
+        cash_inv = Investment.objects.create(
+            portfolio=second_portfolio,
+            user=user,
+            category=AssetCategory.CASH,
+            asset_type='BANK_ACCOUNT',
+            display_name='Savings Vault',
+            currency='INR',
+            acquisition_date=cash_start,
+            initial_value=Decimal('5000.00'),
+            current_value=Decimal('5000.00'),
+        )
+        InvestmentTransaction.objects.create(
+            investment=cash_inv,
+            portfolio=second_portfolio,
+            user=user,
+            transaction_type='INITIAL_PURCHASE',
+            transaction_date=cash_start,
+            units=Decimal('1.0000'),
+            price_per_unit=Decimal('5000.0000'),
+            amount=Decimal('5000.0000'),
+            gross_amount=Decimal('5000.0000'),
+            net_cash_flow=Decimal('5000.0000'),
+        )
+
+        # Single-portfolio endpoint with narrowed 7-day window must still retain accurate 30D/1Y growth and start date
+        perf_res = client.get(
+            f'/api/v1/analytics/portfolios/{sample_portfolio.id}/performance/?start_date={(today - timedelta(days=7)).isoformat()}'
+        )
+        assert perf_res.status_code == 200
+        p_data = perf_res.json()
+        assert p_data['started_investing_at'] == start_d.isoformat()
+        assert Decimal(p_data['weekly_growth']['amount']) == Decimal('1100.00')
+        assert Decimal(p_data['weekly_growth']['pct']) == Decimal('10.00')
+        assert Decimal(p_data['monthly_growth']['amount']) == Decimal('1600.00')
+        assert p_data['annual_growth']['is_partial_period'] is True
+        assert Decimal(p_data['overall_growth']['amount']) == Decimal('2100.00')
+        assert Decimal(p_data['overall_growth']['pct']) == Decimal('21.00')
+
+        # All-portfolios analytics overview endpoint
+        ov_res = client.get('/api/v1/analytics/overview/')
+        assert ov_res.status_code == 200
+        ov = ov_res.json()
+        assert ov['portfolio_count'] == 2
+        assert ov['started_investing_at'] == start_d.isoformat()
+        assert Decimal(ov['current_value']) == Decimal('17100.00')
+        assert Decimal(ov['total_pnl']) == Decimal('2100.00')
+        assert Decimal(ov['weekly_growth']['amount']) == Decimal('1100.00')
+        assert len(ov['portfolios']) == 2
+
+        # All-portfolios allocation endpoint
+        alloc_res = client.get('/api/v1/analytics/allocation/')
+        assert alloc_res.status_code == 200
+        alloc = alloc_res.json()
+        assert alloc['portfolio_id'] is None
+        assert Decimal(alloc['total_market_value']) == Decimal('17100.00')

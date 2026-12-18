@@ -6,6 +6,8 @@ import {
   AuthResponse,
   PasswordResetRequestPayload,
   PasswordResetConfirmPayload,
+  UpdateProfilePayload,
+  ChangePasswordPayload,
 } from '../types/auth';
 
 export const authService = {
@@ -25,8 +27,24 @@ export const authService = {
     return apiClient.get<User>('/auth/me/');
   },
 
-  async updateProfile(payload: { full_name: string }): Promise<User> {
+  async updateProfile(payload: UpdateProfilePayload): Promise<User> {
     return apiClient.patch<User>('/users/me/', payload);
+  },
+
+  async requestAccountDeletion(confirmation: string): Promise<User> {
+    return apiClient.post<User>('/users/me/delete-request/', { confirmation });
+  },
+
+  async cancelAccountDeletion(): Promise<User> {
+    return apiClient.post<User>('/users/me/cancel-deletion/');
+  },
+
+  async changePassword(payload: ChangePasswordPayload): Promise<{ detail: string }> {
+    return apiClient.post<{ detail: string }>('/users/me/change-password/', payload);
+  },
+
+  async revokeOtherSessions(): Promise<{ detail: string }> {
+    return apiClient.post<{ detail: string }>('/users/me/revoke-sessions/');
   },
 
   async verifyEmail(payload: { token: string }): Promise<{ message: string; status: string }> {

@@ -25,8 +25,10 @@ const renderLayout = (initialRoute = '/dashboard') => {
               <Route path="/dashboard" element={<div>Dashboard Content</div>} />
               <Route path="/portfolios" element={<div>Portfolios Content</div>} />
               <Route path="/portfolios/new" element={<div>New Portfolio Content</div>} />
+              <Route path="/analytics" element={<div>Analytics Content</div>} />
               <Route path="/investments/new" element={<div>Add Investment Content</div>} />
               <Route path="/settings/profile" element={<div>Profile Content</div>} />
+              <Route path="/settings/account" element={<div>Account Content</div>} />
             </Route>
           </Routes>
         </MemoryRouter>
@@ -168,5 +170,34 @@ describe('AuthenticatedLayout', () => {
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(mobileSidebar).toHaveAttribute('data-open', 'false');
     expect(mobileSidebar).toHaveAttribute('aria-hidden', 'true');
+  });
+
+  it('renders Analytics header without redundant suffix', () => {
+    (authHooks.useCurrentUser as any).mockReturnValue({
+      data: { id: '123-uuid', full_name: 'Jane Doe', email: 'jane@example.com' },
+      isLoading: false,
+    });
+    (authHooks.useLogout as any).mockReturnValue({ mutate: vi.fn(), isPending: false });
+
+    renderLayout('/analytics');
+
+    expect(screen.getByRole('heading', { name: 'Analytics' })).toBeInTheDocument();
+    expect(screen.queryByText('Analytics & Insights')).not.toBeInTheDocument();
+  });
+
+  it('renders Profile and Account headers without redundant Settings suffix', () => {
+    (authHooks.useCurrentUser as any).mockReturnValue({
+      data: { id: '123-uuid', full_name: 'Jane Doe', email: 'jane@example.com' },
+      isLoading: false,
+    });
+    (authHooks.useLogout as any).mockReturnValue({ mutate: vi.fn(), isPending: false });
+
+    renderLayout('/settings/profile');
+    expect(screen.getByRole('heading', { name: 'Profile' })).toBeInTheDocument();
+    expect(screen.queryByText('Profile Settings')).not.toBeInTheDocument();
+
+    renderLayout('/settings/account');
+    expect(screen.getByRole('heading', { name: 'Account' })).toBeInTheDocument();
+    expect(screen.queryByText('Account Settings')).not.toBeInTheDocument();
   });
 });

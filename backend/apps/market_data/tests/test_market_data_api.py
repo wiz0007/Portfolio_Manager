@@ -330,8 +330,96 @@ class TestMarketDataAPI:
         assert 'equities' in data
         assert 'mutual_funds' in data
         assert 'cryptocurrencies' in data
+        assert 'movers' in data
+        assert set(data['movers'].keys()) == {'1D', '1W', '1M'}
+        assert 'counts' in data
+        assert data['counts']['EQUITY'] == 2
+        assert data['counts']['MUTUAL_FUND'] == 1
+        assert data['counts']['INDEX'] == 1
         assert data['is_demo_mode'] is False
         assert data['demo_notice'] == ''
+
+    def test_market_directory_pagination_filtering_and_movers(self, auth_client, sample_instruments):
+        from django.utils import timezone
+
+        from apps.market_data.models import (
+            MarketDataSeries,
+            ObservationStatus,
+            PriceObservation,
+            PriceType,
+        )
+        from apps.market_data.models.observation import TrustClass
+
+        client, _ = auth_client
+        reliance = sample_instruments['reliance']
+        series = MarketDataSeries.objects.create(
+            instrument_id=reliance.id,
+            exchange='NSE',
+            source='YAHOO_FINANCE_FEED',
+            price_type=PriceType.CLOSE,
+            currency='INR',
+            is_active=True,
+        )
+        now = timezone.now()
+        for days_ago, val, vol in ((20, '1200.00', 100000), (6, '1300.00', 150000), (1, '1350.00', 200000), (0, '1410.00', 250000)):
+            dt = now - timedelta(days=days_ago, hours=1)
+            PriceObservation.objects.create(
+                instrument_id=reliance.id,
+                series=series,
+                price_type=PriceType.CLOSE,
+                unit=series.unit,
+                value=Decimal(val),
+                high_price=Decimal(val) + Decimal('15.00'),
+                low_price=Decimal(val) - Decimal('10.00'),
+                volume=vol,
+                currency='INR',
+                effective_at=dt,
+                published_at=dt,
+                source='YAHOO_FINANCE_FEED',
+                status=ObservationStatus.PUBLISHED,
+                trust_class=TrustClass.VERIFIED_PERMITTED_SECONDARY,
+                is_synthetic=False,
+            )
+
+        # Page 1 of EQUITY (total=2: RELIANCE, TCS)
+        page1 = client.get('/api/v1/market-data/directory/?asset_class=EQUITY&page=1&page_size=1')
+        assert page1.status_code == status.HTTP_200_OK
+        assert page1.data['total'] == 2
+        assert page1.data['total_pages'] == 2
+        assert page1.data['has_next'] is True
+        assert len(page1.data['results']) == 1
+        rel_row = page1.data['results'][0]
+        assert rel_row['symbol'] == 'RELIANCE'
+        assert rel_row['monthly_volume'] == 700000
+        assert Decimal(rel_row['change_30d_percent']) > 0
+        assert rel_row['sector'] == 'Energy'
+
+        # Page 2 returns TCS
+        page2 = client.get('/api/v1/market-data/directory/?asset_class=EQUITY&page=2&page_size=1')
+        assert page2.status_code == status.HTTP_200_OK
+        assert page2.data['results'][0]['symbol'] == 'TCS'
+
+        # INDEX directory works
+        idx_res = client.get('/api/v1/market-data/directory/?asset_class=INDEX&page=1&page_size=10')
+        assert idx_res.status_code == status.HTTP_200_OK
+        assert idx_res.data['results'][0]['symbol'] == 'NIFTY50'
+
+        # Search filtering inside directory
+        search_res = client.get('/api/v1/market-data/directory/?asset_class=EQUITY&search=Consultancy')
+        assert search_res.status_code == status.HTTP_200_OK
+        assert search_res.data['total'] == 1
+        assert search_res.data['results'][0]['symbol'] == 'TCS'
+
+        # Invalid asset class rejected with 400
+        bad_res = client.get('/api/v1/market-data/directory/?asset_class=INVALID')
+        assert bad_res.status_code == status.HTTP_400_BAD_REQUEST
+
+        # Overview movers include RELIANCE across 1D, 1W, 1M
+        ov_res = client.get('/api/v1/market-data/overview/')
+        assert ov_res.status_code == status.HTTP_200_OK
+        assert any(m['symbol'] == 'RELIANCE' for m in ov_res.data['movers']['1D'])
+        assert any(m['symbol'] == 'RELIANCE' for m in ov_res.data['movers']['1W'])
+        assert any(m['symbol'] == 'RELIANCE' for m in ov_res.data['movers']['1M'])
 
     def test_mutual_funds_search_endpoint(self, auth_client, sample_instruments):
         client, _ = auth_client

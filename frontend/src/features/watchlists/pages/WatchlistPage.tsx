@@ -1,18 +1,30 @@
-import React, { useState, useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
-  Plus,
-  Search,
-  Loader2,
-  RefreshCw,
   AlertCircle,
+  BarChart3,
+  Coins,
+  Layers,
+  Loader2,
+  Plus,
+  RefreshCw,
+  Search,
+  TrendingUp,
 } from 'lucide-react';
-import { useWatchlist, useRemoveWatchlistItem } from '../hooks/useWatchlist';
+import { useRemoveWatchlistItem, useWatchlist } from '../hooks/useWatchlist';
 import { WatchlistTable } from '../components/WatchlistTable';
-import { WatchlistCard } from '../components/WatchlistCard';
 import { WatchlistEmptyState } from '../components/WatchlistEmptyState';
 import { AddToWatchlistModal } from '../components/AddToWatchlistModal';
 import { Button } from '@/shared/ui/Button';
 import sectionStyles from '@/features/dashboard/components/DashboardSection.module.css';
+import styles from './WatchlistPage.module.css';
+
+const ASSET_CLASS_META: Record<string, { label: string; icon: React.ComponentType<{ className?: string }> }> = {
+  ALL: { label: 'All', icon: Layers },
+  EQUITY: { label: 'Stocks', icon: TrendingUp },
+  MUTUAL_FUND: { label: 'Mutual Funds', icon: Layers },
+  CRYPTO: { label: 'Cryptocurrencies', icon: Coins },
+  INDEX: { label: 'Indices', icon: BarChart3 },
+};
 
 export const WatchlistPage: React.FC = () => {
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
@@ -23,7 +35,6 @@ export const WatchlistPage: React.FC = () => {
   const { data: watchlistItems = [], isLoading, isError, refetch, isFetching } = useWatchlist();
   const removeMutation = useRemoveWatchlistItem();
 
-  // Summary Metrics
   const summaryMetrics = useMemo(() => {
     let gainers = 0;
     let losers = 0;
@@ -42,29 +53,28 @@ export const WatchlistPage: React.FC = () => {
     return { total: watchlistItems.length, gainers, losers, alerts };
   }, [watchlistItems]);
 
-  // Unique Asset Classes
-  const assetClasses = useMemo(() => {
-    const set = new Set<string>();
+  const assetClassTabs = useMemo(() => {
+    const counts: Record<string, number> = { ALL: watchlistItems.length };
     watchlistItems.forEach((item) => {
-      if (item.instrument.asset_class) {
-        set.add(item.instrument.asset_class);
-      }
+      const ac = item.instrument.asset_class;
+      if (ac) counts[ac] = (counts[ac] || 0) + 1;
     });
-    return ['ALL', ...Array.from(set)];
+    return Object.entries(counts).map(([key, count]) => ({
+      key,
+      label: ASSET_CLASS_META[key]?.label || key.replace(/_/g, ' '),
+      icon: ASSET_CLASS_META[key]?.icon || Layers,
+      count,
+    }));
   }, [watchlistItems]);
 
-  // Filtered Items
   const filteredItems = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
     return watchlistItems.filter((item) => {
       const inst = item.instrument;
       const matchesSearch =
-        !searchQuery.trim() ||
-        inst.symbol.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        inst.name.toLowerCase().includes(searchQuery.toLowerCase());
-
+        !q || inst.symbol.toLowerCase().includes(q) || inst.name.toLowerCase().includes(q);
       const matchesClass =
         selectedAssetClass === 'ALL' || inst.asset_class === selectedAssetClass;
-
       return matchesSearch && matchesClass;
     });
   }, [watchlistItems, searchQuery, selectedAssetClass]);
@@ -79,42 +89,48 @@ export const WatchlistPage: React.FC = () => {
   };
 
   return (
-    <div className="space-y-4 min-w-0">
-      {/* Slim Command Bar (navbar already renders "Watchlist") */}
-      <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[var(--color-border-subtle)]">
-        <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
-          {watchlistItems.length > 0 && (
-            <div className="relative flex-1 min-w-[12rem] max-w-xs">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[var(--color-text-muted)] pointer-events-none" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Filter by symbol or name..."
-                className="w-full h-9 pl-8 pr-3 rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-surface-card)] text-[var(--color-text-primary)] placeholder:text-[var(--color-text-muted)] text-xs focus:outline-none focus:ring-2 focus:ring-[var(--color-focus-ring)]"
-              />
+    <div className={styles.page}>
+      {/* Command Bar: Content-Fitted KPI Summary + Compact Actions */}
+      <div className={styles.commandBar}>
+        {watchlistItems.length > 0 ? (
+          <div className={sectionStyles.kpiStrip}>
+            <div className={`${sectionStyles.kpiSegment} ${sectionStyles.kpiSegmentPrimary}`}>
+              <span className={sectionStyles.kpiLabel}>Watched</span>
+              <div className={sectionStyles.kpiValueRow}>
+                <span className={sectionStyles.kpiValuePrimary}>{summaryMetrics.total}</span>
+              </div>
             </div>
-          )}
 
-          {assetClasses.length > 2 && (
-            <div className={sectionStyles.filterRail}>
-              {assetClasses.map((ac) => (
-                <button
-                  key={ac}
-                  type="button"
-                  onClick={() => setSelectedAssetClass(ac)}
-                  className={`${sectionStyles.filterChip} ${
-                    selectedAssetClass === ac ? sectionStyles.filterChipActive : ''
-                  }`.trim()}
-                >
-                  {ac}
-                </button>
-              ))}
+            <div className={sectionStyles.kpiSegment}>
+              <span className={sectionStyles.kpiLabel}>24h Gainers</span>
+              <div className={sectionStyles.kpiValueRow}>
+                <span className={`${sectionStyles.kpiValue} ${sectionStyles.kpiValuePositive}`}>
+                  {summaryMetrics.gainers}
+                </span>
+              </div>
             </div>
-          )}
-        </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+            <div className={sectionStyles.kpiSegment}>
+              <span className={sectionStyles.kpiLabel}>24h Decliners</span>
+              <div className={sectionStyles.kpiValueRow}>
+                <span className={`${sectionStyles.kpiValue} ${sectionStyles.kpiValueNegative}`}>
+                  {summaryMetrics.losers}
+                </span>
+              </div>
+            </div>
+
+            <div className={sectionStyles.kpiSegment}>
+              <span className={sectionStyles.kpiLabel}>Price Targets</span>
+              <div className={sectionStyles.kpiValueRow}>
+                <span className={sectionStyles.kpiValue}>{summaryMetrics.alerts}</span>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <div />
+        )}
+
+        <div className={styles.commandActions}>
           <Button
             variant="outline"
             size="sm"
@@ -137,54 +153,17 @@ export const WatchlistPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Unified Content-Fitted KPI Strip */}
-      {watchlistItems.length > 0 && (
-        <div className={sectionStyles.kpiStrip}>
-          <div className={`${sectionStyles.kpiSegment} ${sectionStyles.kpiSegmentPrimary}`}>
-            <span className={sectionStyles.kpiLabel}>Watched</span>
-            <div className={sectionStyles.kpiValueRow}>
-              <span className={sectionStyles.kpiValuePrimary}>{summaryMetrics.total}</span>
-            </div>
-          </div>
-
-          <div className={sectionStyles.kpiSegment}>
-            <span className={sectionStyles.kpiLabel}>24h Gainers</span>
-            <div className={sectionStyles.kpiValueRow}>
-              <span className={`${sectionStyles.kpiValue} ${sectionStyles.kpiValuePositive}`}>
-                {summaryMetrics.gainers}
-              </span>
-            </div>
-          </div>
-
-          <div className={sectionStyles.kpiSegment}>
-            <span className={sectionStyles.kpiLabel}>24h Decliners</span>
-            <div className={sectionStyles.kpiValueRow}>
-              <span className={`${sectionStyles.kpiValue} ${sectionStyles.kpiValueNegative}`}>
-                {summaryMetrics.losers}
-              </span>
-            </div>
-          </div>
-
-          <div className={sectionStyles.kpiSegment}>
-            <span className={sectionStyles.kpiLabel}>Price Targets</span>
-            <div className={sectionStyles.kpiValueRow}>
-              <span className={sectionStyles.kpiValue}>{summaryMetrics.alerts}</span>
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* Main Content Area */}
       {isLoading ? (
-        <div className="rounded-2xl border border-theme-border bg-theme-surface p-12 text-center flex flex-col items-center justify-center gap-3">
-          <Loader2 className="h-8 w-8 animate-spin text-theme-primary" />
-          <p className="text-sm text-theme-text-muted">Resolving latest verified market prices...</p>
+        <div className={`${sectionStyles.panel} ${sectionStyles.stateCompact}`}>
+          <Loader2 className="h-6 w-6 animate-spin text-[var(--color-brand-primary)]" aria-hidden="true" />
+          <p className={sectionStyles.stateDesc}>Resolving latest verified market prices...</p>
         </div>
       ) : isError ? (
-        <div className="rounded-2xl border border-rose-500/30 bg-rose-500/10 p-8 text-center text-rose-400 space-y-3">
-          <AlertCircle className="h-8 w-8 mx-auto" />
-          <h3 className="text-base font-semibold">Failed to load watchlist</h3>
-          <p className="text-xs text-rose-300 max-w-md mx-auto">
+        <div className={`${sectionStyles.panel} ${sectionStyles.stateCompact}`}>
+          <AlertCircle className="h-7 w-7 text-[var(--color-negative-text)]" aria-hidden="true" />
+          <h3 className={sectionStyles.stateTitle}>Failed to load watchlist</h3>
+          <p className={sectionStyles.stateDesc}>
             Unable to connect to the market-data price resolver. Please check your connection.
           </p>
           <Button variant="outline" size="sm" onClick={() => refetch()}>
@@ -193,41 +172,70 @@ export const WatchlistPage: React.FC = () => {
         </div>
       ) : watchlistItems.length === 0 ? (
         <WatchlistEmptyState onAddClick={() => setIsAddModalOpen(true)} />
-      ) : filteredItems.length === 0 ? (
-        <WatchlistEmptyState
-          onAddClick={() => setIsAddModalOpen(true)}
-          isFiltered={true}
-          onClearFilter={() => {
-            setSearchQuery('');
-            setSelectedAssetClass('ALL');
-          }}
-        />
       ) : (
         <>
-          {/* Desktop Table View */}
-          <div className="hidden md:block">
+          {/* Underlined Category Tabs matching Markets */}
+          {assetClassTabs.length > 2 && (
+            <nav aria-label="Watchlist Categories" className={styles.categoryNav}>
+              {assetClassTabs.map((tab) => {
+                const Icon = tab.icon;
+                const active = selectedAssetClass === tab.key;
+                return (
+                  <button
+                    key={tab.key}
+                    type="button"
+                    onClick={() => setSelectedAssetClass(tab.key)}
+                    className={`${styles.categoryTab} ${
+                      active ? styles.categoryTabActive : ''
+                    }`.trim()}
+                  >
+                    <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{tab.label}</span>
+                    <span className={styles.categoryCount}>{tab.count}</span>
+                  </button>
+                );
+              })}
+            </nav>
+          )}
+
+          {/* Search & Count Toolbar matching Markets */}
+          <div className={styles.toolbarRow}>
+            <div className={styles.inlineFilterWrap}>
+              <Search className={styles.inlineFilterIcon} aria-hidden="true" />
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Filter by symbol or name..."
+                aria-label="Filter by symbol or name..."
+                className={styles.inlineFilterInput}
+              />
+            </div>
+
+            <div className={styles.countMeta}>
+              Showing {filteredItems.length} of {watchlistItems.length}
+            </div>
+          </div>
+
+          {filteredItems.length === 0 ? (
+            <WatchlistEmptyState
+              onAddClick={() => setIsAddModalOpen(true)}
+              isFiltered={true}
+              onClearFilter={() => {
+                setSearchQuery('');
+                setSelectedAssetClass('ALL');
+              }}
+            />
+          ) : (
             <WatchlistTable
               items={filteredItems}
               onRemove={handleRemove}
               isRemoving={removingId}
             />
-          </div>
-
-          {/* Mobile Card List View */}
-          <div className="grid grid-cols-1 gap-3 md:hidden">
-            {filteredItems.map((item) => (
-              <WatchlistCard
-                key={item.id}
-                item={item}
-                onRemove={handleRemove}
-                isRemoving={removingId === item.id}
-              />
-            ))}
-          </div>
+          )}
         </>
       )}
 
-      {/* Add to Watchlist Modal */}
       <AddToWatchlistModal
         isOpen={isAddModalOpen}
         onClose={() => setIsAddModalOpen(false)}

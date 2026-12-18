@@ -97,8 +97,13 @@ export interface MarketOverviewItem {
   asset_class: string;
   exchange: string;
   price: string | null;
+  high_price?: string | null;
+  low_price?: string | null;
+  volume?: number | null;
+  monthly_volume?: number | null;
   change_amount: string | null;
   change_percent: string | null;
+  change_30d_percent?: string | null;
   is_synthetic: boolean;
   timestamp: string;
   market_cap?: string | null;
@@ -108,6 +113,48 @@ export interface MarketOverviewItem {
   isin?: string | null;
   plan_type?: string | null;
   option_type?: string | null;
+  sector?: string | null;
+  market_cap_category?: string | null;
+}
+
+export interface TopMoverItem {
+  id: string;
+  symbol: string;
+  name: string;
+  asset_class: string;
+  exchange: string;
+  price: string;
+  change_amount: string;
+  change_percent: string;
+  currency: string;
+  timestamp: string;
+}
+
+export type MoverHorizon = '1D' | '1W' | '1M';
+
+export interface MarketMoversMap {
+  '1D': TopMoverItem[];
+  '1W': TopMoverItem[];
+  '1M': TopMoverItem[];
+}
+
+export interface MarketCategoryCounts {
+  EQUITY: number;
+  MUTUAL_FUND: number;
+  CRYPTO: number;
+  INDEX: number;
+}
+
+export interface MarketDirectoryResponse {
+  asset_class: 'EQUITY' | 'MUTUAL_FUND' | 'CRYPTO' | 'INDEX';
+  page: number;
+  page_size: number;
+  total: number;
+  total_pages: number;
+  has_next: boolean;
+  has_previous: boolean;
+  counts: MarketCategoryCounts;
+  results: MarketOverviewItem[];
 }
 
 export interface MarketOverviewData {
@@ -115,6 +162,8 @@ export interface MarketOverviewData {
   equities: MarketOverviewItem[];
   mutual_funds: MarketOverviewItem[];
   cryptocurrencies?: MarketOverviewItem[];
+  movers?: MarketMoversMap;
+  counts?: MarketCategoryCounts;
   is_demo_mode: boolean;
   demo_notice: string;
 }

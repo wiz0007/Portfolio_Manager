@@ -1,10 +1,12 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { authService } from '../services/authService';
 import {
+  ChangePasswordPayload,
   LoginRequest,
   PasswordResetConfirmPayload,
   PasswordResetRequestPayload,
   RegisterRequest,
+  UpdateProfilePayload,
   User,
 } from '../types/auth';
 import { ApiClientError } from '@/services/api/client';
@@ -69,12 +71,48 @@ export function useUpdateProfile() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: (payload: { full_name: string }) => authService.updateProfile(payload),
+    mutationFn: (payload: UpdateProfilePayload) => authService.updateProfile(payload),
     onSuccess: (updatedUser) => {
       queryClient.setQueryData(AUTH_USER_QUERY_KEY, updatedUser);
       queryClient.invalidateQueries({ queryKey: AUTH_USER_QUERY_KEY });
       queryClient.invalidateQueries({ queryKey: ['dashboardOverview'] });
     },
+  });
+}
+
+export function useRequestAccountDeletion() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (confirmation: string) => authService.requestAccountDeletion(confirmation),
+    onSuccess: (updatedUser) => {
+      queryClient.setQueryData(AUTH_USER_QUERY_KEY, updatedUser);
+      queryClient.invalidateQueries({ queryKey: AUTH_USER_QUERY_KEY });
+    },
+  });
+}
+
+export function useCancelAccountDeletion() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: () => authService.cancelAccountDeletion(),
+    onSuccess: (updatedUser) => {
+      queryClient.setQueryData(AUTH_USER_QUERY_KEY, updatedUser);
+      queryClient.invalidateQueries({ queryKey: AUTH_USER_QUERY_KEY });
+    },
+  });
+}
+
+export function useChangePassword() {
+  return useMutation({
+    mutationFn: (payload: ChangePasswordPayload) => authService.changePassword(payload),
+  });
+}
+
+export function useRevokeOtherSessions() {
+  return useMutation({
+    mutationFn: () => authService.revokeOtherSessions(),
   });
 }
 

@@ -79,6 +79,13 @@ class PortfolioTimeSeriesPointSerializer(serializers.Serializer):
     missing_fx_count = serializers.IntegerField(default=0)
 
 
+class PeriodGrowthSerializer(serializers.Serializer):
+    amount = serializers.DecimalField(max_digits=18, decimal_places=2, allow_null=True)
+    pct = serializers.DecimalField(max_digits=10, decimal_places=2, allow_null=True)
+    start_date = serializers.CharField(allow_null=True)
+    is_partial_period = serializers.BooleanField(default=False)
+
+
 class PortfolioPerformanceResponseSerializer(serializers.Serializer):
     portfolio_id = serializers.CharField()
     portfolio_name = serializers.CharField()
@@ -96,8 +103,56 @@ class PortfolioPerformanceResponseSerializer(serializers.Serializer):
     twr_pct = serializers.DecimalField(max_digits=10, decimal_places=4, allow_null=True)
     active_holdings_count = serializers.IntegerField()
     closed_holdings_count = serializers.IntegerField()
+    started_investing_at = serializers.CharField(allow_null=True)
+    weekly_growth = PeriodGrowthSerializer(allow_null=True)
+    monthly_growth = PeriodGrowthSerializer(allow_null=True)
+    annual_growth = PeriodGrowthSerializer(allow_null=True)
+    overall_growth = PeriodGrowthSerializer(allow_null=True)
     history = PortfolioTimeSeriesPointSerializer(many=True)
     holdings_summary = serializers.ListField(child=serializers.DictField())
+    data_completeness = serializers.DictField()
+
+
+class PortfolioSummaryRowSerializer(serializers.Serializer):
+    portfolio_id = serializers.CharField()
+    portfolio_name = serializers.CharField()
+    currency = serializers.CharField()
+    started_investing_at = serializers.CharField(allow_null=True)
+    active_holdings_count = serializers.IntegerField()
+    closed_holdings_count = serializers.IntegerField()
+    invested_capital = serializers.DecimalField(max_digits=18, decimal_places=2)
+    current_value = serializers.DecimalField(max_digits=18, decimal_places=2)
+    total_pnl = serializers.DecimalField(max_digits=18, decimal_places=2)
+    overall_growth_pct = serializers.DecimalField(max_digits=10, decimal_places=2, allow_null=True)
+    weekly_growth_pct = serializers.DecimalField(max_digits=10, decimal_places=2, allow_null=True)
+    weekly_growth_amount = serializers.DecimalField(max_digits=18, decimal_places=2, allow_null=True)
+    monthly_growth_pct = serializers.DecimalField(max_digits=10, decimal_places=2, allow_null=True)
+    annual_growth_pct = serializers.DecimalField(max_digits=10, decimal_places=2, allow_null=True)
+    xirr_pct = serializers.DecimalField(max_digits=10, decimal_places=4, allow_null=True)
+
+
+class UserAnalyticsOverviewResponseSerializer(serializers.Serializer):
+    currency = serializers.CharField()
+    portfolio_count = serializers.IntegerField()
+    current_value = serializers.DecimalField(max_digits=18, decimal_places=2)
+    total_invested_capital = serializers.DecimalField(max_digits=18, decimal_places=2)
+    current_cost_basis = serializers.DecimalField(max_digits=18, decimal_places=2)
+    realized_pnl = serializers.DecimalField(max_digits=18, decimal_places=2)
+    unrealized_pnl = serializers.DecimalField(max_digits=18, decimal_places=2)
+    total_pnl = serializers.DecimalField(max_digits=18, decimal_places=2)
+    absolute_return_pct = serializers.DecimalField(max_digits=10, decimal_places=4, allow_null=True)
+    xirr_pct = serializers.DecimalField(max_digits=10, decimal_places=4, allow_null=True)
+    xirr_status = serializers.CharField()
+    twr_pct = serializers.DecimalField(max_digits=10, decimal_places=4, allow_null=True)
+    active_holdings_count = serializers.IntegerField()
+    closed_holdings_count = serializers.IntegerField()
+    started_investing_at = serializers.CharField(allow_null=True)
+    weekly_growth = PeriodGrowthSerializer(allow_null=True)
+    monthly_growth = PeriodGrowthSerializer(allow_null=True)
+    annual_growth = PeriodGrowthSerializer(allow_null=True)
+    overall_growth = PeriodGrowthSerializer(allow_null=True)
+    history = PortfolioTimeSeriesPointSerializer(many=True)
+    portfolios = PortfolioSummaryRowSerializer(many=True)
     data_completeness = serializers.DictField()
 
 

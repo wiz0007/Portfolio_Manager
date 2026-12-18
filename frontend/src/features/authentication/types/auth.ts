@@ -2,10 +2,32 @@ export interface User {
   id: string;
   email: string;
   full_name: string;
+  preferred_currency?: string;
+  location?: string;
+  bio?: string;
   date_joined: string;
+  last_login?: string | null;
+  last_activity_at?: string | null;
   is_active?: boolean;
   is_email_verified?: boolean;
   email_verified_at?: string | null;
+  deletion_requested_at?: string | null;
+  deletion_scheduled_for?: string | null;
+  portfolios_count?: number;
+  active_investments_count?: number;
+}
+
+export interface UpdateProfilePayload {
+  full_name: string;
+  preferred_currency?: string;
+  location?: string;
+  bio?: string;
+}
+
+export interface ChangePasswordPayload {
+  current_password: string;
+  new_password: string;
+  confirm_password: string;
 }
 
 export interface RegisterRequest {

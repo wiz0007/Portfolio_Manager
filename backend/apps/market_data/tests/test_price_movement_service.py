@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 import pytest
@@ -158,7 +158,142 @@ class TestPriceMovementService:
             current_price=Decimal('1000.0000'),
             current_dt=t2,
         )
-
         assert movement.status == MovementStatus.UNAVAILABLE
         assert movement.change_amount is None
         assert movement.change_percent is None
+
+    def test_cross_series_compatible_24h_and_30d_metrics_in_directory(self, operator_user, movement_instrument):
+        from apps.market_data.models.coverage import CollectionCadence, InstrumentCoverage
+        from apps.market_data.models.observation import TrustClass
+        from apps.market_data.models.series import MarketDataSeries
+        from apps.market_data.services.market_data_service import MarketDataService
+
+        nse_series = MarketDataSeries.objects.using('market_data').create(
+            instrument_id=movement_instrument.id,
+            exchange='NSE',
+            source='NSE_OFFICIAL',
+            price_type=PriceType.LTP,
+            currency='INR',
+            unit=QuotationUnit.SHARES,
+            is_active=True,
+        )
+        yahoo_series = MarketDataSeries.objects.using('market_data').create(
+            instrument_id=movement_instrument.id,
+            exchange='NSE',
+            source='YAHOO_FINANCE_FEED',
+            price_type=PriceType.LTP,
+            currency='INR',
+            unit=QuotationUnit.SHARES,
+            is_active=True,
+        )
+        InstrumentCoverage.objects.using('market_data').update_or_create(
+            instrument_id=movement_instrument.id,
+            defaults={
+                'price_type': PriceType.LTP,
+                'cadence': CollectionCadence.EVERY_TRADING_DAY,
+                'freshness_hours': 24,
+                'grace_period_hours': 48,
+                'currency': 'INR',
+                'unit': QuotationUnit.SHARES,
+                'preferred_source': 'YAHOO_FINANCE_FEED',
+            },
+        )
+
+        now_dt = datetime.now(timezone.utc)
+        t_30d = now_dt - timedelta(days=20)
+        t_prev = now_dt - timedelta(days=2)
+        t_curr = now_dt - timedelta(hours=6)
+
+        for eff, val, vol in [(t_30d, Decimal('100.00'), 1000), (t_prev, Decimal('110.00'), 2000)]:
+            PriceObservation.objects.using('market_data').create(
+                series=nse_series,
+                instrument=movement_instrument,
+                value=val,
+                volume=vol,
+                currency='INR',
+                unit=QuotationUnit.SHARES,
+                price_type=PriceType.LTP,
+                effective_at=eff,
+                source='NSE_OFFICIAL',
+                trust_class=TrustClass.VERIFIED_OFFICIAL,
+                status=ObservationStatus.PUBLISHED,
+                recorded_by=operator_user,
+            )
+
+        PriceObservation.objects.using('market_data').create(
+            series=yahoo_series,
+            instrument=movement_instrument,
+            value=Decimal('121.00'),
+            volume=3000,
+            currency='INR',
+            unit=QuotationUnit.SHARES,
+            price_type=PriceType.LTP,
+            effective_at=t_curr,
+            source='YAHOO_FINANCE_FEED',
+            trust_class=TrustClass.VERIFIED_PERMITTED_SECONDARY,
+            status=ObservationStatus.PUBLISHED,
+            recorded_by=operator_user,
+        )
+
+        directory = MarketDataService.get_market_directory(asset_class='EQUITY')
+        row = next(r for r in directory['results'] if r['symbol'] == 'TCS')
+        assert Decimal(row['change_percent']) == Decimal('10.0000')
+        assert Decimal(row['change_30d_percent']) == Decimal('21.00')
+        assert row['monthly_volume'] == 6000
+
+    def test_equity_sync_covers_all_active_equities_beyond_top_eight(self, db, settings):
+        from apps.market_data.adapters import EquityIndexAdapter, NormalizedObservation
+        from apps.market_data.services.equity_service import EquityMarketDataService
+
+        settings.MARKET_DATA_PROVIDER_MODE = 'DEVELOPMENT'
+        created = []
+        for idx in range(12):
+            created.append(
+                Instrument.objects.create(
+                    symbol=f'EQ{idx:02d}',
+                    name=f'Equity {idx}',
+                    asset_class=AssetClass.EQUITY,
+                    exchange='NSE',
+                    currency='INR',
+                    is_active=True,
+                )
+            )
+        # Also test space-stripped index ticker resolution (NIFTY50 -> ^NSEI)
+        nifty = Instrument.objects.create(
+            symbol='NIFTY50',
+            name='Nifty 50',
+            asset_class=AssetClass.INDEX,
+            exchange='NSE',
+            currency='INR',
+            is_active=True,
+        )
+        assert EquityIndexAdapter()._resolve_ticker(nifty) == '^NSEI'
+
+        class StubAdapter(EquityIndexAdapter):
+            def __init__(self):
+                self.seen_symbols = []
+
+            def supports(self, instrument):
+                return True
+
+            def fetch_history(self, instrument, start_date, end_date):
+                self.seen_symbols.append(instrument.symbol)
+                return [
+                    NormalizedObservation(
+                        instrument_id=str(instrument.id),
+                        effective_at=datetime.now(timezone.utc) - timedelta(hours=2),
+                        price_type=PriceType.LTP,
+                        value=Decimal('150.00'),
+                        volume=500,
+                        currency='INR',
+                        unit=QuotationUnit.SHARES,
+                        source='YAHOO_FINANCE_FEED',
+                    )
+                ]
+
+        adapter = StubAdapter()
+        res = EquityMarketDataService.sync_prices(adapter=adapter)
+        assert res['synced'] == 13
+        for inst in created:
+            assert inst.symbol in adapter.seen_symbols
+        assert 'NIFTY50' in adapter.seen_symbols

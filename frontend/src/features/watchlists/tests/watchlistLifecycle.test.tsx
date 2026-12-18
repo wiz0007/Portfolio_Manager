@@ -140,14 +140,38 @@ describe('WatchlistPage Lifecycle', () => {
 
     // Check metrics and items
     expect(screen.getByText('Watched')).toBeDefined();
-    expect(screen.getByText('2')).toBeDefined(); // Total watched
+    expect(screen.getAllByText('2').length).toBeGreaterThan(0); // Total watched & All tab count
     expect(screen.getAllByText('1').length).toBeGreaterThan(0); // 1 gainer, 1 loser, 1 alert
 
-    // Check items present in view
     expect(screen.getAllByText('RELIANCE').length).toBeGreaterThan(0);
     expect(screen.getAllByText('122639').length).toBeGreaterThan(0);
     expect(screen.getAllByText('+1.22%').length).toBeGreaterThan(0);
     expect(screen.getAllByText('-0.42%').length).toBeGreaterThan(0);
+    expect(screen.getByText('Showing 2 of 2')).toBeDefined();
+    expect(screen.getByRole('button', { name: /Stocks/i })).toBeDefined();
+    expect(screen.getByRole('button', { name: /Mutual Funds/i })).toBeDefined();
+  });
+
+  it('filters by category tab and routes to /markets/:id when row is clicked', async () => {
+    (watchlistHooks.useWatchlist as any).mockReturnValue({
+      data: mockItems,
+      isLoading: false,
+      isError: false,
+      refetch: vi.fn(),
+      isFetching: false,
+    });
+
+    renderWatchlistPage();
+
+    fireEvent.click(screen.getByRole('button', { name: /Stocks/i }));
+    await waitFor(() => {
+      expect(screen.getByText('RELIANCE')).toBeDefined();
+      expect(screen.queryByText('122639')).toBeNull();
+      expect(screen.getByText('Showing 1 of 2')).toBeDefined();
+    });
+
+    fireEvent.click(screen.getByText('RELIANCE').closest('tr')!);
+    expect(window.location.pathname).toBe('/markets/inst-1');
   });
 
   it('renders empty state when user has no watchlist items', () => {

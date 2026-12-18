@@ -1,4 +1,6 @@
 from django.conf import settings
+from django.contrib.auth import update_session_auth_hash
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.middleware.csrf import get_token
 from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import ensure_csrf_cookie
@@ -10,6 +12,8 @@ from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
 from apps.users.api.v1.serializers import (
+    AccountDeletionRequestSerializer,
+    ChangePasswordSerializer,
     LoginSerializer,
     PasswordResetConfirmSerializer,
     PasswordResetRequestSerializer,
@@ -385,5 +389,109 @@ class CurrentUserView(APIView):
         user = UserService.update_profile(
             request.user,
             full_name=serializer.validated_data['full_name'],
+            preferred_currency=serializer.validated_data.get('preferred_currency'),
+            location=serializer.validated_data.get('location'),
+            bio=serializer.validated_data.get('bio'),
         )
         return Response(UserSerializer(user).data, status=status.HTTP_200_OK)
+
+
+class AccountDeletionRequestView(APIView):
+    """Initiate a 24-hour cooldown before permanent account deactivation/deletion."""
+
+    permission_classes = [IsAuthenticated]
+
+    @extend_schema(
+        summary="Request Account Deletion",
+        description="Requires typing 'delete' and schedules account deletion with a 24-hour undo cooldown.",
+        request=AccountDeletionRequestSerializer,
+        responses={200: UserSerializer, 400: OpenApiResponse(description="Validation error")},
+        tags=["User Account"],
+    )
+    def post(self, request):
+        serializer = AccountDeletionRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            updated_user = UserService.request_account_deletion(request.user)
+        except DjangoValidationError as exc:
+            return Response(
+                {"detail": exc.messages[0] if exc.messages else "Cannot schedule account deletion."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        return Response(UserSerializer(updated_user).data, status=status.HTTP_200_OK)
+
+
+class AccountDeletionCancelView(APIView):
+    """Undo a pending account deletion request within the 24-hour cooldown period."""
+
+    permission_classes = [IsAuthenticated]
+
+    @extend_schema(
+        summary="Cancel Scheduled Deletion",
+        description="Cancels a pending account deletion request before the 24-hour cooldown elapses.",
+        responses={200: UserSerializer, 400: OpenApiResponse(description="Cooldown expired or none pending")},
+        tags=["User Account"],
+    )
+    def post(self, request):
+        try:
+            updated_user = UserService.cancel_account_deletion(request.user)
+        except DjangoValidationError as exc:
+            return Response(
+                {"detail": exc.messages[0] if exc.messages else "Unable to cancel deletion."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        return Response(UserSerializer(updated_user).data, status=status.HTTP_200_OK)
+
+
+class ChangePasswordView(APIView):
+    """Change authenticated user's password and invalidate prior sessions."""
+
+    permission_classes = [IsAuthenticated]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'auth'
+
+    @extend_schema(
+        summary="Change Password",
+        description="Verifies current password, enforces centralized password policy, and rotates session version.",
+        request=ChangePasswordSerializer,
+        responses={200: OpenApiResponse(description="Password updated"), 400: OpenApiResponse(description="Validation error")},
+        tags=["User Account"],
+    )
+    def post(self, request):
+        serializer = ChangePasswordSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            updated_user = UserService.change_password(
+                request.user,
+                current_password=serializer.validated_data['current_password'],
+                new_password=serializer.validated_data['new_password'],
+            )
+        except DjangoValidationError as exc:
+            if getattr(exc, 'message_dict', None):
+                return Response(exc.message_dict, status=status.HTTP_400_BAD_REQUEST)
+            return Response({"new_password": list(exc.messages)}, status=status.HTTP_400_BAD_REQUEST)
+
+        if hasattr(request, 'session'):
+            update_session_auth_hash(request, updated_user)
+        return Response({"detail": "Password updated successfully."}, status=status.HTTP_200_OK)
+
+
+class RevokeOtherSessionsView(APIView):
+    """Invalidate all other browser sessions for the authenticated user."""
+
+    permission_classes = [IsAuthenticated]
+
+    @extend_schema(
+        summary="Sign Out Other Devices",
+        description="Increments session version to invalidate all other active sessions while keeping the current one.",
+        responses={200: OpenApiResponse(description="Other sessions invalidated")},
+        tags=["User Account"],
+    )
+    def post(self, request):
+        updated_user = UserService.revoke_other_sessions(request.user)
+        if hasattr(request, 'session'):
+            update_session_auth_hash(request, updated_user)
+        return Response(
+            {"detail": "All other browser sessions have been signed out."},
+            status=status.HTTP_200_OK,
+        )

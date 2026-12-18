@@ -1,24 +1,36 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   AlertCircle,
+  BarChart3,
+  ChevronLeft,
   ChevronRight,
   ClipboardList,
   Coins,
   FileQuestion,
   Layers,
-  RefreshCw,
+  Search,
   TrendingUp,
 } from 'lucide-react';
 import { InstrumentSearch } from '../components/InstrumentSearch';
 import { OperatorWorklistPanel } from '../components/OperatorWorklistPanel';
 import { InstrumentRequestsQueue } from '../components/InstrumentRequestsQueue';
+import { DirectoryAssetClass, useMarketDirectory } from '../hooks/useMarketDirectory';
 import { useMarketOverview } from '../hooks/useMarketOverview';
-import { Instrument } from '../types';
+import { Instrument, MarketOverviewItem, TopMoverItem } from '../types';
 import sectionStyles from '@/features/dashboard/components/DashboardSection.module.css';
 import styles from './MarketOverviewPage.module.css';
 
-type MarketCategoryTab = 'stocks' | 'mutual-funds' | 'crypto';
+type MarketCategoryTab = 'stocks' | 'mutual-funds' | 'crypto' | 'indices';
+
+const TAB_TO_ASSET_CLASS: Record<MarketCategoryTab, DirectoryAssetClass> = {
+  stocks: 'EQUITY',
+  'mutual-funds': 'MUTUAL_FUND',
+  crypto: 'CRYPTO',
+  indices: 'INDEX',
+};
+
+const PAGE_SIZE = 25;
 
 const formatMarketPrice = (price: string | null | undefined, currency = 'INR'): string => {
   if (price == null || price === '') return '—';
@@ -31,16 +43,18 @@ const formatMarketPrice = (price: string | null | undefined, currency = 'INR'): 
   }).format(num);
 };
 
-const formatCompactMetric = (raw: string | null | undefined): string => {
-  if (!raw) return '';
-  if (/[^\d.,-]/.test(raw.trim())) return raw;
-  const num = parseFloat(raw);
-  if (!Number.isFinite(num) || num <= 0) return raw;
-  if (num >= 1e12) return `₹${(num / 1e12).toFixed(1)}T`;
-  if (num >= 1e9) return `₹${(num / 1e9).toFixed(1)}B`;
-  if (num >= 1e7) return `₹${(num / 1e7).toFixed(1)}Cr`;
-  if (num >= 1e5) return `₹${(num / 1e5).toFixed(1)}L`;
-  return `₹${Math.round(num).toLocaleString('en-IN')}`;
+const formatCompactMetric = (raw: string | number | null | undefined, withCurrency = true): string => {
+  if (raw == null || raw === '') return '';
+  if (typeof raw === 'string' && /[^\d.,-]/.test(raw.trim())) return raw;
+  const num = typeof raw === 'number' ? raw : parseFloat(raw);
+  if (!Number.isFinite(num) || num <= 0) return '';
+  const prefix = withCurrency ? '₹' : '';
+  if (num >= 1e12) return `${prefix}${(num / 1e12).toFixed(1)}T`;
+  if (num >= 1e9) return `${prefix}${(num / 1e9).toFixed(1)}B`;
+  if (num >= 1e7) return `${prefix}${(num / 1e7).toFixed(1)}Cr`;
+  if (num >= 1e5) return `${prefix}${(num / 1e5).toFixed(1)}L`;
+  if (num >= 1e3) return `${prefix}${(num / 1e3).toFixed(1)}K`;
+  return `${prefix}${Math.round(num).toLocaleString('en-IN')}`;
 };
 
 const formatChangePct = (changePct: string | null | undefined): { text: string; isPositive: boolean } | null => {
@@ -55,10 +69,15 @@ const formatChangePct = (changePct: string | null | undefined): { text: string; 
 };
 
 const resolveInitialTab = (tabParam: string | null): MarketCategoryTab => {
-  if (tabParam === 'mutual-funds' || tabParam === 'crypto' || tabParam === 'stocks') {
+  if (tabParam === 'mutual-funds' || tabParam === 'crypto' || tabParam === 'indices' || tabParam === 'stocks') {
     return tabParam;
   }
   return 'stocks';
+};
+
+const resolveInitialPage = (pageParam: string | null): number => {
+  const parsed = Number(pageParam);
+  return Number.isInteger(parsed) && parsed >= 1 ? parsed : 1;
 };
 
 export const MarketOverviewPage: React.FC = () => {
@@ -66,16 +85,37 @@ export const MarketOverviewPage: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedInstrumentId = searchParams.get('instrument');
   const activeTab = resolveInitialTab(searchParams.get('tab'));
+  const currentPage = resolveInitialPage(searchParams.get('page'));
+  const activeAssetClass = TAB_TO_ASSET_CLASS[activeTab];
 
   const [viewMode, setViewMode] = useState<'OVERVIEW' | 'WORKLIST' | 'REQUESTS'>('OVERVIEW');
+  const [tableFilter, setTableFilter] = useState<string>('');
+  const [debouncedFilter, setDebouncedFilter] = useState<string>('');
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedFilter(tableFilter.trim());
+    }, 220);
+    return () => window.clearTimeout(timer);
+  }, [tableFilter]);
 
   const {
     data: overview,
-    isLoading: isLoadingOverview,
-    isError: isOverviewError,
-    error: overviewError,
-    refetch: refetchOverview,
   } = useMarketOverview();
+
+  const {
+    data: directory,
+    isLoading: isLoadingDirectory,
+    isFetching: isFetchingDirectory,
+    isError: isDirectoryError,
+    error: directoryError,
+    refetch: refetchDirectory,
+  } = useMarketDirectory({
+    assetClass: activeAssetClass,
+    page: currentPage,
+    pageSize: PAGE_SIZE,
+    search: debouncedFilter,
+  });
 
   // Preserve deep-link compatibility for /markets?instrument=<uuid>
   useEffect(() => {
@@ -85,7 +125,13 @@ export const MarketOverviewPage: React.FC = () => {
   }, [requestedInstrumentId, navigate]);
 
   const handleCategoryChange = (tab: MarketCategoryTab) => {
-    setSearchParams({ tab }, { replace: true });
+    setTableFilter('');
+    setDebouncedFilter('');
+    setSearchParams({ tab, page: '1' }, { replace: true });
+  };
+
+  const handlePageChange = (nextPage: number) => {
+    setSearchParams({ tab: activeTab, page: String(nextPage) }, { replace: true });
   };
 
   const handleSelectInstrument = (instrumentId: string) => {
@@ -96,19 +142,39 @@ export const MarketOverviewPage: React.FC = () => {
     navigate(`/markets/${inst.id}`);
   };
 
-  const renderTickerChips = (isClone = false) =>
-    overview?.indices?.map((idx) => {
-      const change = formatChangePct(idx.change_percent);
+  const activeMovers: TopMoverItem[] = useMemo(() => {
+    const movers = overview?.movers;
+    if (!movers) return [];
+    if (movers['1W']?.length > 0) return movers['1W'];
+    return movers['1D']?.length ? movers['1D'] : movers['1M'] ?? [];
+  }, [overview?.movers]);
+
+  const counts = directory?.counts ?? overview?.counts ?? {
+    EQUITY: overview?.equities?.length ?? 0,
+    MUTUAL_FUND: overview?.mutual_funds?.length ?? 0,
+    CRYPTO: overview?.cryptocurrencies?.length ?? 0,
+    INDEX: overview?.indices?.length ?? 0,
+  };
+
+  const rows: MarketOverviewItem[] = directory?.results ?? [];
+  const totalItems = directory?.total ?? rows.length;
+  const totalPages = directory?.total_pages ?? 1;
+  const startIdx = totalItems === 0 ? 0 : (currentPage - 1) * PAGE_SIZE + 1;
+  const endIdx = Math.min(totalItems, currentPage * PAGE_SIZE);
+
+  const renderMoverChips = (isClone = false) =>
+    activeMovers.map((mover) => {
+      const change = formatChangePct(mover.change_percent);
       return (
         <button
-          key={`${isClone ? 'clone-' : ''}${idx.id}`}
+          key={`${isClone ? 'clone-' : ''}${mover.id}`}
           type="button"
           tabIndex={isClone ? -1 : undefined}
-          onClick={() => handleSelectInstrument(idx.id)}
+          onClick={() => handleSelectInstrument(mover.id)}
           className={styles.tickerItem}
         >
-          <span className={styles.tickerSymbol}>{idx.symbol}</span>
-          <span className={styles.tickerPrice}>{formatMarketPrice(idx.price, 'INR')}</span>
+          <span className={styles.tickerSymbol}>{mover.symbol}</span>
+          <span className={styles.tickerPrice}>{formatMarketPrice(mover.price, mover.currency || 'INR')}</span>
           {change && (
             <span className={change.isPositive ? styles.deltaPositive : styles.deltaNegative}>
               {change.text}
@@ -118,29 +184,23 @@ export const MarketOverviewPage: React.FC = () => {
       );
     });
 
-  const activeRows =
-    activeTab === 'stocks'
-      ? overview?.equities ?? []
-      : activeTab === 'mutual-funds'
-        ? overview?.mutual_funds ?? []
-        : overview?.cryptocurrencies ?? [];
+  const columnTitles =
+    activeTab === 'mutual-funds'
+      ? { primary: 'Mutual Fund Scheme', midA: 'Fund / Plan', midB: '30D Return', right: 'NAV · 24h' }
+      : activeTab === 'crypto'
+        ? { primary: 'Cryptocurrency', midA: 'Market Cap · Range', midB: 'Volume · 30D', right: 'Price · 24h' }
+        : activeTab === 'indices'
+          ? { primary: 'Benchmark Index', midA: 'Day Range', midB: '30D Performance', right: 'Level · Chg' }
+          : { primary: 'Stock', midA: 'Sector / Day Range', midB: 'Volume · 30D', right: 'Price · 24h' };
 
-  const activeColumnLabel =
+  const filterPlaceholder =
     activeTab === 'stocks'
-      ? 'Stock'
+      ? 'Filter all stocks by symbol, name, or sector...'
       : activeTab === 'mutual-funds'
-        ? 'Mutual Fund Scheme'
-        : 'Cryptocurrency';
-
-  const activePriceLabel =
-    activeTab === 'mutual-funds' ? 'NAV · Chg' : activeTab === 'crypto' ? 'Price · 24h' : 'Price · Chg';
-
-  const emptyMessage =
-    activeTab === 'stocks'
-      ? 'No equity instruments loaded.'
-      : activeTab === 'mutual-funds'
-        ? 'No mutual fund instruments loaded.'
-        : 'No cryptocurrency instruments loaded.';
+        ? 'Filter mutual funds by scheme or code...'
+        : activeTab === 'crypto'
+          ? 'Filter cryptocurrencies...'
+          : 'Filter indices...';
 
   return (
     <div className={styles.page}>
@@ -191,50 +251,21 @@ export const MarketOverviewPage: React.FC = () => {
 
       {viewMode === 'OVERVIEW' && (
         <>
-          {isOverviewError && (
-            <div className="p-3 rounded-xl border border-rose-500/30 bg-rose-500/10 text-rose-400 flex items-center justify-between text-xs">
-              <div className="flex items-center gap-2">
-                <AlertCircle className="h-4 w-4 shrink-0" />
-                <span>Failed to load market overview: {String(overviewError)}</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => refetchOverview()}
-                className="underline hover:text-rose-300 font-semibold"
-              >
-                Retry
-              </button>
-            </div>
-          )}
-
-          {/* Moving Benchmark Indices Ticker Strip */}
-          {overview?.indices && overview.indices.length > 0 && (
-            <section aria-label="Benchmark Indices Ticker" className={styles.tickerBar}>
-              <span className={styles.tickerLabel}>Indices</span>
-
+          {/* Moving Top Movers Ticker Banner (1W last week top movers) */}
+          {activeMovers.length > 0 && (
+            <section aria-label="Top Movers Ticker" className={styles.tickerBar}>
               <div className={styles.tickerViewport}>
                 <div className={styles.tickerTrack}>
-                  {renderTickerChips(false)}
+                  {renderMoverChips(false)}
                   <div className={`flex items-center gap-2 ${styles.tickerClone}`} aria-hidden="true">
-                    {renderTickerChips(true)}
+                    {renderMoverChips(true)}
                   </div>
                 </div>
               </div>
-
-              <button
-                type="button"
-                onClick={() => refetchOverview()}
-                disabled={isLoadingOverview}
-                aria-label="Refresh indices"
-                title="Refresh market overview"
-                className={styles.tickerRefreshBtn}
-              >
-                <RefreshCw className={`h-3.5 w-3.5 ${isLoadingOverview ? 'animate-spin' : ''}`} aria-hidden="true" />
-              </button>
             </section>
           )}
 
-          {/* Category Switcher Bar: Stocks | Mutual Funds | Cryptocurrencies */}
+          {/* 4-Category Switcher Bar: Stocks | Mutual Funds | Cryptocurrencies | Indices */}
           <nav className={styles.categoryNav} aria-label="Asset categories">
             <button
               type="button"
@@ -243,7 +274,7 @@ export const MarketOverviewPage: React.FC = () => {
             >
               <TrendingUp className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Stocks</span>
-              <span className={styles.categoryCount}>{overview?.equities?.length ?? 0}</span>
+              <span className={styles.categoryCount}>{counts.EQUITY}</span>
             </button>
 
             <button
@@ -255,7 +286,7 @@ export const MarketOverviewPage: React.FC = () => {
             >
               <Layers className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Mutual Funds</span>
-              <span className={styles.categoryCount}>{overview?.mutual_funds?.length ?? 0}</span>
+              <span className={styles.categoryCount}>{counts.MUTUAL_FUND}</span>
             </button>
 
             <button
@@ -265,27 +296,80 @@ export const MarketOverviewPage: React.FC = () => {
             >
               <Coins className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Cryptocurrencies</span>
-              <span className={styles.categoryCount}>{overview?.cryptocurrencies?.length ?? 0}</span>
+              <span className={styles.categoryCount}>{counts.CRYPTO}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleCategoryChange('indices')}
+              className={`${styles.categoryTab} ${activeTab === 'indices' ? styles.categoryTabActive : ''}`.trim()}
+            >
+              <BarChart3 className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Indices</span>
+              <span className={styles.categoryCount}>{counts.INDEX}</span>
             </button>
           </nav>
 
-          {/* Switched Full-Width Instrument Directory */}
-          <section className={styles.listCard} aria-label={activeColumnLabel}>
-            {isLoadingOverview && !overview ? (
-              <div className="p-8 text-center text-xs text-[var(--color-text-muted)] animate-pulse">
-                Loading market directory...
+          {/* Directory Filter & Pagination Summary Toolbar */}
+          <div className={styles.toolbarRow}>
+            <div className={styles.inlineFilterWrap}>
+              <Search className={styles.inlineFilterIcon} aria-hidden="true" />
+              <input
+                type="search"
+                value={tableFilter}
+                onChange={(e) => {
+                  setTableFilter(e.target.value);
+                  if (currentPage !== 1) {
+                    setSearchParams({ tab: activeTab, page: '1' }, { replace: true });
+                  }
+                }}
+                placeholder={filterPlaceholder}
+                aria-label={filterPlaceholder}
+                className={styles.inlineFilterInput}
+              />
+            </div>
+
+            <div className={styles.countMeta}>
+              {totalItems > 0 ? `Showing ${startIdx}–${endIdx} of ${totalItems}` : '0 results'}
+            </div>
+          </div>
+
+          {isDirectoryError && (
+            <div className="p-3 rounded-xl border border-rose-500/30 bg-rose-500/10 text-rose-400 flex items-center justify-between text-xs">
+              <div className="flex items-center gap-2">
+                <AlertCircle className="h-4 w-4 shrink-0" />
+                <span>Failed to load market directory: {String(directoryError)}</span>
               </div>
-            ) : activeRows.length > 0 ? (
+              <button
+                type="button"
+                onClick={() => refetchDirectory()}
+                className="underline hover:text-rose-300 font-semibold"
+              >
+                Retry
+              </button>
+            </div>
+          )}
+
+          {/* Paginated Multi-Column Directory */}
+          <section className={styles.listCard} aria-label={columnTitles.primary}>
+            {isLoadingDirectory && rows.length === 0 ? (
+              <div className="p-8 text-center text-xs text-[var(--color-text-muted)] animate-pulse">
+                Loading {columnTitles.primary.toLowerCase()} directory...
+              </div>
+            ) : rows.length > 0 ? (
               <table className={styles.marketTable}>
                 <thead>
                   <tr>
-                    <th>{activeColumnLabel}</th>
-                    <th className={styles.thRight}>{activePriceLabel}</th>
+                    <th>{columnTitles.primary}</th>
+                    <th className={styles.colDesktopOnly}>{columnTitles.midA}</th>
+                    <th className={styles.colDesktopOnly}>{columnTitles.midB}</th>
+                    <th className={styles.thRight}>{columnTitles.right}</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {activeRows.map((item) => {
-                    const change = formatChangePct(item.change_percent);
+                  {rows.map((item) => {
+                    const change24h = formatChangePct(item.change_percent);
+                    const change30d = formatChangePct(item.change_30d_percent);
                     const exchangeLabel =
                       item.exchange ||
                       (activeTab === 'mutual-funds'
@@ -293,6 +377,18 @@ export const MarketOverviewPage: React.FC = () => {
                         : activeTab === 'crypto'
                           ? 'CRYPTO'
                           : '');
+
+                    const hasRange = item.low_price != null && item.high_price != null;
+                    const dayRangeLabel = hasRange
+                      ? `${formatMarketPrice(item.low_price, 'INR')} – ${formatMarketPrice(item.high_price, 'INR')}`
+                      : null;
+
+                    const mcapFormatted = formatCompactMetric(item.market_cap, true);
+                    const dayVolFormatted = formatCompactMetric(
+                      item.volume ?? item.volume_24h,
+                      activeTab === 'crypto'
+                    );
+                    const monthVolFormatted = formatCompactMetric(item.monthly_volume, false);
 
                     return (
                       <tr
@@ -307,37 +403,96 @@ export const MarketOverviewPage: React.FC = () => {
                         }}
                         className={styles.marketRow}
                       >
+                        {/* Col 1: Primary Symbol, Exchange & Name */}
                         <td className={styles.tableCell}>
                           <div className={styles.rowTitleLine}>
                             <span className={styles.rowSymbol}>{item.symbol}</span>
                             {exchangeLabel && <span className={styles.rowExchange}>{exchangeLabel}</span>}
                           </div>
                           <div className={styles.rowName}>{item.name}</div>
-                          {(item.plan_type || item.option_type || item.market_cap || item.volume_24h) && (
-                            <div className={styles.rowTags}>
+                          {(item.plan_type || item.option_type || mcapFormatted || dayVolFormatted) && (
+                            <div className={styles.mobileOnlyTags}>
                               {item.plan_type && <span className={styles.rowTag}>{item.plan_type}</span>}
                               {item.option_type && <span className={styles.rowTag}>{item.option_type}</span>}
-                              {item.market_cap && (
-                                <span className={styles.rowTag}>
-                                  MCap: {formatCompactMetric(item.market_cap)}
-                                </span>
+                              {mcapFormatted && <span className={styles.rowTag}>MCap: {mcapFormatted}</span>}
+                              {dayVolFormatted && <span className={styles.rowTag}>Vol: {dayVolFormatted}</span>}
+                            </div>
+                          )}
+                        </td>
+
+                        {/* Col 2 (Desktop): Market Cap / Sector / Fund / Day Range */}
+                        <td className={`${styles.tableCell} ${styles.colDesktopOnly}`.trim()}>
+                          {activeTab === 'crypto' ? (
+                            <div className={styles.metricStack}>
+                              <span className={styles.metricPrimary}>{mcapFormatted || '—'}</span>
+                              {dayRangeLabel && <span className={styles.metricSub}>{dayRangeLabel}</span>}
+                            </div>
+                          ) : activeTab === 'mutual-funds' ? (
+                            <div className={styles.metricStack}>
+                              <span className={styles.metricPrimary}>{item.fund_house || 'AMFI Scheme'}</span>
+                              {(item.plan_type || item.option_type) && (
+                                <div className={styles.rowTags}>
+                                  {item.plan_type && <span className={styles.rowTag}>{item.plan_type}</span>}
+                                  {item.option_type && <span className={styles.rowTag}>{item.option_type}</span>}
+                                </div>
                               )}
-                              {item.volume_24h && (
-                                <span className={styles.rowTag}>
-                                  Vol: {formatCompactMetric(item.volume_24h)}
-                                </span>
+                            </div>
+                          ) : (
+                            <div className={styles.metricStack}>
+                              <span className={styles.metricPrimary}>
+                                {item.sector || dayRangeLabel || '—'}
+                              </span>
+                              {item.sector && dayRangeLabel ? (
+                                <span className={styles.metricSub}>{dayRangeLabel}</span>
+                              ) : (
+                                item.market_cap_category && (
+                                  <span className={styles.metricSub}>{item.market_cap_category.replace('_', ' ')}</span>
+                                )
                               )}
                             </div>
                           )}
                         </td>
 
+                        {/* Col 3 (Desktop): Volume (Day / Monthly) & 30D Change */}
+                        <td className={`${styles.tableCell} ${styles.colDesktopOnly}`.trim()}>
+                          {activeTab === 'mutual-funds' ? (
+                            <div className={styles.metricStack}>
+                              {change30d ? (
+                                <span className={change30d.isPositive ? styles.deltaPositive : styles.deltaNegative}>
+                                  30D: {change30d.text}
+                                </span>
+                              ) : (
+                                <span className={styles.deltaMuted}>30D: —</span>
+                              )}
+                              {item.isin && <span className={styles.metricSub}>{item.isin}</span>}
+                            </div>
+                          ) : (
+                            <div className={styles.metricStack}>
+                              <span className={styles.metricPrimary}>
+                                {dayVolFormatted ? `Vol: ${dayVolFormatted}` : monthVolFormatted ? `30D Vol: ${monthVolFormatted}` : 'Vol: —'}
+                              </span>
+                              <div className={styles.metricSubRow}>
+                                {change30d && (
+                                  <span className={change30d.isPositive ? styles.deltaPositive : styles.deltaNegative}>
+                                    30D: {change30d.text}
+                                  </span>
+                                )}
+                                {dayVolFormatted && monthVolFormatted && activeTab === 'stocks' && (
+                                  <span className={styles.metricSub}>30D Vol: {monthVolFormatted}</span>
+                                )}
+                              </div>
+                            </div>
+                          )}
+                        </td>
+
+                        {/* Col 4: Price & 24h Change */}
                         <td className={styles.tableCellRight}>
                           <div className={styles.rightCluster}>
                             <div className={styles.priceChgWrap}>
                               <span className={styles.rowPrice}>{formatMarketPrice(item.price, 'INR')}</span>
-                              {change ? (
-                                <span className={change.isPositive ? styles.deltaPositive : styles.deltaNegative}>
-                                  {change.text}
+                              {change24h ? (
+                                <span className={change24h.isPositive ? styles.deltaPositive : styles.deltaNegative}>
+                                  {change24h.text}
                                 </span>
                               ) : (
                                 <span className={styles.deltaMuted}>—</span>
@@ -353,7 +508,36 @@ export const MarketOverviewPage: React.FC = () => {
               </table>
             ) : (
               <div className="p-8 text-xs text-[var(--color-text-muted)] text-center">
-                {emptyMessage}
+                No instruments match your filter.
+              </div>
+            )}
+
+            {/* Pagination Footer */}
+            {totalPages > 1 && (
+              <div className={styles.paginationBar} aria-label="Directory pagination">
+                <button
+                  type="button"
+                  disabled={!directory?.has_previous || isFetchingDirectory}
+                  onClick={() => handlePageChange(Math.max(1, currentPage - 1))}
+                  className={styles.pageBtn}
+                >
+                  <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Previous</span>
+                </button>
+
+                <span className={styles.pageStatus}>
+                  Page {currentPage} of {totalPages}
+                </span>
+
+                <button
+                  type="button"
+                  disabled={!directory?.has_next || isFetchingDirectory}
+                  onClick={() => handlePageChange(Math.min(totalPages, currentPage + 1))}
+                  className={styles.pageBtn}
+                >
+                  <span>Next</span>
+                  <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
               </div>
             )}
           </section>
