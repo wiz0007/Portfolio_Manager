@@ -3,6 +3,7 @@ from rest_framework.routers import DefaultRouter
 
 from apps.market_data.api.v1.views import (
     InstrumentViewSet,
+    MarketDataDirectoryView,
     MarketDataHealthView,
     MarketDataHistoryView,
     MarketDataOverviewView,
@@ -44,6 +45,7 @@ urlpatterns = [
     path('market-data/series/', MarketDataSeriesListView.as_view(), name='market-data-series-list'),
     path('market-data/series/<uuid:pk>/version/', MarketDataSeriesVersionView.as_view(), name='market-data-series-version'),
     path('market-data/overview/', MarketDataOverviewView.as_view(), name='market-data-overview'),
+    path('market-data/directory/', MarketDataDirectoryView.as_view(), name='market-data-directory'),
     path('market-data/providers/', MarketDataProvidersView.as_view(), name='market-data-providers'),
     path('market-data/health/', MarketDataHealthView.as_view(), name='market-data-health'),
     path('market-data/refresh/<uuid:pk>/', MarketDataRefreshView.as_view(), name='market-data-refresh'),

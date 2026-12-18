@@ -257,7 +257,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
         </div>
       </div>
 
-      {/* Compact Chart Canvas with Right-Aligned Y-Axis Scale */}
+      {/* Compact Chart Canvas with Left-Aligned Y-Axis Scale */}
       <div className="relative w-full h-40 sm:h-44 mt-1 flex items-stretch select-none">
         {isLoading ? (
           <div className="w-full h-full flex items-center justify-center text-xs text-theme-text-muted">
@@ -269,7 +269,16 @@ export const PriceChart: React.FC<PriceChartProps> = ({
           </div>
         ) : (
           <>
-            <div className="relative flex-1 min-w-0 h-full pr-1">
+            <div
+              aria-label="Chart Y-axis price scale"
+              className="w-11 sm:w-12 shrink-0 flex flex-col justify-between py-1.5 pr-1.5 text-right text-[9px] sm:text-[10px] leading-none font-medium tabular-nums text-theme-text-muted border-r border-theme-border/40"
+            >
+              <span>{formatAxisPrice(yAxisTop, currency)}</span>
+              <span>{formatAxisPrice(yAxisMid, currency)}</span>
+              <span>{formatAxisPrice(yAxisBottom, currency)}</span>
+            </div>
+
+            <div className="relative flex-1 min-w-0 h-full pl-1">
               <svg
                 viewBox="0 0 800 180"
                 preserveAspectRatio="none"
@@ -368,15 +377,6 @@ export const PriceChart: React.FC<PriceChartProps> = ({
                   />
                 )
               )}
-            </div>
-
-            <div
-              aria-label="Chart Y-axis price scale"
-              className="w-11 sm:w-12 shrink-0 flex flex-col justify-between py-1.5 pl-1.5 text-left text-[9px] sm:text-[10px] leading-none font-medium tabular-nums text-theme-text-muted border-l border-theme-border/40"
-            >
-              <span>{formatAxisPrice(yAxisTop, currency)}</span>
-              <span>{formatAxisPrice(yAxisMid, currency)}</span>
-              <span>{formatAxisPrice(yAxisBottom, currency)}</span>
             </div>
           </>
         )}

@@ -5,11 +5,12 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { MarketOverviewPage } from '../pages/MarketOverviewPage';
 import { MarketInstrumentDetailPage } from '../pages/MarketInstrumentDetailPage';
 import { marketDataApi } from '../api/marketDataApi';
-import { MarketOverviewData } from '../types';
+import { MarketDirectoryResponse, MarketOverviewData } from '../types';
 
 vi.mock('../api/marketDataApi', () => ({
   marketDataApi: {
     getMarketOverview: vi.fn(),
+    getMarketDirectory: vi.fn(),
     getInstrument: vi.fn(),
     getQuote: vi.fn(),
     getHistory: vi.fn(),
@@ -21,6 +22,13 @@ vi.mock('@/features/watchlists/hooks/useWatchlist', () => ({
   useAddWatchlistItem: () => ({ mutate: vi.fn(), isPending: false }),
   useRemoveWatchlistItem: () => ({ mutate: vi.fn(), isPending: false }),
 }));
+
+const mockCounts = {
+  EQUITY: 532,
+  MUTUAL_FUND: 52,
+  CRYPTO: 10,
+  INDEX: 25,
+};
 
 const mockOverview: MarketOverviewData = {
   indices: [
@@ -37,73 +45,177 @@ const mockOverview: MarketOverviewData = {
       timestamp: '2026-11-26T10:00:00Z',
     },
   ],
-  equities: [
-    {
-      id: 'eq-1',
-      symbol: 'RELIANCE',
-      name: 'Reliance Industries Ltd.',
-      asset_class: 'EQUITY',
-      exchange: 'NSE',
-      price: '1350.00',
-      change_amount: '15.00',
-      change_percent: '1.12',
-      is_synthetic: false,
-      timestamp: '2026-11-26T10:00:00Z',
-    },
-  ],
-  mutual_funds: [
-    {
-      id: 'mf-1',
-      symbol: '122639',
-      name: 'Parag Parikh Flexi Cap Fund - Direct Plan - Growth',
-      asset_class: 'MUTUAL_FUND',
-      exchange: 'AMFI',
-      price: '94.2590',
-      change_amount: '0.7590',
-      change_percent: '0.81',
-      is_synthetic: false,
-      timestamp: '2026-11-26T15:30:00Z',
-      fund_house: 'PPFAS Mutual Fund',
-      plan_type: 'DIRECT',
-      option_type: 'GROWTH',
-    },
-    {
-      id: 'mf-2',
-      symbol: '999999',
-      name: 'Pending Valuation Fund',
-      asset_class: 'MUTUAL_FUND',
-      exchange: 'AMFI',
-      price: null,
-      change_amount: null,
-      change_percent: null,
-      is_synthetic: false,
-      timestamp: '2026-11-26T15:30:00Z',
-      fund_house: 'Test AMC',
-      plan_type: 'REGULAR',
-      option_type: 'GROWTH',
-    },
-  ],
-  cryptocurrencies: [
-    {
-      id: 'crypto-1',
-      symbol: 'BTC',
-      name: 'Bitcoin',
-      asset_class: 'CRYPTO',
-      exchange: 'CRYPTO',
-      price: '8500000.00',
-      change_amount: '120000.00',
-      change_percent: '1.43',
-      is_synthetic: false,
-      timestamp: '2026-11-26T12:00:00Z',
-      market_cap: '₹168.0T',
-      volume_24h: '₹3.5T',
-    },
-  ],
+  equities: [],
+  mutual_funds: [],
+  cryptocurrencies: [],
+  movers: {
+    '1D': [
+      {
+        id: 'eq-mover-1',
+        symbol: 'TRENT',
+        name: 'Trent Ltd.',
+        asset_class: 'EQUITY',
+        exchange: 'NSE',
+        price: '6520.00',
+        change_amount: '310.00',
+        change_percent: '4.99',
+        currency: 'INR',
+        timestamp: '2026-12-16T10:00:00Z',
+      },
+    ],
+    '1W': [
+      {
+        id: 'crypto-1',
+        symbol: 'BTC',
+        name: 'Bitcoin',
+        asset_class: 'CRYPTO',
+        exchange: 'CRYPTO',
+        price: '8500000.00',
+        change_amount: '500000.00',
+        change_percent: '6.25',
+        currency: 'INR',
+        timestamp: '2026-12-16T10:00:00Z',
+      },
+    ],
+    '1M': [],
+  },
+  counts: mockCounts,
   is_demo_mode: false,
   demo_notice: '',
 };
 
-describe('MarketOverviewPage Crypto and Mutual Funds Integration', () => {
+const directoryFixtures: Record<string, MarketDirectoryResponse> = {
+  EQUITY: {
+    asset_class: 'EQUITY',
+    page: 1,
+    page_size: 25,
+    total: 532,
+    total_pages: 22,
+    has_next: true,
+    has_previous: false,
+    counts: mockCounts,
+    results: [
+      {
+        id: 'eq-1',
+        symbol: 'RELIANCE',
+        name: 'Reliance Industries Ltd.',
+        asset_class: 'EQUITY',
+        exchange: 'NSE',
+        price: '1350.00',
+        high_price: '1365.00',
+        low_price: '1335.00',
+        volume: 1200000,
+        monthly_volume: 35000000,
+        change_amount: '15.00',
+        change_percent: '1.12',
+        change_30d_percent: '4.50',
+        sector: 'Energy',
+        market_cap_category: 'LARGE_CAP',
+        is_synthetic: false,
+        timestamp: '2026-11-26T10:00:00Z',
+      },
+    ],
+  },
+  MUTUAL_FUND: {
+    asset_class: 'MUTUAL_FUND',
+    page: 1,
+    page_size: 25,
+    total: 52,
+    total_pages: 3,
+    has_next: true,
+    has_previous: false,
+    counts: mockCounts,
+    results: [
+      {
+        id: 'mf-1',
+        symbol: '122639',
+        name: 'Parag Parikh Flexi Cap Fund - Direct Plan - Growth',
+        asset_class: 'MUTUAL_FUND',
+        exchange: 'AMFI',
+        price: '94.2590',
+        change_amount: '0.7590',
+        change_percent: '0.81',
+        change_30d_percent: '2.15',
+        is_synthetic: false,
+        timestamp: '2026-11-26T15:30:00Z',
+        fund_house: 'PPFAS Mutual Fund',
+        plan_type: 'DIRECT',
+        option_type: 'GROWTH',
+      },
+      {
+        id: 'mf-2',
+        symbol: '999999',
+        name: 'Pending Valuation Fund',
+        asset_class: 'MUTUAL_FUND',
+        exchange: 'AMFI',
+        price: null,
+        change_amount: null,
+        change_percent: null,
+        is_synthetic: false,
+        timestamp: '2026-11-26T15:30:00Z',
+        fund_house: 'Test AMC',
+        plan_type: 'REGULAR',
+        option_type: 'GROWTH',
+      },
+    ],
+  },
+  CRYPTO: {
+    asset_class: 'CRYPTO',
+    page: 1,
+    page_size: 25,
+    total: 10,
+    total_pages: 1,
+    has_next: false,
+    has_previous: false,
+    counts: mockCounts,
+    results: [
+      {
+        id: 'crypto-1',
+        symbol: 'BTC',
+        name: 'Bitcoin',
+        asset_class: 'CRYPTO',
+        exchange: 'CRYPTO',
+        price: '8500000.00',
+        change_amount: '120000.00',
+        change_percent: '1.43',
+        change_30d_percent: '8.20',
+        is_synthetic: false,
+        timestamp: '2026-11-26T12:00:00Z',
+        market_cap: '₹168.0T',
+        volume_24h: '₹3.5T',
+      },
+    ],
+  },
+  INDEX: {
+    asset_class: 'INDEX',
+    page: 1,
+    page_size: 25,
+    total: 25,
+    total_pages: 1,
+    has_next: false,
+    has_previous: false,
+    counts: mockCounts,
+    results: [
+      {
+        id: 'idx-1',
+        symbol: 'NIFTY50',
+        name: 'NIFTY 50 Benchmark',
+        asset_class: 'INDEX',
+        exchange: 'NSE',
+        price: '24500.00',
+        high_price: '24600.00',
+        low_price: '24400.00',
+        change_amount: '120.00',
+        change_percent: '0.49',
+        change_30d_percent: '1.80',
+        is_synthetic: false,
+        timestamp: '2026-11-26T10:00:00Z',
+      },
+    ],
+  },
+};
+
+describe('MarketOverviewPage Paginated Directory and Top Movers Integration', () => {
   let queryClient: QueryClient;
 
   beforeEach(() => {
@@ -115,6 +227,9 @@ describe('MarketOverviewPage Crypto and Mutual Funds Integration', () => {
     });
 
     vi.mocked(marketDataApi.getMarketOverview).mockResolvedValue(mockOverview);
+    vi.mocked(marketDataApi.getMarketDirectory).mockImplementation(async ({ asset_class }) => {
+      return directoryFixtures[asset_class] ?? directoryFixtures.EQUITY;
+    });
     vi.mocked(marketDataApi.getInstrument).mockResolvedValue({
       id: 'eq-1',
       symbol: 'RELIANCE',
@@ -177,34 +292,44 @@ describe('MarketOverviewPage Crypto and Mutual Funds Integration', () => {
       </QueryClientProvider>
     );
 
-  it('renders category navigation tabs for Stocks, Mutual Funds, and Cryptocurrencies', async () => {
+  it('renders 4 category tabs with true DB counts and paginates Stocks directory', async () => {
     renderComponent();
 
     await waitFor(() => {
       expect(screen.getByRole('button', { name: /Stocks/i })).toBeInTheDocument();
       expect(screen.getByRole('button', { name: /Mutual Funds/i })).toBeInTheDocument();
       expect(screen.getByRole('button', { name: /Cryptocurrencies/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Indices/i })).toBeInTheDocument();
+      expect(screen.getByText('532')).toBeInTheDocument();
       expect(screen.getByText('RELIANCE')).toBeInTheDocument();
+      expect(screen.getByText(/Page 1 of 22/i)).toBeInTheDocument();
     });
 
-    // Overview list stays focused without embedded chart
-    expect(screen.queryByText(/Historical Performance/i)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Next/i }));
+
+    await waitFor(() => {
+      expect(marketDataApi.getMarketDirectory).toHaveBeenCalledWith(
+        expect.objectContaining({ asset_class: 'EQUITY', page: 2 })
+      );
+    });
   });
 
-  it('switches to Cryptocurrencies tab, renders MCap/Vol metrics, and opens detail page on click', async () => {
+  it('switches to Indices and Cryptocurrencies tabs and opens detail page on row click', async () => {
     renderComponent();
 
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: /Cryptocurrencies/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Indices/i })).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Indices/i }));
+    await waitFor(() => {
+      expect(screen.getByText('NIFTY50')).toBeInTheDocument();
     });
 
     fireEvent.click(screen.getByRole('button', { name: /Cryptocurrencies/i }));
-
     await waitFor(() => {
       expect(screen.getByText('Bitcoin')).toBeInTheDocument();
-      expect(screen.getByText('BTC')).toBeInTheDocument();
-      expect(screen.getByText('MCap: ₹168.0T')).toBeInTheDocument();
-      expect(screen.getByText('Vol: ₹3.5T')).toBeInTheDocument();
+      expect(screen.getAllByText('₹168.0T').length).toBeGreaterThan(0);
     });
 
     fireEvent.click(screen.getByText('Bitcoin'));
@@ -227,7 +352,7 @@ describe('MarketOverviewPage Crypto and Mutual Funds Integration', () => {
     await waitFor(() => {
       expect(screen.getByText(/Parag Parikh Flexi Cap Fund/i)).toBeInTheDocument();
       expect(screen.getByText('122639')).toBeInTheDocument();
-      expect(screen.getByText('DIRECT')).toBeInTheDocument();
+      expect(screen.getAllByText('DIRECT').length).toBeGreaterThan(0);
       expect(screen.getAllByText('GROWTH').length).toBeGreaterThan(0);
 
       const pendingRow = screen.getByText('Pending Valuation Fund').closest('tr');
@@ -240,6 +365,23 @@ describe('MarketOverviewPage Crypto and Mutual Funds Integration', () => {
     await waitFor(() => {
       expect(marketDataApi.getInstrument).toHaveBeenCalledWith('mf-1');
       expect(screen.getByText('Instrument Specifications')).toBeInTheDocument();
+    });
+  });
+
+  it('renders last week (1W) Top Movers ticker without heading/toggle/refresh controls and opens mover detail page on click', async () => {
+    renderComponent();
+
+    const tickerSection = await screen.findByLabelText('Top Movers Ticker');
+    expect(tickerSection).toBeInTheDocument();
+    expect(screen.queryByText('Top Movers')).not.toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: /Mover timeframe/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Refresh market feed/i })).not.toBeInTheDocument();
+
+    expect(screen.getAllByRole('button', { name: /BTC/i }).length).toBeGreaterThan(0);
+
+    fireEvent.click(screen.getAllByRole('button', { name: /BTC/i })[0]);
+    await waitFor(() => {
+      expect(marketDataApi.getInstrument).toHaveBeenCalledWith('crypto-1');
     });
   });
 
@@ -262,23 +404,6 @@ describe('MarketOverviewPage Crypto and Mutual Funds Integration', () => {
       expect(marketDataApi.getInstrument).toHaveBeenCalledWith('mf-1');
       expect(screen.getByText('UTI Nifty 50 Index Fund')).toBeInTheDocument();
       expect(screen.getByLabelText('Chart Y-axis price scale')).toBeInTheDocument();
-    });
-  });
-
-  it('renders benchmark indices ticker strip and navigates to index detail page on click', async () => {
-    renderComponent();
-
-    const tickerSection = await screen.findByLabelText('Benchmark Indices Ticker');
-    expect(tickerSection).toBeInTheDocument();
-
-    const niftyTickerButtons = screen.getAllByRole('button', { name: /NIFTY50/i });
-    expect(niftyTickerButtons.length).toBeGreaterThan(0);
-
-    fireEvent.click(niftyTickerButtons[0]);
-
-    await waitFor(() => {
-      expect(marketDataApi.getInstrument).toHaveBeenCalledWith('idx-1');
-      expect(screen.getByText('Instrument Specifications')).toBeInTheDocument();
     });
   });
 

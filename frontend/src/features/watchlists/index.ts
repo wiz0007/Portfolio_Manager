@@ -6,7 +6,6 @@ export { PriceMovement as PriceMovementDisplay } from './components/PriceMovemen
 export * from './components/WatchlistEmptyState';
 export * from './components/AddToWatchlistModal';
 export * from './components/WatchlistTable';
-export * from './components/WatchlistCard';
 export * from './components/InstrumentPriceChart';
 export * from './pages/WatchlistPage';
 export * from './pages/InstrumentDetailPage';

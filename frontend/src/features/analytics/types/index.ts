@@ -82,6 +82,13 @@ export interface HoldingPerformanceSummary {
   is_active: boolean;
 }
 
+export interface PeriodGrowthMetric {
+  amount: string | null;
+  pct: string | null;
+  start_date: string | null;
+  is_partial_period: boolean;
+}
+
 export interface PortfolioPerformance {
   portfolio_id: string;
   portfolio_name: string;
@@ -96,13 +103,68 @@ export interface PortfolioPerformance {
   cagr_pct: string | null;
   xirr_pct: string | null;
   xirr_status: string;
+  twr_pct?: string | null;
   active_holdings_count: number;
   closed_holdings_count: number;
+  started_investing_at: string | null;
+  weekly_growth: PeriodGrowthMetric | null;
+  monthly_growth: PeriodGrowthMetric | null;
+  annual_growth: PeriodGrowthMetric | null;
+  overall_growth: PeriodGrowthMetric | null;
   history: PortfolioTimeSeriesPoint[];
   holdings_summary: HoldingPerformanceSummary[];
   data_completeness: {
     total_holdings: number;
     active_holdings: number;
+    has_cash_flows: boolean;
+  };
+}
+
+export interface PortfolioSummaryRow {
+  portfolio_id: string;
+  portfolio_name: string;
+  currency: string;
+  started_investing_at: string | null;
+  active_holdings_count: number;
+  closed_holdings_count: number;
+  invested_capital: string;
+  current_value: string;
+  total_pnl: string;
+  overall_growth_pct: string | null;
+  weekly_growth_pct: string | null;
+  weekly_growth_amount: string | null;
+  monthly_growth_pct: string | null;
+  annual_growth_pct: string | null;
+  xirr_pct: string | null;
+}
+
+export interface UserAnalyticsOverview {
+  currency: string;
+  portfolio_count: number;
+  current_value: string;
+  total_invested_capital: string;
+  current_cost_basis: string;
+  realized_pnl: string;
+  unrealized_pnl: string;
+  total_pnl: string;
+  absolute_return_pct: string | null;
+  xirr_pct: string | null;
+  xirr_status: string;
+  twr_pct?: string | null;
+  active_holdings_count: number;
+  closed_holdings_count: number;
+  started_investing_at: string | null;
+  weekly_growth: PeriodGrowthMetric | null;
+  monthly_growth: PeriodGrowthMetric | null;
+  annual_growth: PeriodGrowthMetric | null;
+  overall_growth: PeriodGrowthMetric | null;
+  history: PortfolioTimeSeriesPoint[];
+  portfolios: PortfolioSummaryRow[];
+  data_completeness: {
+    total_holdings: number;
+    active_holdings: number;
+    unvalued_holdings: number;
+    is_complete: boolean;
     has_cash_flows: boolean;
   };
 }

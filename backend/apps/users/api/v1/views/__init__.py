@@ -1,4 +1,7 @@
 from .auth import (
+    AccountDeletionCancelView,
+    AccountDeletionRequestView,
+    ChangePasswordView,
     CSRFTokenView,
     CurrentUserView,
     LoginView,
@@ -7,11 +10,15 @@ from .auth import (
     PasswordResetRequestView,
     RegisterView,
     ResendVerificationView,
+    RevokeOtherSessionsView,
     VerifyEmailView,
 )
 
 __all__ = [
+    'AccountDeletionCancelView',
+    'AccountDeletionRequestView',
     'CSRFTokenView',
+    'ChangePasswordView',
     'CurrentUserView',
     'LoginView',
     'LogoutView',
@@ -19,5 +26,6 @@ __all__ = [
     'PasswordResetRequestView',
     'RegisterView',
     'ResendVerificationView',
+    'RevokeOtherSessionsView',
     'VerifyEmailView',
 ]

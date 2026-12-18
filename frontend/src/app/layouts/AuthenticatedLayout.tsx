@@ -374,10 +374,10 @@ export const AuthenticatedLayout: React.FC = () => {
     if (currentPath.startsWith('/investments/new')) return 'Add Investment';
     if (currentPath.startsWith('/investments')) return 'Investments';
     if (currentPath.startsWith('/markets')) return 'Market Intelligence';
-    if (currentPath.startsWith('/analytics')) return 'Analytics & Insights';
+    if (currentPath.startsWith('/analytics')) return 'Analytics';
     if (currentPath.startsWith('/watchlist')) return 'Watchlist';
-    if (currentPath.startsWith('/settings/profile')) return 'Profile Settings';
-    if (currentPath.startsWith('/settings/account')) return 'Account Settings';
+    if (currentPath.startsWith('/settings/profile')) return 'Profile';
+    if (currentPath.startsWith('/settings/account')) return 'Account';
     return 'Portfolio Manager';
   };
 

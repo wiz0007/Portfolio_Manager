@@ -1,0 +1,423 @@
+/* Watchlist Page — Aligned to Market Directory Architecture (80% desktop table, full-bleed mobile divider list) */
+
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+  padding-bottom: var(--space-8);
+}
+
+.commandBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding-bottom: var(--space-3);
+  border-bottom: 1px solid var(--color-border-subtle);
+  min-width: 0;
+}
+
+.commandActions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-shrink: 0;
+}
+
+/* Underlined Asset Class Navigation Bar */
+.categoryNav {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  border-bottom: 1px solid var(--color-border-subtle);
+  overflow-x: auto;
+  scrollbar-width: none;
+  min-width: 0;
+}
+
+.categoryNav::-webkit-scrollbar {
+  display: none;
+}
+
+.categoryTab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  padding: var(--space-2) var(--space-3);
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color var(--motion-duration-fast) var(--motion-ease-out),
+              border-color var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+.categoryTab:hover {
+  color: var(--color-text-primary);
+}
+
+.categoryTab:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: -2px;
+  border-radius: var(--radius-xs);
+}
+
+.categoryTabActive {
+  color: var(--color-brand-primary);
+  border-bottom-color: var(--color-brand-primary);
+}
+
+.categoryCount {
+  padding: 0.0625rem var(--space-1-5);
+  border-radius: var(--radius-full);
+  background-color: var(--color-bg-subtle);
+  border: 1px solid var(--color-border-subtle);
+  font-size: 0.625rem;
+  font-weight: var(--font-weight-semibold);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-muted);
+}
+
+.categoryTabActive .categoryCount {
+  background-color: var(--color-brand-primary-subtle);
+  border-color: transparent;
+  color: var(--color-brand-primary);
+}
+
+/* Inline Filter & Count Toolbar */
+.toolbarRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2-5);
+}
+
+.inlineFilterWrap {
+  position: relative;
+  flex: 1 1 14rem;
+  max-width: 24rem;
+}
+
+.inlineFilterIcon {
+  position: absolute;
+  left: var(--space-3);
+  top: 50%;
+  transform: translateY(-50%);
+  width: 0.875rem;
+  height: 0.875rem;
+  color: var(--color-text-muted);
+  pointer-events: none;
+}
+
+.inlineFilterInput {
+  width: 100%;
+  padding: var(--space-1-5) var(--space-3) var(--space-1-5) 2.125rem;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--color-border-subtle);
+  background-color: var(--color-surface-card);
+  color: var(--color-text-primary);
+  font-size: var(--font-size-xs);
+}
+
+.inlineFilterInput::placeholder {
+  color: var(--color-text-muted);
+}
+
+.inlineFilterInput:focus {
+  outline: 2px solid var(--color-focus-ring);
+  border-color: var(--color-brand-primary);
+}
+
+.countMeta {
+  font-size: var(--font-size-xs);
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Responsive Directory Card / Table matching Markets */
+.listCard {
+  border-radius: var(--radius-xl);
+  border: 1px solid var(--color-border-subtle);
+  background-color: var(--color-surface-card);
+  overflow: hidden;
+  min-width: 0;
+}
+
+@media (min-width: 1024px) {
+  .categoryNav,
+  .toolbarRow,
+  .listCard {
+    width: 80%;
+    margin-inline: auto;
+  }
+}
+
+.watchlistTable {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: var(--font-size-xs);
+}
+
+.watchlistTable thead th {
+  padding: var(--space-2-5) var(--space-4);
+  background-color: var(--color-bg-subtle);
+  border-bottom: 1px solid var(--color-border-subtle);
+  font-size: 0.625rem;
+  font-weight: var(--font-weight-semibold);
+  letter-spacing: var(--letter-spacing-wider);
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+}
+
+.watchlistTable thead th.thRight {
+  text-align: right;
+}
+
+.watchlistRow {
+  cursor: pointer;
+  border-bottom: 1px solid var(--color-border-subtle);
+  transition: background-color var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+.watchlistRow:last-child {
+  border-bottom: none;
+}
+
+.watchlistRow:hover,
+.watchlistRow:focus-visible {
+  background-color: var(--color-surface-hover);
+  outline: none;
+}
+
+.tableCell {
+  padding: var(--space-2-5) var(--space-4);
+  vertical-align: middle;
+}
+
+.tableCellRight {
+  padding: var(--space-2-5) var(--space-4);
+  text-align: right;
+  vertical-align: middle;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.rowTitleLine {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  min-width: 0;
+}
+
+.rowSymbol {
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-text-primary);
+  white-space: nowrap;
+}
+
+.rowExchange {
+  font-size: 0.625rem;
+  font-weight: var(--font-weight-semibold);
+  padding: 0.0625rem var(--space-1-5);
+  border-radius: var(--radius-xs);
+  background-color: var(--color-bg-subtle);
+  border: 1px solid var(--color-border-subtle);
+  color: var(--color-text-muted);
+  text-transform: uppercase;
+  flex-shrink: 0;
+}
+
+.rowName {
+  margin-top: 0.125rem;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 19rem;
+}
+
+.mobileOnlyTags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1-5);
+  margin-top: var(--space-1);
+}
+
+@media (min-width: 768px) {
+  .mobileOnlyTags {
+    display: none;
+  }
+}
+
+.rowTag {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  font-size: 0.625rem;
+  font-weight: var(--font-weight-semibold);
+  padding: 0.0625rem var(--space-1-5);
+  border-radius: var(--radius-xs);
+  background-color: var(--color-bg-subtle);
+  border: 1px solid var(--color-border-subtle);
+  color: var(--color-text-secondary);
+}
+
+.metricStack {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  min-width: 0;
+}
+
+.metricPrimary {
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.metricSub {
+  font-size: var(--font-size-2xs);
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.targetInline {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  font-size: var(--font-size-2xs);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-brand-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.statusActionCluster {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.rowActionBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: var(--radius-md);
+  border: none;
+  background: transparent;
+  color: var(--color-text-muted);
+  cursor: pointer;
+  text-decoration: none;
+  transition: background-color var(--motion-duration-fast) var(--motion-ease-out),
+              color var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+.rowActionBtn:hover {
+  background-color: var(--color-surface-card);
+  color: var(--color-brand-primary);
+}
+
+.rowActionDanger:hover {
+  color: var(--color-negative-text);
+  background-color: var(--color-negative-subtle);
+}
+
+.rightCluster {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2-5);
+}
+
+.priceChgWrap {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.125rem;
+}
+
+@media (min-width: 640px) {
+  .priceChgWrap {
+    flex-direction: row;
+    align-items: baseline;
+    gap: var(--space-3);
+  }
+}
+
+.rowPrice {
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-text-primary);
+}
+
+.rowChange {
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
+}
+
+.changePositive {
+  color: var(--color-positive-text);
+}
+
+.changeNegative {
+  color: var(--color-negative-text);
+}
+
+.changeNeutral {
+  color: var(--color-text-muted);
+}
+
+.rowChevron {
+  width: 0.9375rem;
+  height: 0.9375rem;
+  color: var(--color-text-muted);
+  flex-shrink: 0;
+  transition: transform var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+.watchlistRow:hover .rowChevron {
+  transform: translateX(2px);
+  color: var(--color-brand-primary);
+}
+
+@media (max-width: 767px) {
+  .colDesktopOnly {
+    display: none;
+  }
+
+  .categoryNav,
+  .listCard {
+    margin-inline: calc(var(--space-4) * -1);
+    border-radius: 0;
+    border-left: none;
+    border-right: none;
+  }
+
+  .categoryNav {
+    padding-inline: var(--space-3);
+  }
+
+  .watchlistTable thead th,
+  .tableCell,
+  .tableCellRight {
+    padding-inline: var(--space-3);
+  }
+
+  .rowName {
+    max-width: 9.75rem;
+  }
+}

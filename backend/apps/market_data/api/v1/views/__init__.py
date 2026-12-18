@@ -518,6 +518,28 @@ class MarketDataOverviewView(APIView):
         return Response(overview)
 
 
+class MarketDataDirectoryView(APIView):
+    """Paginated, batch-resolved market instrument directory by asset class."""
+
+    permission_classes = [IsAuthenticatedAndEmailVerified]
+
+    def get(self, request):
+        asset_class = request.query_params.get('asset_class', 'EQUITY')
+        search = request.query_params.get('search', '')
+        try:
+            page = int(request.query_params.get('page', 1))
+            page_size = int(request.query_params.get('page_size', 25))
+            data = MarketDataService.get_market_directory(
+                asset_class=asset_class,
+                page=page,
+                page_size=page_size,
+                search=search,
+            )
+            return Response(data)
+        except (ValueError, ValidationError) as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+
 class MarketDataProvidersView(APIView):
     """List available providers and their capabilities."""
 

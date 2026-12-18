@@ -79,15 +79,22 @@ class EquityIndexAdapter(BaseHistoricalAdapter):
         'BSE BANKEX': '^BSEBANK',
     }
 
+    NORMALIZED_INDEX_TICKER_MAP = {
+        k.replace(' ', ''): v for k, v in INDEX_TICKER_MAP.items()
+    }
+
     def supports(self, instrument: Instrument) -> bool:
         # Yahoo chart mapping is only asserted for listed equities and supported indices.
         # Do not infer that property, bonds or deposits have equivalent market series.
         return instrument.asset_class in (AssetClass.EQUITY, AssetClass.INDEX)
 
     def _resolve_ticker(self, instrument: Instrument) -> Optional[str]:
-        sym = instrument.symbol.upper()
+        sym = instrument.symbol.upper().strip()
         if instrument.asset_class == AssetClass.INDEX:
-            return self.INDEX_TICKER_MAP.get(sym)
+            return (
+                self.INDEX_TICKER_MAP.get(sym)
+                or self.NORMALIZED_INDEX_TICKER_MAP.get(sym.replace(' ', ''))
+            )
 
         clean_sym = sym.replace('&', '%26')
         if instrument.exchange not in ('NSE', 'BSE'):
@@ -101,8 +108,17 @@ class EquityIndexAdapter(BaseHistoricalAdapter):
         if not ticker:
             return []
 
-        # Request full 5-year historical window
-        url = f"https://query1.finance.yahoo.com/v8/finance/chart/{ticker}?interval=1d&range=5y"
+        span_days = max(1, (end_date - start_date).days)
+        if span_days <= 25:
+            range_param = '1mo'
+        elif span_days <= 80:
+            range_param = '3mo'
+        elif span_days <= 330:
+            range_param = '1y'
+        else:
+            range_param = '5y'
+
+        url = f"https://query1.finance.yahoo.com/v8/finance/chart/{ticker}?interval=1d&range={range_param}"
         try:
             req = urllib.request.Request(url, headers=HEADERS)
             with urllib.request.urlopen(req, context=SSL_CTX, timeout=12) as res:

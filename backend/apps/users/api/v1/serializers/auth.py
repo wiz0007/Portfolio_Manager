@@ -10,11 +10,51 @@ class UserSerializer(serializers.ModelSerializer):
     """Serializer for public user profile representation."""
 
     is_email_verified = serializers.BooleanField(read_only=True)
+    portfolios_count = serializers.SerializerMethodField()
+    active_investments_count = serializers.SerializerMethodField()
 
     class Meta:
         model = User
-        fields = ('id', 'full_name', 'email', 'date_joined', 'is_active', 'is_email_verified', 'email_verified_at')
-        read_only_fields = ('id', 'email', 'date_joined', 'is_active', 'is_email_verified', 'email_verified_at')
+        fields = (
+            'id',
+            'full_name',
+            'email',
+            'preferred_currency',
+            'location',
+            'bio',
+            'date_joined',
+            'last_login',
+            'last_activity_at',
+            'is_active',
+            'is_email_verified',
+            'email_verified_at',
+            'deletion_requested_at',
+            'deletion_scheduled_for',
+            'portfolios_count',
+            'active_investments_count',
+        )
+        read_only_fields = (
+            'id',
+            'email',
+            'date_joined',
+            'last_login',
+            'last_activity_at',
+            'is_active',
+            'is_email_verified',
+            'email_verified_at',
+            'deletion_requested_at',
+            'deletion_scheduled_for',
+            'portfolios_count',
+            'active_investments_count',
+        )
+
+    def get_portfolios_count(self, obj) -> int:
+        from apps.portfolios.models import Portfolio
+        return Portfolio.objects.filter(user=obj, is_archived=False).count()
+
+    def get_active_investments_count(self, obj) -> int:
+        from apps.assets.models.investment import Investment
+        return Investment.objects.filter(user=obj, is_active=True, is_visible=True).count()
 
 
 class RegisterSerializer(serializers.Serializer):
@@ -134,7 +174,8 @@ class LoginSerializer(serializers.Serializer):
         if not user_obj.check_password(password):
             raise serializers.ValidationError({'detail': auth_error_message})
 
-        if not user_obj.is_active:
+        from apps.users.services.user_service import UserService
+        if UserService.finalize_scheduled_deletion_if_due(user_obj) or not user_obj.is_active:
             raise serializers.ValidationError({'detail': 'This account is inactive.'})
 
         attrs['user'] = user_obj

@@ -2,6 +2,7 @@ import { apiClient } from '@/services/api/client';
 import {
   HistoricalSeriesResponse,
   Instrument,
+  MarketDirectoryResponse,
   MarketOverviewData,
   MarketQuote,
   ProviderHealthReport,
@@ -95,6 +96,19 @@ export const marketDataApi = {
 
   getMarketOverview: (): Promise<MarketOverviewData> => {
     return apiClient.get<MarketOverviewData>('/market-data/overview/');
+  },
+
+  getMarketDirectory: (params: {
+    asset_class: 'EQUITY' | 'MUTUAL_FUND' | 'CRYPTO' | 'INDEX';
+    page?: number;
+    page_size?: number;
+    search?: string;
+  }): Promise<MarketDirectoryResponse> => {
+    const query = new URLSearchParams({ asset_class: params.asset_class });
+    if (params.page) query.append('page', String(params.page));
+    if (params.page_size) query.append('page_size', String(params.page_size));
+    if (params.search?.trim()) query.append('search', params.search.trim());
+    return apiClient.get<MarketDirectoryResponse>(`/market-data/directory/?${query.toString()}`);
   },
 
   getProviders: (): Promise<Array<{ name: string; capabilities: Record<string, unknown> }>> => {

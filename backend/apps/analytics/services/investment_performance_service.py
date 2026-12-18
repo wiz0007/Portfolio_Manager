@@ -357,6 +357,14 @@ class InvestmentPerformanceService:
 
         # 3. Fetch non-market InvestmentValuation snapshots in one bounded batch
         valuations_by_date: Dict[str, Decimal] = {}
+        prior_val = (
+            InvestmentValuation.objects.filter(
+                investment=investment,
+                valuation_date__lt=resolved_start,
+            )
+            .order_by('-valuation_date', '-created_at')
+            .first()
+        )
         val_snaps = InvestmentValuation.objects.filter(
             investment=investment,
             valuation_date__gte=resolved_start,
@@ -364,6 +372,19 @@ class InvestmentPerformanceService:
         ).order_by('valuation_date', 'created_at')
         for v in val_snaps:
             valuations_by_date[v.valuation_date.isoformat()] = v.amount
+
+        # Seed prior market price if investment was acquired before resolved_start
+        prior_market_price: Optional[Decimal] = None
+        if investment.instrument and first_tx_date and first_tx_date < resolved_start:
+            try:
+                prior_as_of = datetime.combine(
+                    resolved_start - timedelta(days=1), time.max, tzinfo=MARKET_TZ
+                ).astimezone(ZoneInfo('UTC'))
+                prior_res = PriceResolver.resolve_price(investment.instrument, as_of=prior_as_of)
+                if prior_res and prior_res.price is not None:
+                    prior_market_price = prior_res.price
+            except Exception as e:
+                logger.warning("Prior PriceResolver error for %s: %s", investment.display_name, e)
 
         # 4. Chronological single-pass stream processing (no replaying from day 0)
         # Pre-accumulate state up to resolved_start
@@ -421,8 +442,8 @@ class InvestmentPerformanceService:
                     running_realized += orig_fee
 
         # Now advance day-by-day in single pass
-        last_known_market_price: Optional[Decimal] = None
-        last_known_valuation_amount: Optional[Decimal] = None
+        last_known_market_price: Optional[Decimal] = prior_market_price
+        last_known_valuation_amount: Optional[Decimal] = prior_val.amount if prior_val else None
         curr_d = resolved_start
 
         while curr_d <= resolved_end:

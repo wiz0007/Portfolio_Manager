@@ -6,10 +6,15 @@ import {
   InvestmentPerformance,
   PortfolioAllocation,
   PortfolioPerformance,
+  UserAnalyticsOverview,
 } from '../types';
 
 export const analyticsKeys = {
   all: ['analytics'] as const,
+  userOverview: (startDate?: string, endDate?: string) =>
+    [...analyticsKeys.all, 'overview', { startDate, endDate }] as const,
+  overviewAllocation: (asOfDate?: string) =>
+    [...analyticsKeys.all, 'overview', 'allocation', { asOfDate }] as const,
   portfolioPerformance: (portfolioId: string, startDate?: string, endDate?: string) =>
     [...analyticsKeys.all, 'portfolio', portfolioId, 'performance', { startDate, endDate }] as const,
   portfolioAllocation: (portfolioId: string, asOfDate?: string) =>
@@ -21,10 +26,42 @@ export const analyticsKeys = {
     [...analyticsKeys.all, 'portfolio', portfolioId, 'benchmark', benchmarkId, { startDate, endDate }] as const,
 };
 
+export const useUserAnalyticsOverview = (
+  startDate?: string,
+  endDate?: string,
+  enabled = true,
+) => {
+  return useQuery<UserAnalyticsOverview>({
+    queryKey: analyticsKeys.userOverview(startDate, endDate),
+    queryFn: async () => {
+      const params = new URLSearchParams();
+      if (startDate) params.append('start_date', startDate);
+      if (endDate) params.append('end_date', endDate);
+      const queryStr = params.toString() ? `?${params.toString()}` : '';
+      return apiClient.get<UserAnalyticsOverview>(`/analytics/overview/${queryStr}`);
+    },
+    enabled,
+    staleTime: 60 * 1000,
+  });
+};
+
+export const useOverviewAllocation = (asOfDate?: string, enabled = true) => {
+  return useQuery<PortfolioAllocation>({
+    queryKey: analyticsKeys.overviewAllocation(asOfDate),
+    queryFn: async () => {
+      const queryStr = asOfDate ? `?as_of_date=${asOfDate}` : '';
+      return apiClient.get<PortfolioAllocation>(`/analytics/allocation/${queryStr}`);
+    },
+    enabled,
+    staleTime: 60 * 1000,
+  });
+};
+
 export const usePortfolioPerformance = (
   portfolioId?: string,
   startDate?: string,
   endDate?: string,
+  enabled = true,
 ) => {
   return useQuery<PortfolioPerformance>({
     queryKey: analyticsKeys.portfolioPerformance(portfolioId || '', startDate, endDate),
@@ -37,12 +74,16 @@ export const usePortfolioPerformance = (
         `/analytics/portfolios/${portfolioId}/performance/${queryStr}`
       );
     },
-    enabled: Boolean(portfolioId),
+    enabled: Boolean(portfolioId) && enabled,
     staleTime: 60 * 1000,
   });
 };
 
-export const usePortfolioAllocation = (portfolioId?: string, asOfDate?: string) => {
+export const usePortfolioAllocation = (
+  portfolioId?: string,
+  asOfDate?: string,
+  enabled = true,
+) => {
   return useQuery<PortfolioAllocation>({
     queryKey: analyticsKeys.portfolioAllocation(portfolioId || '', asOfDate),
     queryFn: async () => {
@@ -51,7 +92,7 @@ export const usePortfolioAllocation = (portfolioId?: string, asOfDate?: string) 
         `/analytics/portfolios/${portfolioId}/allocation/${queryStr}`
       );
     },
-    enabled: Boolean(portfolioId),
+    enabled: Boolean(portfolioId) && enabled,
     staleTime: 60 * 1000,
   });
 };

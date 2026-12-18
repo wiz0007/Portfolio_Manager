@@ -22,14 +22,20 @@ const renderWithProviders = (ui: React.ReactElement) => {
 };
 
 describe('ProfilePage', () => {
-  it('displays user profile information and allows updating full_name', async () => {
+  it('shows read-only profile fields first, then allows editing when Edit Profile is clicked', async () => {
     const mockUpdateProfile = vi.fn();
     (authHooks.useCurrentUser as any).mockReturnValue({
       data: {
         id: 'u-456',
         full_name: 'John Doe',
         email: 'john@example.com',
+        preferred_currency: 'INR',
+        location: 'Mumbai, India',
+        bio: 'Equity investor',
         date_joined: '2026-01-01T00:00:00Z',
+        is_email_verified: true,
+        portfolios_count: 2,
+        active_investments_count: 5,
       },
     });
 
@@ -41,12 +47,21 @@ describe('ProfilePage', () => {
 
     renderWithProviders(<ProfilePage />);
 
+    // Default read-only mode displays details + activity snapshot and no form input yet
     expect(screen.getByText('Personal Details')).toBeInTheDocument();
-    expect(screen.getByText('john@example.com')).toBeInTheDocument();
-    expect(screen.getByDisplayValue('John Doe')).toBeInTheDocument();
+    expect(screen.getAllByText('john@example.com').length).toBeGreaterThan(0);
+    expect(screen.getByText('Mumbai, India')).toBeInTheDocument();
+    expect(screen.getByText('Equity investor')).toBeInTheDocument();
+    expect(screen.getByText('Portfolios Owned')).toBeInTheDocument();
+    expect(screen.getByText('2')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /save changes/i })).not.toBeInTheDocument();
+
+    // Click Edit Profile on the right to enter edit mode
+    fireEvent.click(screen.getByRole('button', { name: /edit profile/i }));
 
     const nameInput = screen.getByLabelText(/full name/i);
     fireEvent.change(nameInput, { target: { value: 'Johnathan Doe' } });
+    fireEvent.change(screen.getByLabelText(/preferred currency/i), { target: { value: 'USD' } });
 
     const saveButton = screen.getByRole('button', { name: /save changes/i });
     expect(saveButton).not.toBeDisabled();
@@ -54,7 +69,12 @@ describe('ProfilePage', () => {
 
     await waitFor(() => {
       expect(mockUpdateProfile).toHaveBeenCalledWith(
-        { full_name: 'Johnathan Doe' },
+        {
+          full_name: 'Johnathan Doe',
+          preferred_currency: 'USD',
+          location: 'Mumbai, India',
+          bio: 'Equity investor',
+        },
         expect.anything()
       );
     });
@@ -77,6 +97,8 @@ describe('ProfilePage', () => {
     });
 
     renderWithProviders(<ProfilePage />);
+
+    fireEvent.click(screen.getByRole('button', { name: /edit profile/i }));
 
     const nameInput = screen.getByLabelText(/full name/i);
     fireEvent.change(nameInput, { target: { value: 'J' } });

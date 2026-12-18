@@ -23,30 +23,17 @@
   max-width: 22rem;
 }
 
-/* News-style Scrolling Benchmark Indices Ticker Banner */
+/* Moving Top Movers Ticker Banner */
 .tickerBar {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
   height: 2.5rem;
-  padding: 0 var(--space-2-5);
+  padding: 0 var(--space-1-5);
   border-radius: var(--radius-xl);
   border: 1px solid var(--color-border-subtle);
   background-color: var(--color-surface-card);
   overflow: hidden;
   min-width: 0;
-}
-
-.tickerLabel {
-  flex-shrink: 0;
-  padding: 0.125rem var(--space-2);
-  border-radius: var(--radius-md);
-  background-color: var(--color-brand-primary-subtle);
-  color: var(--color-brand-primary);
-  font-size: var(--font-size-2xs);
-  font-weight: var(--font-weight-bold);
-  letter-spacing: var(--letter-spacing-wider);
-  text-transform: uppercase;
 }
 
 .tickerViewport {
@@ -62,7 +49,7 @@
   align-items: center;
   gap: var(--space-2);
   width: max-content;
-  animation: tickerMarquee 32s linear infinite;
+  animation: tickerMarquee 34s linear infinite;
 }
 
 .tickerViewport:hover .tickerTrack,
@@ -110,27 +97,6 @@
   color: var(--color-text-secondary);
 }
 
-.tickerRefreshBtn {
-  flex-shrink: 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 1.75rem;
-  height: 1.75rem;
-  border: none;
-  border-radius: var(--radius-md);
-  background: transparent;
-  color: var(--color-text-muted);
-  cursor: pointer;
-  transition: background-color var(--motion-duration-fast) var(--motion-ease-out),
-              color var(--motion-duration-fast) var(--motion-ease-out);
-}
-
-.tickerRefreshBtn:hover:not(:disabled) {
-  background-color: var(--color-surface-hover);
-  color: var(--color-brand-primary);
-}
-
 @media (prefers-reduced-motion: reduce) {
   .tickerViewport {
     overflow-x: auto;
@@ -152,7 +118,7 @@
   }
 }
 
-/* Category Switcher Bar */
+/* 4-Tab Category Switcher Bar */
 .categoryNav {
   display: flex;
   align-items: center;
@@ -209,13 +175,73 @@
   color: var(--color-brand-primary);
 }
 
-/* Switched Market Directory List (CoinDCX-style divider rows) */
+/* Inline Filter & Page Count Row */
+.toolbarRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2-5);
+}
+
+.inlineFilterWrap {
+  position: relative;
+  flex: 1 1 14rem;
+  max-width: 24rem;
+}
+
+.inlineFilterIcon {
+  position: absolute;
+  left: var(--space-3);
+  top: 50%;
+  transform: translateY(-50%);
+  width: 0.875rem;
+  height: 0.875rem;
+  color: var(--color-text-muted);
+  pointer-events: none;
+}
+
+.inlineFilterInput {
+  width: 100%;
+  padding: var(--space-1-5) var(--space-3) var(--space-1-5) 2.125rem;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--color-border-subtle);
+  background-color: var(--color-surface-card);
+  color: var(--color-text-primary);
+  font-size: var(--font-size-xs);
+}
+
+.inlineFilterInput::placeholder {
+  color: var(--color-text-muted);
+}
+
+.inlineFilterInput:focus {
+  outline: 2px solid var(--color-focus-ring);
+  border-color: var(--color-brand-primary);
+}
+
+.countMeta {
+  font-size: var(--font-size-xs);
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Paginated Enriched Directory Table */
 .listCard {
   border-radius: var(--radius-xl);
   border: 1px solid var(--color-border-subtle);
   background-color: var(--color-surface-card);
   overflow: hidden;
   min-width: 0;
+}
+
+@media (min-width: 1024px) {
+  .categoryNav,
+  .toolbarRow,
+  .listCard {
+    width: 80%;
+    margin-inline: auto;
+  }
 }
 
 .marketTable {
@@ -257,15 +283,42 @@
 }
 
 .tableCell {
-  padding: var(--space-3) var(--space-4);
+  padding: var(--space-2-5) var(--space-4);
   vertical-align: middle;
 }
 
 .tableCellRight {
-  padding: var(--space-3) var(--space-4);
+  padding: var(--space-2-5) var(--space-4);
   text-align: right;
   vertical-align: middle;
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.metricStack {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  min-width: 0;
+}
+
+.metricPrimary {
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.metricSubRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.metricSub {
+  font-size: var(--font-size-2xs);
+  color: var(--color-text-muted);
   font-variant-numeric: tabular-nums;
 }
 
@@ -337,14 +390,21 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 24rem;
+  max-width: 19rem;
 }
 
-.rowTags {
+.rowTags,
+.mobileOnlyTags {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-1-5);
   margin-top: var(--space-1);
+}
+
+@media (min-width: 768px) {
+  .mobileOnlyTags {
+    display: none;
+  }
 }
 
 .rowTag {
@@ -378,13 +438,61 @@
   font-size: var(--font-size-xs);
 }
 
+/* Pagination Bar */
+.paginationBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-2-5) var(--space-4);
+  border-top: 1px solid var(--color-border-subtle);
+  background-color: var(--color-bg-subtle);
+}
+
+.pageBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-1) var(--space-2-5);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border-subtle);
+  background-color: var(--color-surface-card);
+  color: var(--color-text-primary);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
+  cursor: pointer;
+  transition: background-color var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+.pageBtn:hover:not(:disabled) {
+  background-color: var(--color-surface-hover);
+  border-color: var(--color-brand-primary);
+}
+
+.pageBtn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.pageStatus {
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
 @media (max-width: 767px) {
   .commandBar {
     gap: var(--space-2-5);
   }
 
-  .searchWrap {
+  .searchWrap,
+  .inlineFilterWrap {
     max-width: 100%;
+  }
+
+  .colDesktopOnly {
+    display: none;
   }
 
   .tickerBar,
@@ -397,20 +505,21 @@
   }
 
   .tickerBar {
-    padding-inline: var(--space-3);
+    padding-inline: 0;
   }
 
   .categoryNav {
-    padding-inline: var(--space-4);
+    padding-inline: var(--space-3);
   }
 
   .marketTable thead th,
   .tableCell,
-  .tableCellRight {
-    padding-inline: var(--space-4);
+  .tableCellRight,
+  .paginationBar {
+    padding-inline: var(--space-3);
   }
 
   .rowName {
-    max-width: 11.5rem;
+    max-width: 9.75rem;
   }
 }
