@@ -56,22 +56,33 @@ services:
     container_name: portfolio_manager_backend
     restart: unless-stopped
     command: >
-      sh -c "python manage.py migrate --database=default &&
-             python manage.py migrate --database=market_data &&
+      sh -c "python manage.py migrate --database=default --no-input &&
+             python manage.py migrate --database=market_data --no-input &&
              gunicorn config.wsgi:application --bind 0.0.0.0:8000 --workers 3 --timeout 60"
-    volumes:
-      - ./backend:/app
     ports:
       - "8000:8000"
     environment:
-      - DEBUG=False
+      - DJANGO_SETTINGS_MODULE=${DJANGO_SETTINGS_MODULE:-config.settings.production}
+      - ENVIRONMENT=${ENVIRONMENT:-staging}
+      - DEBUG=${DEBUG:-False}
       - DATABASE_URL=postgres://${POSTGRES_USER:-portfolio_user}:${POSTGRES_PASSWORD:-portfolio_password}@db_primary:5432/${POSTGRES_DB:-portfolio_db}
       - NEON_STORAGE_DATABASE_URL=postgres://${POSTGRES_USER:-portfolio_user}:${POSTGRES_PASSWORD:-portfolio_password}@db_market_data:5432/${MARKET_DATA_DB:-market_data_db}
       - REDIS_URL=redis://redis:6379/0
       - SECRET_KEY=${DJANGO_SECRET_KEY:-}
-      - ALLOWED_HOSTS=localhost,127.0.0.1,backend,frontend
-      - CORS_ALLOWED_ORIGINS=http://localhost:5173,http://127.0.0.1:5173
-      - AI_INSIGHTS_ENABLED=False
+      - ALLOWED_HOSTS=${ALLOWED_HOSTS:-}
+      - CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:-}
+      - CSRF_TRUSTED_ORIGINS=${CSRF_TRUSTED_ORIGINS:-}
+      - FRONTEND_BASE_URL=${FRONTEND_BASE_URL:-}
+      - EMAIL_BACKEND=${EMAIL_BACKEND:-django.core.mail.backends.smtp.EmailBackend}
+      - EMAIL_HOST=${EMAIL_HOST:-}
+      - EMAIL_PORT=${EMAIL_PORT:-587}
+      - EMAIL_HOST_USER=${EMAIL_HOST_USER:-}
+      - EMAIL_HOST_PASSWORD=${EMAIL_HOST_PASSWORD:-}
+      - EMAIL_USE_TLS=${EMAIL_USE_TLS:-True}
+      - DEFAULT_FROM_EMAIL=${DEFAULT_FROM_EMAIL:-}
+      - ADMIN_ALLOWED_EMAILS=${ADMIN_ALLOWED_EMAILS:-}
+      - ADMIN_TRUSTED_PROXIES=${ADMIN_TRUSTED_PROXIES:-}
+      - AI_INSIGHTS_ENABLED=${AI_INSIGHTS_ENABLED:-False}
     depends_on:
       db_primary:
         condition: service_healthy
@@ -87,15 +98,22 @@ services:
     container_name: portfolio_manager_market_worker
     restart: unless-stopped
     command: python manage.py run_market_data_scheduler
-    volumes:
-      - ./backend:/app
     environment:
-      - DEBUG=False
+      - DJANGO_SETTINGS_MODULE=${DJANGO_SETTINGS_MODULE:-config.settings.production}
+      - ENVIRONMENT=${ENVIRONMENT:-staging}
+      - DEBUG=${DEBUG:-False}
       - DATABASE_URL=postgres://${POSTGRES_USER:-portfolio_user}:${POSTGRES_PASSWORD:-portfolio_password}@db_primary:5432/${POSTGRES_DB:-portfolio_db}
       - NEON_STORAGE_DATABASE_URL=postgres://${POSTGRES_USER:-portfolio_user}:${POSTGRES_PASSWORD:-portfolio_password}@db_market_data:5432/${MARKET_DATA_DB:-market_data_db}
       - REDIS_URL=redis://redis:6379/0
       - SECRET_KEY=${DJANGO_SECRET_KEY:-}
-      - AI_INSIGHTS_ENABLED=False
+      - ALLOWED_HOSTS=${ALLOWED_HOSTS:-}
+      - CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:-}
+      - CSRF_TRUSTED_ORIGINS=${CSRF_TRUSTED_ORIGINS:-}
+      - FRONTEND_BASE_URL=${FRONTEND_BASE_URL:-}
+      - EMAIL_BACKEND=${EMAIL_BACKEND:-django.core.mail.backends.smtp.EmailBackend}
+      - DEFAULT_FROM_EMAIL=${DEFAULT_FROM_EMAIL:-}
+      - ADMIN_ALLOWED_EMAILS=${ADMIN_ALLOWED_EMAILS:-}
+      - AI_INSIGHTS_ENABLED=${AI_INSIGHTS_ENABLED:-False}
     depends_on:
       backend:
         condition: service_started
@@ -104,13 +122,13 @@ services:
     build:
       context: ./frontend
       dockerfile: Dockerfile
+      args:
+        VITE_API_URL: ${VITE_API_URL:-/api/v1}
     container_name: portfolio_manager_frontend
     restart: unless-stopped
     ports:
       - "5173:80"
       - "80:80"
-    environment:
-      - VITE_API_URL=http://localhost:8000/api/v1
     depends_on:
       - backend
 

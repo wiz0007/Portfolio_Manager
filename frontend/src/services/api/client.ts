@@ -15,7 +15,23 @@ function getCookie(name: string): string | null {
   return match ? decodeURIComponent(match[3]) : null;
 }
 
-const BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000/api/v1';
+export const BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000/api/v1';
+
+export function getApiUrl(endpoint: string): string {
+  return `${BASE_URL}${endpoint.startsWith('/') ? endpoint : `/${endpoint}`}`;
+}
+
+export function getApiErrorStatus(err: unknown): number | undefined {
+  if (!err || typeof err !== 'object') return undefined;
+  const e = err as { status?: number; response?: { status?: number } };
+  return e.status ?? e.response?.status;
+}
+
+export function getApiErrorData<T = Record<string, any>>(err: unknown): T | undefined {
+  if (!err || typeof err !== 'object') return undefined;
+  const e = err as { data?: T; response?: { data?: T } };
+  return e.data ?? e.response?.data;
+}
 
 async function ensureCsrfToken(): Promise<string | null> {
   let token = getCookie('csrftoken');

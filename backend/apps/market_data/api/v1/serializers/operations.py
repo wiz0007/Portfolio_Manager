@@ -219,6 +219,24 @@ class PriceObservationSerializer(serializers.ModelSerializer):
             'updated_at',
         ]
 
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        request = self.context.get('request') if hasattr(self, 'context') else None
+        user = getattr(request, 'user', None)
+        is_privileged = bool(
+            user
+            and user.is_authenticated
+            and (
+                user.is_staff
+                or user.is_superuser
+                or user.groups.filter(name__in=['MarketDataOperator', 'MarketDataPublisher']).exists()
+            )
+        )
+        if not is_privileged:
+            data.pop('recorded_by_email', None)
+            data.pop('published_by_email', None)
+        return data
+
     def validate(self, attrs):
         attrs = super().validate(attrs)
         if not attrs.get('series'):

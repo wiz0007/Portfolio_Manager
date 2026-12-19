@@ -268,7 +268,6 @@ class PortfolioPerformanceService:
 
         portfolio_cash_flows: List[CashFlow] = []
         holdings_summary: List[Dict[str, Any]] = []
-        earliest_start: Optional[date] = None
         fx_warnings: List[str] = []
 
         for hr in holding_results:
@@ -450,24 +449,40 @@ class PortfolioPerformanceService:
                             if s_pt_val == 'MISSING' or val is None:
                                 pt_fx_missing = True
                                 val = None
-                        cost_conv, _, _ = FXConversionService.convert_amount(
+                        cost_conv, _, s_cost = FXConversionService.convert_amount(
                             cost, hr.currency, portfolio.base_currency, pt_d
                         )
-                        cost = cost_conv if cost_conv is not None else cost
-                        realized_conv, _, _ = FXConversionService.convert_amount(
+                        if s_cost == 'MISSING' or cost_conv is None:
+                            pt_fx_missing = True
+                            cost = Decimal('0.00')
+                        else:
+                            cost = cost_conv
+                        realized_conv, _, s_real = FXConversionService.convert_amount(
                             realized, hr.currency, portfolio.base_currency, pt_d
                         )
-                        realized = realized_conv if realized_conv is not None else realized
+                        if s_real == 'MISSING' or realized_conv is None:
+                            pt_fx_missing = True
+                            realized = Decimal('0.00')
+                        else:
+                            realized = realized_conv
                         if pt.unrealized_pnl is not None:
-                            unrealized_conv, _, _ = FXConversionService.convert_amount(
+                            unrealized_conv, _, s_unr = FXConversionService.convert_amount(
                                 unrealized, hr.currency, portfolio.base_currency, pt_d
                             )
-                            unrealized = unrealized_conv if unrealized_conv is not None else unrealized
+                            if s_unr == 'MISSING' or unrealized_conv is None:
+                                pt_fx_missing = True
+                                unrealized = Decimal('0.00')
+                            else:
+                                unrealized = unrealized_conv
                         if pt.total_pnl is not None:
-                            tot_conv, _, _ = FXConversionService.convert_amount(
+                            tot_conv, _, s_tot = FXConversionService.convert_amount(
                                 tot, hr.currency, portfolio.base_currency, pt_d
                             )
-                            tot = tot_conv if tot_conv is not None else tot
+                            if s_tot == 'MISSING' or tot_conv is None:
+                                pt_fx_missing = True
+                                tot = Decimal('0.00')
+                            else:
+                                tot = tot_conv
 
                     entry['expected_holdings'] += 1
                     if val is not None:

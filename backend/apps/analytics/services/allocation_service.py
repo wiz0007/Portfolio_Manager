@@ -73,7 +73,9 @@ class AllocationAnalyticsService:
 
             inv_curr = getattr(inv, 'currency', reporting_curr)
             if inv_curr != reporting_curr:
-                c_val, _, _ = FXConversionService.convert_amount(c_val, inv_curr, reporting_curr, effective_date)
+                c_val, _, fx_status = FXConversionService.convert_amount(c_val, inv_curr, reporting_curr, effective_date)
+                if fx_status == 'MISSING' or c_val is None:
+                    continue
 
             total_val += c_val
 

@@ -5,6 +5,7 @@ import { investmentValuationApi } from '../../api/investmentValuationApi';
 import { INVESTMENTS_QUERY_KEY, useInvestment, useUpdateInvestment } from '../../hooks/useInvestments';
 import { useInvalidateDashboard } from '@/features/dashboard/hooks/useDashboard';
 import { Button } from '@/shared/ui/Button';
+import { getApiErrorData } from '@/services/api/client';
 
 export interface InvestmentEditModalProps {
   portfolioId: string;
@@ -78,10 +79,12 @@ export const InvestmentEditModal: React.FC<InvestmentEditModalProps> = ({
       }
       onSaved?.();
       onClose();
-    } catch (err: any) {
+    } catch (err: unknown) {
+      const data = getApiErrorData<{ detail?: string }>(err);
+      const message = err instanceof Error ? err.message : undefined;
       setErrorMessage(
-        err?.response?.data?.detail ||
-          err?.message ||
+        data?.detail ||
+          message ||
           'Failed to update holding. Please try again.'
       );
     }

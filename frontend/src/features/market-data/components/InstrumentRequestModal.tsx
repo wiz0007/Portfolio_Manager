@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { X, Send, AlertCircle, CheckCircle2, Loader2 } from 'lucide-react';
+import { getApiErrorData } from '@/services/api/client';
 import { marketDataApi } from '../api/marketDataApi';
 import { AssetClassType } from '../types';
 
@@ -50,8 +51,9 @@ export const InstrumentRequestModal: React.FC<InstrumentRequestModalProps> = ({
         setIsSuccess(false);
         onClose();
       }, 1500);
-    } catch (err: any) {
-      const msg = err.response?.data?.detail || err.response?.data?.symbol?.[0] || 'Failed to submit instrument request.';
+    } catch (err: unknown) {
+      const data = getApiErrorData<{ detail?: unknown; symbol?: unknown[] }>(err);
+      const msg = data?.detail || data?.symbol?.[0] || 'Failed to submit instrument request.';
       setError(typeof msg === 'string' ? msg : JSON.stringify(msg));
     } finally {
       setIsLoading(false);

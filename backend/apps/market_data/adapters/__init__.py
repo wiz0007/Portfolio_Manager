@@ -1,5 +1,6 @@
 import json
 import ssl
+import urllib.parse
 import urllib.request
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
@@ -118,7 +119,8 @@ class EquityIndexAdapter(BaseHistoricalAdapter):
         else:
             range_param = '5y'
 
-        url = f"https://query1.finance.yahoo.com/v8/finance/chart/{ticker}?interval=1d&range={range_param}"
+        encoded_ticker = urllib.parse.quote(str(ticker).strip(), safe='')
+        url = f"https://query1.finance.yahoo.com/v8/finance/chart/{encoded_ticker}?interval=1d&range={range_param}"
         try:
             req = urllib.request.Request(url, headers=HEADERS)
             with urllib.request.urlopen(req, context=SSL_CTX, timeout=12) as res:
@@ -223,7 +225,8 @@ class MutualFundAdapter(BaseHistoricalAdapter):
         if not scheme_code:
             return []
 
-        url = f"https://api.mfapi.in/mf/{scheme_code}"
+        encoded_code = urllib.parse.quote(str(scheme_code).strip(), safe='')
+        url = f"https://api.mfapi.in/mf/{encoded_code}"
         try:
             req = urllib.request.Request(url, headers=HEADERS)
             with urllib.request.urlopen(req, context=SSL_CTX, timeout=12) as res:

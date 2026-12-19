@@ -193,10 +193,12 @@ SESSION_ENGINE = 'django.contrib.sessions.backends.db'
 SESSION_COOKIE_AGE = 60 * 60 * 24 * 7  # 7 days
 SESSION_COOKIE_HTTPONLY = True
 SESSION_COOKIE_SAMESITE = 'Lax'
+SESSION_COOKIE_SECURE = os.getenv('SESSION_COOKIE_SECURE', 'False').lower() in ('true', '1', 't')
 SESSION_SAVE_EVERY_REQUEST = True
 
 CSRF_COOKIE_HTTPONLY = False
 CSRF_COOKIE_SAMESITE = 'Lax'
+CSRF_COOKIE_SECURE = os.getenv('CSRF_COOKIE_SECURE', 'False').lower() in ('true', '1', 't')
 CSRF_USE_SESSIONS = False
 
 # CORS and CSRF Origins
@@ -277,12 +279,17 @@ MF_NAV_SYNC_ENABLED = os.getenv('MF_NAV_SYNC_ENABLED', 'True').lower() in ('true
 MF_NAV_SYNC_INTERVAL_HOURS = int(os.getenv('MF_NAV_SYNC_INTERVAL_HOURS', '24'))
 MF_NAV_DEFAULT_CURRENCY = os.getenv('MF_NAV_DEFAULT_CURRENCY', 'INR').upper()
 
+# Market Data Equity Sync Configuration
+EQUITY_FEED_ENABLED = os.getenv('EQUITY_FEED_ENABLED', 'True').lower() in ('true', '1', 't')
+EQUITY_PRICE_SYNC_INTERVAL_MINUTES = int(os.getenv('EQUITY_PRICE_SYNC_INTERVAL_MINUTES', '15'))
+
 # OpenAI & AI Insights Configuration (Sprint 9 & 10 Suspension)
 AI_INSIGHTS_ENABLED = os.getenv('AI_INSIGHTS_ENABLED', 'False').lower() in ('true', '1', 't')
 OPENAI_API_KEY = os.getenv('OPENAI_API_KEY', '')
 OPENAI_MODEL = os.getenv('OPENAI_MODEL', 'gpt-4o-mini')
 OPENAI_REQUEST_TIMEOUT = int(os.getenv('OPENAI_REQUEST_TIMEOUT', '30'))
 OPENAI_MAX_OUTPUT_TOKENS = int(os.getenv('OPENAI_MAX_OUTPUT_TOKENS', '1000'))
+AI_DAILY_QUOTA_PER_USER = int(os.getenv('AI_DAILY_QUOTA_PER_USER', '20'))
 
 # Controlled Demo Portfolio Dataset Seeding (Section 10 Safety Guard)
 DEMO_SEED_ENABLED = os.getenv('DEMO_SEED_ENABLED', 'False').lower() in ('true', '1', 't')
@@ -300,6 +307,11 @@ ADMIN_TRUSTED_PROXIES = [
 ADMIN_LOGIN_RATE_LIMIT_RETENTION_DAYS = int(
     os.getenv('ADMIN_LOGIN_RATE_LIMIT_RETENTION_DAYS', '7')
 )
+ADMIN_LOGIN_RATE_LIMIT_WINDOW_SECONDS = int(
+    os.getenv('ADMIN_LOGIN_RATE_LIMIT_WINDOW_SECONDS', '900')
+)
+ADMIN_LOGIN_IP_MAX_ATTEMPTS = int(os.getenv('ADMIN_LOGIN_IP_MAX_ATTEMPTS', '10'))
+ADMIN_LOGIN_EMAIL_MAX_ATTEMPTS = int(os.getenv('ADMIN_LOGIN_EMAIL_MAX_ATTEMPTS', '5'))
 
 
 

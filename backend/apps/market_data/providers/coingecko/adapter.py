@@ -233,12 +233,13 @@ class CoinGeckoMarketDataProvider(BaseMarketDataProvider):
                 mode='PRODUCTION',
             )
         except Exception as e:
+            logger.warning("CoinGecko health check failed: %s", e)
             latency = round((time.perf_counter() - t0) * 1000, 2)
             return ProviderHealth(
                 name=self.provider_name,
                 is_available=False,
                 latency_ms=latency,
                 last_checked=datetime.now(timezone.utc),
-                message=f'CoinGecko health check failed: {e!s}',
+                message='CoinGecko health check failed due to an upstream error.',
                 mode='PRODUCTION',
             )

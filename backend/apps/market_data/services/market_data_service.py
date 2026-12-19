@@ -44,12 +44,6 @@ class MarketDataService:
     """Compatibility facade over the authoritative PriceObservation resolver."""
 
     @classmethod
-    def is_fresh(cls, point) -> bool:
-        if not point or not point.timestamp:
-            return False
-        return point.timestamp <= datetime.now(timezone.utc)
-
-    @classmethod
     def get_latest_quote(cls, instrument: Instrument, force_refresh: bool = False) -> ResolvedQuote:
         # Provider responses are not silently promoted to published observations.
         resolved = PriceResolver.resolve_price(instrument)
@@ -106,13 +100,6 @@ class MarketDataService:
             provider='NONE', is_synthetic=False,
             interval='1D', timestamp=None, currency=instrument.currency,
             status=resolved.status, notes=resolved.notes,
-        )
-
-    @classmethod
-    def persist_quote(cls, instrument: Instrument, quote_data):
-        raise ValidationError(
-            'Direct MarketDataPoint quote persistence is deprecated. '
-            'Create a PriceObservation through the review and publication workflow.'
         )
 
     @classmethod

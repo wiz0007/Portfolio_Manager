@@ -1,3 +1,4 @@
+import importlib.util
 import os
 
 from django.core.exceptions import ImproperlyConfigured, ValidationError
@@ -92,8 +93,14 @@ MARKET_DATA_PROVIDER_MODE = 'PRODUCTION'
 REQUIRE_VERIFIED_EMAIL_FOR_API = True
 
 # Production email and browser-origin configuration must be real, not development defaults.
-if EMAIL_BACKEND == 'django.core.mail.backends.console.EmailBackend':
-    raise ImproperlyConfigured('A real production EMAIL_BACKEND is required; console email is development-only.')
+_DISALLOWED_EMAIL_BACKENDS = {
+    'django.core.mail.backends.console.EmailBackend',
+    'django.core.mail.backends.locmem.EmailBackend',
+    'django.core.mail.backends.filebased.EmailBackend',
+    'django.core.mail.backends.dummy.EmailBackend',
+}
+if EMAIL_BACKEND in _DISALLOWED_EMAIL_BACKENDS:
+    raise ImproperlyConfigured('A real production EMAIL_BACKEND (e.g. SMTP) is required in production.')
 if not DEFAULT_FROM_EMAIL or DEFAULT_FROM_EMAIL.endswith('.local'):
     raise ImproperlyConfigured('Set a valid production DEFAULT_FROM_EMAIL address.')
 if not FRONTEND_BASE_URL.startswith('https://'):
@@ -102,6 +109,14 @@ if not CORS_ALLOWED_ORIGINS or not CSRF_TRUSTED_ORIGINS:
     raise ImproperlyConfigured('Production CORS_ALLOWED_ORIGINS and CSRF_TRUSTED_ORIGINS must be configured.')
 if any('localhost' in origin or '127.0.0.1' in origin for origin in CORS_ALLOWED_ORIGINS + CSRF_TRUSTED_ORIGINS):
     raise ImproperlyConfigured('Production CORS/CSRF origins must not contain localhost entries.')
+if any(not origin.startswith('https://') for origin in CORS_ALLOWED_ORIGINS + CSRF_TRUSTED_ORIGINS):
+    raise ImproperlyConfigured('Production CORS_ALLOWED_ORIGINS and CSRF_TRUSTED_ORIGINS must use HTTPS.')
+CORS_ALLOW_ALL_ORIGINS = False
+
+if importlib.util.find_spec('whitenoise') is not None:
+    MIDDLEWARE = list(MIDDLEWARE)
+    _sec_idx = MIDDLEWARE.index('django.middleware.security.SecurityMiddleware') + 1 if 'django.middleware.security.SecurityMiddleware' in MIDDLEWARE else 0
+    MIDDLEWARE.insert(_sec_idx, 'whitenoise.middleware.WhiteNoiseMiddleware')
 
 _raw_admin_emails = (ADMIN_ALLOWED_EMAILS or '').strip() if isinstance(ADMIN_ALLOWED_EMAILS, str) else ''
 _admin_entries = [entry.strip() for entry in _raw_admin_emails.split(',') if entry.strip()]

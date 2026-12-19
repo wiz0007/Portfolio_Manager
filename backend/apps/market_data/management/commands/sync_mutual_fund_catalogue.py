@@ -42,7 +42,13 @@ class Command(BaseCommand):
 
         self.stdout.write(self.style.NOTICE("Synchronizing Indian mutual fund catalogue..."))
         try:
-            result = MutualFundMarketDataService.sync_catalogue(from_provider=from_provider)
+            schemes = MutualFundMarketDataService.fetch_provider_catalogue() if from_provider else None
+            if limit and schemes is not None:
+                schemes = schemes[:limit]
+            elif limit:
+                from apps.market_data.providers.mfapi.constants import CURATED_SCHEMES
+                schemes = CURATED_SCHEMES[:limit]
+            result = MutualFundMarketDataService.sync_catalogue(schemes=schemes)
             self.stdout.write(self.style.SUCCESS(
                 f"Mutual fund catalogue synchronized: {result.get('total_synced', 0)} schemes "
                 f"({result.get('created', 0)} created, {result.get('updated', 0)} updated)."

@@ -83,7 +83,9 @@ class ValuationOrchestrator:
 
         market_data_provenance = {}
         if locked_inv.instrument_id:
-            expected_price_type = 'NAV' if locked_inv.category == 'MUTUAL_FUND' or locked_inv.asset_type == 'MUTUAL_FUND' else None
+            cat_l = (locked_inv.category or '').lower()
+            type_l = (locked_inv.asset_type or '').lower()
+            expected_price_type = 'NAV' if cat_l in ('mutual_funds', 'mutual_fund') or 'mutual_fund' in type_l else None
             try:
                 resolved_market_data = PriceResolver.resolve_price(
                     locked_inv.instrument, as_of=as_of, price_type=expected_price_type

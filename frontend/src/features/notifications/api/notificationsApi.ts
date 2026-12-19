@@ -49,7 +49,7 @@ export const useMarkAllNotificationsRead = () => {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async () => {
-      return apiClient.post('/notifications/mark-all-read/', {});
+      return apiClient.post('/notifications/read-all/', {});
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: notificationKeys.all });

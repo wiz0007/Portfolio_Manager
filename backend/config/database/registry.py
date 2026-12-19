@@ -21,7 +21,7 @@ Market Data Storage Database ('market_data'):
 - (Deprecated) MarketDataPoint
 """
 
-from typing import Dict, Set
+from typing import Dict
 
 from django.core.exceptions import ImproperlyConfigured
 
@@ -109,23 +109,3 @@ def get_model_owner(app_label: str, model_name: str) -> str:
         )
     # Non-market-data application models remain primary-owned by default.
     return PRIMARY_DATABASE
-
-
-def get_market_data_models() -> Set[str]:
-    """Returns all model names owned by the market_data database."""
-    return {
-        model_name
-        for app, models in MODEL_OWNERSHIP.items()
-        for model_name, db in models.items()
-        if db == MARKET_DATA_DATABASE
-    }
-
-
-def get_primary_models() -> Set[str]:
-    """Returns all model names owned by the primary default database."""
-    return {
-        model_name
-        for app, models in MODEL_OWNERSHIP.items()
-        for model_name, db in models.items()
-        if db == PRIMARY_DATABASE
-    }

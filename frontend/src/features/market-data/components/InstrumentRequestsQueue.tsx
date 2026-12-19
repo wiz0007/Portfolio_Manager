@@ -7,6 +7,7 @@ import {
   RefreshCw, 
   FileQuestion
 } from 'lucide-react';
+import { getApiErrorData } from '@/services/api/client';
 import { marketDataApi } from '../api/marketDataApi';
 import { InstrumentRequest } from '../types';
 
@@ -35,8 +36,8 @@ export const InstrumentRequestsQueue: React.FC = () => {
       const res: any = await marketDataApi.getInstrumentRequests(filter || statusFilter);
       const list = Array.isArray(res) ? res : res.results || [];
       setRequests(list);
-    } catch (err: any) {
-      setError(err.response?.data?.detail || 'Failed to load instrument requests.');
+    } catch (err: unknown) {
+      setError(getApiErrorData<{ detail?: string }>(err)?.detail || 'Failed to load instrument requests.');
     } finally {
       setIsLoading(false);
     }
@@ -73,8 +74,8 @@ export const InstrumentRequestsQueue: React.FC = () => {
       });
       setApprovingReq(null);
       loadRequests();
-    } catch (err: any) {
-      setError(err.response?.data?.detail || 'Failed to approve instrument request.');
+    } catch (err: unknown) {
+      setError(getApiErrorData<{ detail?: string }>(err)?.detail || 'Failed to approve instrument request.');
     } finally {
       setIsSubmitting(false);
     }
@@ -91,8 +92,8 @@ export const InstrumentRequestsQueue: React.FC = () => {
       setRejectingReq(null);
       setRejectionReason('');
       loadRequests();
-    } catch (err: any) {
-      setError(err.response?.data?.detail || 'Failed to reject instrument request.');
+    } catch (err: unknown) {
+      setError(getApiErrorData<{ detail?: string }>(err)?.detail || 'Failed to reject instrument request.');
     } finally {
       setIsSubmitting(false);
     }

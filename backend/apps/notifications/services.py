@@ -78,8 +78,8 @@ class AlertEvaluationService:
                     )
                     created_notifications.append(notif)
                     logger.info(
-                        "Created watchlist price alert notification for user %s: %s @ %s",
-                        item.user.email, instrument.symbol, current_price,
+                        "Created watchlist price alert notification for user_id=%s: %s @ %s",
+                        item.user_id, instrument.symbol, current_price,
                     )
 
         return created_notifications

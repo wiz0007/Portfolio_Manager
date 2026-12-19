@@ -164,7 +164,8 @@ class CoinGeckoClient:
         }
         if interval:
             params['interval'] = interval
-        req = self._build_request(f'coins/{coin_id}/market_chart', params=params)
+        encoded_coin_id = urllib.parse.quote(str(coin_id).strip(), safe='')
+        req = self._build_request(f'coins/{encoded_coin_id}/market_chart', params=params)
         data = self._execute(req)
         if not isinstance(data, dict):
             raise CoinGeckoAPIError(f"Expected dict response for market_chart of {coin_id}")

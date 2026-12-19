@@ -42,7 +42,13 @@ class Command(BaseCommand):
 
         self.stdout.write(self.style.NOTICE("Synchronizing cryptocurrency catalogue..."))
         try:
-            result = CryptoMarketDataService.sync_catalogue(from_provider=from_provider)
+            coins = CryptoMarketDataService.fetch_provider_catalogue() if from_provider else None
+            if limit and coins is not None:
+                coins = coins[:limit]
+            elif limit:
+                from apps.market_data.providers.coingecko.constants import SUPPORTED_COINS
+                coins = SUPPORTED_COINS[:limit]
+            result = CryptoMarketDataService.sync_catalogue(coins=coins)
             self.stdout.write(self.style.SUCCESS(
                 f"Crypto catalogue synchronized: {result.get('total_synced', 0)} instruments "
                 f"({result.get('created', 0)} created, {result.get('updated', 0)} updated)."
