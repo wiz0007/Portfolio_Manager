@@ -138,3 +138,30 @@ def test_production_settings_rejects_non_real_email_and_non_https_origins(overri
         reload_settings_modules()
         with pytest.raises(ImproperlyConfigured):
             importlib.import_module("config.settings.production")
+
+
+def test_production_settings_supports_samesite_none_for_cross_origin_staging():
+    """Verify cross-origin frontends (e.g. Vercel -> backend host) can opt into SameSite=None with Secure=True."""
+    env = {
+        "DATABASE_URL": "postgresql://user:pass@localhost:5432/testdb",
+        "NEON_STORAGE_DATABASE_URL": "postgresql://user:pass@remotehost:5432/storagedb",
+        "SECRET_KEY": "a-very-secure-production-secret-key-that-is-not-insecure",
+        "ALLOWED_HOSTS": "api.portfolio.example.com",
+        "EMAIL_BACKEND": "django.core.mail.backends.smtp.EmailBackend",
+        "DEFAULT_FROM_EMAIL": "notifications@portfolio.example.com",
+        "FRONTEND_BASE_URL": "https://portfolio.example.com/",
+        "CORS_ALLOWED_ORIGINS": "https://portfolio.example.com/",
+        "CSRF_TRUSTED_ORIGINS": "https://portfolio.example.com/",
+        "ADMIN_ALLOWED_EMAILS": "admin@portfolio.example.com",
+        "SESSION_COOKIE_SAMESITE": "none",
+        "CSRF_COOKIE_SAMESITE": "none",
+    }
+    with mock.patch.dict(os.environ, env, clear=False):
+        reload_settings_modules()
+        mod = importlib.import_module("config.settings.production")
+        assert mod.SESSION_COOKIE_SAMESITE == "None"
+        assert mod.CSRF_COOKIE_SAMESITE == "None"
+        assert mod.SESSION_COOKIE_SECURE is True
+        assert mod.CORS_ALLOWED_ORIGINS == ["https://portfolio.example.com"]
+        assert mod.CSRF_TRUSTED_ORIGINS == ["https://portfolio.example.com"]
+        assert mod.FRONTEND_BASE_URL == "https://portfolio.example.com"

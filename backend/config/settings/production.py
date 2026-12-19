@@ -140,5 +140,9 @@ SECURE_HSTS_PRELOAD = True
 SECURE_CONTENT_TYPE_NOSNIFF = True
 SECURE_REFERRER_POLICY = 'same-origin'
 SESSION_COOKIE_HTTPONLY = True
-SESSION_COOKIE_SAMESITE = 'Lax'
-CSRF_COOKIE_SAMESITE = 'Lax'
+_raw_sess_samesite = os.getenv('SESSION_COOKIE_SAMESITE', 'Lax').strip()
+_raw_csrf_samesite = os.getenv('CSRF_COOKIE_SAMESITE', 'Lax').strip()
+SESSION_COOKIE_SAMESITE = _raw_sess_samesite.capitalize() if _raw_sess_samesite.lower() in ('lax', 'strict', 'none') else _raw_sess_samesite
+CSRF_COOKIE_SAMESITE = _raw_csrf_samesite.capitalize() if _raw_csrf_samesite.lower() in ('lax', 'strict', 'none') else _raw_csrf_samesite
+if SESSION_COOKIE_SAMESITE not in ('Lax', 'Strict', 'None') or CSRF_COOKIE_SAMESITE not in ('Lax', 'Strict', 'None'):
+    raise ImproperlyConfigured('SESSION_COOKIE_SAMESITE and CSRF_COOKIE_SAMESITE must be Lax, Strict, or None.')
