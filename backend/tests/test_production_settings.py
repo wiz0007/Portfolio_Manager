@@ -165,3 +165,51 @@ def test_production_settings_supports_samesite_none_for_cross_origin_staging():
         assert mod.CORS_ALLOWED_ORIGINS == ["https://portfolio.example.com"]
         assert mod.CSRF_TRUSTED_ORIGINS == ["https://portfolio.example.com"]
         assert mod.FRONTEND_BASE_URL == "https://portfolio.example.com"
+
+
+@pytest.mark.parametrize(
+    "quoted_db_url",
+    [
+        '"postgresql://user:pass@localhost:5432/testdb"',
+        "'postgresql://user:pass@localhost:5432/testdb'",
+        "psql 'postgresql://user:pass@localhost:5432/testdb'",
+    ],
+)
+def test_production_settings_normalizes_quoted_or_psql_database_urls(quoted_db_url):
+    """Ensure accidental quotes or 'psql' CLI prefixes around DB URLs do not fail with UnknownSchemeError."""
+    env = {
+        "DATABASE_URL": quoted_db_url,
+        "NEON_STORAGE_DATABASE_URL": '"postgresql://user:pass@remotehost:5432/storagedb"',
+        "SECRET_KEY": "a-very-secure-production-secret-key-that-is-not-insecure",
+        "RENDER_EXTERNAL_HOSTNAME": "portfolio-manager.onrender.com",
+        "EMAIL_BACKEND": "django.core.mail.backends.smtp.EmailBackend",
+        "DEFAULT_FROM_EMAIL": "notifications@portfolio.example.com",
+        "FRONTEND_BASE_URL": "https://portfolio.example.com",
+        "CORS_ALLOWED_ORIGINS": "https://portfolio.example.com",
+        "CSRF_TRUSTED_ORIGINS": "https://portfolio.example.com",
+        "ADMIN_ALLOWED_EMAILS": "admin@portfolio.example.com",
+    }
+    clean_env = {k: v for k, v in os.environ.items() if k != "ALLOWED_HOSTS"}
+    clean_env.update(env)
+    with mock.patch.dict(os.environ, clean_env, clear=True):
+        reload_settings_modules()
+        mod = importlib.import_module("config.settings.production")
+        assert mod.DATABASES["default"]["NAME"] == "testdb"
+        assert mod.DATABASES["market_data"]["NAME"] == "storagedb"
+        assert mod.ALLOWED_HOSTS == ["portfolio-manager.onrender.com"]
+
+
+@pytest.mark.parametrize(
+    "placeholder_url",
+    [
+        "<your primary Neon PostgreSQL URL>",
+        "://missing-scheme",
+    ],
+)
+def test_production_settings_rejects_placeholder_or_schemeless_db_url_clearly(placeholder_url):
+    """Ensure unreplaced placeholders fail with ImproperlyConfigured rather than dj_database_url UnknownSchemeError."""
+    with mock.patch.dict(os.environ, {"DATABASE_URL": placeholder_url}, clear=False):
+        reload_settings_modules()
+        with pytest.raises(ImproperlyConfigured) as exc_info:
+            importlib.import_module("config.settings.production")
+        assert "Invalid database URL configuration" in str(exc_info.value)

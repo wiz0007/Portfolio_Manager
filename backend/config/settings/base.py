@@ -3,6 +3,7 @@ from pathlib import Path
 from urllib.parse import unquote
 
 import dj_database_url
+from django.core.exceptions import ImproperlyConfigured
 from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
@@ -96,11 +97,35 @@ except ImportError:
     except ImportError:
         DATABASE_ENGINE = 'django_pg8000'
 
-def _parse_database_url(url: str):
+def _clean_database_url(url: str | None) -> str:
     if not url:
+        return ''
+    cleaned = url.strip()
+    if len(cleaned) >= 2 and cleaned[0] == cleaned[-1] and cleaned[0] in ('"', "'"):
+        cleaned = cleaned[1:-1].strip()
+    if cleaned.lower().startswith('psql '):
+        cleaned = cleaned[5:].strip()
+        if len(cleaned) >= 2 and cleaned[0] == cleaned[-1] and cleaned[0] in ('"', "'"):
+            cleaned = cleaned[1:-1].strip()
+    return cleaned
+
+
+def _parse_database_url(url: str):
+    cleaned = _clean_database_url(url)
+    if not cleaned:
         return None
-    ssl_require = 'neon.tech' in url or 'sslmode=require' in url
-    parsed = dj_database_url.parse(url, conn_max_age=0, ssl_require=ssl_require)
+    if cleaned.startswith('<') or '://' not in cleaned or cleaned.startswith('://'):
+        raise ImproperlyConfigured(
+            "Invalid database URL configuration: expected a valid database scheme "
+            "(such as 'postgresql://'), not an unreplaced placeholder or malformed prefix."
+        )
+    ssl_require = 'neon.tech' in cleaned or 'sslmode=require' in cleaned
+    try:
+        parsed = dj_database_url.parse(cleaned, conn_max_age=0, ssl_require=ssl_require)
+    except Exception as exc:
+        raise ImproperlyConfigured(
+            "Invalid database URL scheme or format; expected a valid 'postgresql://' connection string."
+        ) from exc
     if parsed.get('PASSWORD'):
         parsed['PASSWORD'] = unquote(parsed['PASSWORD'])
     parsed['ENGINE'] = DATABASE_ENGINE

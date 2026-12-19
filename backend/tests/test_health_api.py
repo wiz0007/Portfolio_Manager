@@ -11,7 +11,7 @@ def api_client():
     return APIClient()
 
 
-@pytest.mark.django_db
+@pytest.mark.django_db(databases='__all__')
 def test_health_check_healthy(api_client):
     """Test health check returns 200 OK and connected status when database is reachable."""
     response = api_client.get('/api/v1/health/')

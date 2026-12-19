@@ -5,17 +5,20 @@ from django.core.exceptions import ImproperlyConfigured, ValidationError
 from django.core.validators import validate_email
 
 from .base import *
-from .base import _parse_database_url
+from .base import _clean_database_url, _parse_database_url
 
 DEBUG = False
 
 ALLOWED_HOSTS = [h.strip() for h in os.getenv('ALLOWED_HOSTS', '').split(',') if h.strip()]
+_render_host = os.getenv('RENDER_EXTERNAL_HOSTNAME', '').strip()
+if not ALLOWED_HOSTS and _render_host:
+    ALLOWED_HOSTS = [_render_host]
 
 SESSION_COOKIE_SECURE = True
 CSRF_COOKIE_SECURE = True
 
 # Production Database Configuration - Fail Fast
-database_url = os.getenv('DATABASE_URL', '').strip()
+database_url = _clean_database_url(os.getenv('DATABASE_URL', ''))
 if not database_url:
     raise ImproperlyConfigured(
         "DATABASE_URL environment variable is required in production. "
@@ -43,11 +46,11 @@ if not ALLOWED_HOSTS or any(host in ('localhost', '127.0.0.1', 'testserver') for
 
 # Secondary Market Data Storage Database URL. Production must have two
 # independently configured PostgreSQL databases; never silently alias them.
-storage_database_url = (
-    os.getenv('NEON_STORAGE_DATABASE_URL', '').strip()
-    or os.getenv('MARKET_DATA_STORAGE_DATABASE_URL', '').strip()
-    or os.getenv('NEON_STORAGE_URL', '').strip()
-    or os.getenv('MARKET_DATA_DATABASE_URL', '').strip()
+storage_database_url = _clean_database_url(
+    os.getenv('NEON_STORAGE_DATABASE_URL', '')
+    or os.getenv('MARKET_DATA_STORAGE_DATABASE_URL', '')
+    or os.getenv('NEON_STORAGE_URL', '')
+    or os.getenv('MARKET_DATA_DATABASE_URL', '')
 )
 if not storage_database_url:
     raise ImproperlyConfigured(
