@@ -109,7 +109,7 @@ class MFAPIClient:
         code = str(scheme_code).strip()
         if not code:
             raise ValueError("scheme_code must not be empty")
-        req = self._build_request(f'mf/{code}')
+        req = self._build_request(f'mf/{urllib.parse.quote(code, safe="")}')
         res = self._execute(req)
         if not isinstance(res, dict) or 'data' not in res:
             raise MFAPIError(f"Unexpected response structure for scheme {code}")

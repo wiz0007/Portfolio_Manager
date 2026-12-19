@@ -77,8 +77,8 @@ class EmailVerificationService:
             return False, "invalid", None
 
         if getattr(user, "is_demo", False):
-            # Safe generic response; never send email to demo accounts
-            return True, "sent"
+            # Demo accounts cannot be verified through public flows; keep 3-tuple return contract.
+            return False, "invalid", None
 
         if user.email_verified_at is not None:
             return True, "already_verified", user
@@ -94,7 +94,7 @@ class EmailVerificationService:
         Demo accounts are strictly suppressed from receiving outbound emails.
         """
         if getattr(user, "is_demo", False):
-            logger.info("Suppressed verification email for demo account %s", user.email)
+            logger.info("Suppressed verification email for demo account user_id=%s", user.id)
             return False
 
         token = cls.generate_token(user)
@@ -122,7 +122,7 @@ class EmailVerificationService:
             )
             return True
         except Exception:
-            logger.exception("Failed to send verification email to %s", user.email)
+            logger.exception("Failed to send verification email for user_id=%s", user.id)
             return False
 
     @classmethod

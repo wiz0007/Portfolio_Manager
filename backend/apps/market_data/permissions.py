@@ -48,8 +48,8 @@ class IsStaffOrReadOnly(permissions.BasePermission):
 
 class IsRequestOwnerOrStaff(permissions.BasePermission):
     """
-    Allows creators of an InstrumentRequest to view their own request.
-    Only staff can view all or execute state mutations (match, approve, reject).
+    Allows creators of an InstrumentRequest to view their own request or modify it while still PENDING.
+    Only staff can view all or execute state mutations (match, approve, reject) or alter decided requests.
     """
 
     def has_object_permission(self, request, view, obj):
@@ -57,4 +57,8 @@ class IsRequestOwnerOrStaff(permissions.BasePermission):
             return False
         if request.user.is_staff or request.user.is_superuser:
             return True
-        return obj.user_id == request.user.id
+        if obj.user_id != request.user.id:
+            return False
+        if request.method in permissions.SAFE_METHODS:
+            return True
+        return obj.status == 'PENDING'

@@ -79,27 +79,17 @@ class AIExplainView(APIView):
         user = request.user
         max_daily_quota = getattr(settings, 'AI_DAILY_QUOTA_PER_USER', DEFAULT_DAILY_AI_QUOTA)
 
-        # 1. Enforce atomic daily user quota
-        daily_cache_key = f"ai_quota:{user.id}:{date.today().isoformat()}"
-        current_daily_usage = cache.get(daily_cache_key, 0)
-        if current_daily_usage >= max_daily_quota:
-            return Response(
-                {
-                    'error': {
-                        'code': 'AI_QUOTA_EXCEEDED',
-                        'message': (
-                            f"Daily AI explanation quota of {max_daily_quota} requests reached for your account. "
-                            "Quota resets at 00:00 UTC."
-                        ),
-                    }
-                },
-                status=status.HTTP_429_TOO_MANY_REQUESTS,
-            )
-
-        # 2. Check Idempotency / Transparent Request Deduplication
+        # 1. Check Idempotency / Transparent Request Deduplication before reserving quota
         idempotency_hdr = request.headers.get('Idempotency-Key')
         if idempotency_hdr:
-            idemp_key = f"ai_idemp:{user.id}:{idempotency_hdr}"
+            clean_hdr = idempotency_hdr.strip()
+            if len(clean_hdr) > 256:
+                return Response(
+                    {'error': {'code': 'INVALID_IDEMPOTENCY_KEY', 'message': 'Idempotency-Key exceeds maximum length.'}},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            hdr_hash = hashlib.sha256(clean_hdr.encode('utf-8')).hexdigest()
+            idemp_key = f"ai_idemp:{user.id}:hdr:{hdr_hash}"
         else:
             # Deterministic hash of request parameters to guard against rapid double-clicks
             sig = (
@@ -115,10 +105,9 @@ class AIExplainView(APIView):
             resp['X-Idempotent-Replay'] = 'true'
             return resp
 
-        # 3. Verify portfolio ownership
+        # 2. Verify portfolio & investment ownership before consuming daily quota
         portfolio = get_object_or_404(Portfolio, id=data['portfolio_id'], user=user)
 
-        # 4. Verify investment ownership if specified
         investment = None
         if data.get('investment_id'):
             investment = get_object_or_404(
@@ -127,6 +116,28 @@ class AIExplainView(APIView):
                 portfolio=portfolio,
                 user=user,
                 is_visible=True,
+            )
+
+        # 3. Atomically reserve one slot from the user's daily quota
+        daily_cache_key = f"ai_quota:{user.id}:{date.today().isoformat()}"
+        cache.add(daily_cache_key, 0, timeout=86400)
+        new_daily_usage = cache.incr(daily_cache_key)
+        if new_daily_usage > max_daily_quota:
+            try:
+                cache.decr(daily_cache_key)
+            except ValueError:
+                pass
+            return Response(
+                {
+                    'error': {
+                        'code': 'AI_QUOTA_EXCEEDED',
+                        'message': (
+                            f"Daily AI explanation quota of {max_daily_quota} requests reached for your account. "
+                            "Quota resets at 00:00 UTC."
+                        ),
+                    }
+                },
+                status=status.HTTP_429_TOO_MANY_REQUESTS,
             )
 
         ai_service = AIInsightService()
@@ -141,15 +152,14 @@ class AIExplainView(APIView):
                 as_of_date=data.get('as_of_date'),
             )
 
-            # 5. Atomically track daily usage count if configured
-            if usage_info.get('is_configured', True):
+            if not usage_info.get('is_configured', True):
                 try:
-                    cache.incr(daily_cache_key)
+                    cache.decr(daily_cache_key)
                 except ValueError:
-                    cache.set(daily_cache_key, 1, timeout=86400)
-                remaining_quota = max(0, max_daily_quota - (current_daily_usage + 1))
+                    pass
+                remaining_quota = max(0, max_daily_quota - (new_daily_usage - 1))
             else:
-                remaining_quota = max_daily_quota
+                remaining_quota = max(0, max_daily_quota - new_daily_usage)
 
             usage_info['daily_quota_remaining'] = remaining_quota
 
@@ -164,6 +174,10 @@ class AIExplainView(APIView):
             return Response(response_data, status=status.HTTP_200_OK)
 
         except AIRateLimitError as e:
+            try:
+                cache.decr(daily_cache_key)
+            except ValueError:
+                pass
             return Response(
                 {
                     'error': {
@@ -174,6 +188,10 @@ class AIExplainView(APIView):
                 status=status.HTTP_429_TOO_MANY_REQUESTS,
             )
         except AITimeoutError as e:
+            try:
+                cache.decr(daily_cache_key)
+            except ValueError:
+                pass
             return Response(
                 {
                     'error': {
@@ -194,6 +212,10 @@ class AIExplainView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
         except AIIncompleteResponseError as e:
+            try:
+                cache.decr(daily_cache_key)
+            except ValueError:
+                pass
             return Response(
                 {
                     'error': {
@@ -205,6 +227,10 @@ class AIExplainView(APIView):
             )
         except AIAuthenticationError as e:
             logger.error("AI authentication failure: %s", str(e))
+            try:
+                cache.decr(daily_cache_key)
+            except ValueError:
+                pass
             return Response(
                 {
                     'error': {
@@ -215,17 +241,26 @@ class AIExplainView(APIView):
                 status=status.HTTP_502_BAD_GATEWAY,
             )
         except AIInvalidRequestError as e:
+            logger.warning("AI invalid request error: %s", str(e))
+            try:
+                cache.decr(daily_cache_key)
+            except ValueError:
+                pass
             return Response(
                 {
                     'error': {
                         'code': e.code,
-                        'message': str(e),
+                        'message': 'Invalid request parameters for AI explanation.',
                     }
                 },
                 status=status.HTTP_400_BAD_REQUEST,
             )
         except AIProviderException as e:
             logger.error("AI provider unexpected error: %s", str(e))
+            try:
+                cache.decr(daily_cache_key)
+            except ValueError:
+                pass
             return Response(
                 {
                     'error': {

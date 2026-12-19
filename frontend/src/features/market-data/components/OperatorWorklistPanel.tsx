@@ -11,6 +11,7 @@ import {
   Clock, 
   Loader2 
 } from 'lucide-react';
+import { getApiErrorData, getApiErrorStatus, getApiUrl } from '@/services/api/client';
 import { marketDataApi } from '../api/marketDataApi';
 import { MarketDataWorklist, MarketDataWorklistItem, Instrument } from '../types';
 import { ManualPriceEntryModal } from './ManualPriceEntryModal';
@@ -32,8 +33,8 @@ export const OperatorWorklistPanel: React.FC = () => {
       let res: any;
       try {
         res = await marketDataApi.getDailyWorklist(dateStr);
-      } catch (err: any) {
-        if (err.response?.status === 404) {
+      } catch (err: unknown) {
+        if (getApiErrorStatus(err) === 404) {
           // If not generated yet, generate automatically
           res = await marketDataApi.generateDailyWorklist(dateStr);
         } else {
@@ -41,8 +42,8 @@ export const OperatorWorklistPanel: React.FC = () => {
         }
       }
       setWorklist(res);
-    } catch (err: any) {
-      setError(err.response?.data?.detail || 'Failed to load daily market data worklist.');
+    } catch (err: unknown) {
+      setError(getApiErrorData<{ detail?: string }>(err)?.detail || 'Failed to load daily market data worklist.');
     } finally {
       setIsLoading(false);
     }
@@ -53,7 +54,7 @@ export const OperatorWorklistPanel: React.FC = () => {
   }, [selectedDate]);
 
   const handleDownload = (format: 'md' | 'csv') => {
-    const url = `/api/v1/market-data/worklists/${selectedDate}/export-${format}/`;
+    const url = getApiUrl(`/market-data/worklists/${selectedDate}/export-${format}/`);
     window.open(url, '_blank');
   };
 

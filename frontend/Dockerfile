@@ -1,4 +1,3 @@
-# Multi-stage production build for Frontend (Sprint 10 Hardening)
 FROM node:20-alpine AS builder
 
 WORKDIR /app

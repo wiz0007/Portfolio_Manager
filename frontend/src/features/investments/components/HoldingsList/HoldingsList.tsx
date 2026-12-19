@@ -15,6 +15,7 @@ import { usePortfolioPerformance } from '@/features/analytics/api/analyticsApi';
 import { InvestmentDetailModal } from '../InvestmentDetailModal/InvestmentDetailModal';
 import { InvestmentEditModal } from '../InvestmentEditModal/InvestmentEditModal';
 import { Button } from '@/shared/ui/Button';
+import { getApiErrorData } from '@/services/api/client';
 import sectionStyles from '@/features/dashboard/components/DashboardSection.module.css';
 
 export interface HoldingsListProps {
@@ -105,10 +106,7 @@ export const HoldingsList: React.FC<HoldingsListProps> = ({
       await deleteMutation.mutateAsync(deleteTarget.id);
       setDeleteTarget(null);
     } catch (err: unknown) {
-      const resp =
-        typeof err === 'object' && err !== null && 'response' in err
-          ? (err as { response?: { data?: { can_archive?: boolean; error?: string; detail?: string } } }).response?.data
-          : undefined;
+      const resp = getApiErrorData<{ can_archive?: boolean; error?: string; detail?: string }>(err);
       if (resp?.can_archive || resp?.error === 'PROTECTED_FINANCIAL_HISTORY') {
         setDeleteError(resp.detail || 'Cannot delete holding with transaction history. You can archive it instead.');
       } else {
@@ -123,8 +121,7 @@ export const HoldingsList: React.FC<HoldingsListProps> = ({
       setDeleteError(null);
       await archiveMutation.mutateAsync(deleteTarget.id);
       setDeleteTarget(null);
-    } catch (err) {
-      console.error('Failed to archive investment holding:', err);
+    } catch {
       setDeleteError('Failed to archive investment holding.');
     }
   };

@@ -1,9 +1,15 @@
-from datetime import date
+from datetime import datetime
 from decimal import Decimal
+from zoneinfo import ZoneInfo
 
 from rest_framework import serializers
 
+from apps.assets.models.investment import ValuationMethod
 from apps.assets.models.valuations import InvestmentValuation
+
+
+def _market_today():
+    return datetime.now(ZoneInfo('Asia/Kolkata')).date()
 
 
 class ManualValuationCreateSerializer(serializers.Serializer):
@@ -11,12 +17,12 @@ class ManualValuationCreateSerializer(serializers.Serializer):
     Validates user input for recording a manual valuation snapshot.
     """
     amount = serializers.DecimalField(max_digits=18, decimal_places=4, min_value=Decimal('0.0001'))
-    valuation_date = serializers.DateField(default=date.today)
-    valuation_method = serializers.CharField(max_length=50, default='MANUAL')
+    valuation_date = serializers.DateField(default=_market_today)
+    valuation_method = serializers.ChoiceField(choices=ValuationMethod.choices, default=ValuationMethod.MANUAL)
     notes = serializers.CharField(max_length=500, required=False, allow_blank=True, default='')
 
     def validate_valuation_date(self, value):
-        if value > date.today():
+        if value > _market_today():
             raise serializers.ValidationError("Valuation date cannot be in the future.")
         return value
 
@@ -88,7 +94,8 @@ class ProjectionRequestSerializer(serializers.Serializer):
         max_digits=6, decimal_places=2, required=False, allow_null=True, min_value=Decimal('0.00'), max_value=Decimal('500.00')
     )
     scenarios = serializers.ListField(
-        child=serializers.CharField(),
+        child=serializers.CharField(max_length=64),
+        max_length=10,
         required=False,
         allow_empty=True,
     )

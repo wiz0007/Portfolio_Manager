@@ -41,6 +41,9 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         once = options.get('once', False)
         poll_interval = options.get('interval', 60)
+        if poll_interval is None or poll_interval < 1:
+            self.stderr.write(self.style.ERROR("--interval must be at least 1 second."))
+            sys.exit(1)
         specific_job = options.get('job')
         dry_run = options.get('dry_run', False)
 

@@ -1,3 +1,4 @@
+import uuid
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -83,7 +84,13 @@ class InstrumentViewSet(viewsets.ReadOnlyModelViewSet):
         asset_class = request.query_params.get('asset_class')
         exchange = request.query_params.get('exchange')
         product_type = request.query_params.get('product_type')
-        limit = min(int(request.query_params.get('limit', 20)), 100)
+        try:
+            limit = int(request.query_params.get('limit', 20))
+        except (TypeError, ValueError):
+            return Response({'detail': 'limit must be a positive integer.'}, status=status.HTTP_400_BAD_REQUEST)
+        if limit < 1:
+            return Response({'detail': 'limit must be at least 1.'}, status=status.HTTP_400_BAD_REQUEST)
+        limit = min(limit, 100)
 
         if not query and not asset_class and not exchange and not product_type:
             return Response([])
@@ -105,7 +112,13 @@ class InstrumentViewSet(viewsets.ReadOnlyModelViewSet):
         query = request.query_params.get('q', request.query_params.get('search', '')).strip()
         plan_type = request.query_params.get('plan_type')
         option_type = request.query_params.get('option_type')
-        limit = min(int(request.query_params.get('limit', 50)), 100)
+        try:
+            limit = int(request.query_params.get('limit', 50))
+        except (TypeError, ValueError):
+            return Response({'detail': 'limit must be a positive integer.'}, status=status.HTTP_400_BAD_REQUEST)
+        if limit < 1:
+            return Response({'detail': 'limit must be at least 1.'}, status=status.HTTP_400_BAD_REQUEST)
+        limit = min(limit, 100)
 
         qs = Instrument.objects.filter(
             asset_class='MUTUAL_FUND',
@@ -301,10 +314,11 @@ class MarketDataQuoteView(APIView):
         if pk:
             try:
                 instrument = Instrument.objects.get(pk=pk)
-            except (Instrument.DoesNotExist, ValueError):
+            except (Instrument.DoesNotExist, ValueError, ValidationError):
                 return Response({'detail': 'Instrument not found.'}, status=status.HTTP_404_NOT_FOUND)
 
-            force_refresh = request.query_params.get('refresh', '').lower() in ['true', '1']
+            wants_refresh = request.query_params.get('refresh', '').lower() in ['true', '1']
+            force_refresh = wants_refresh and IsMarketDataOperator().has_permission(request, self)
             quote = MarketDataService.get_latest_quote(instrument, force_refresh=force_refresh)
             return Response(QuoteSerializer(quote).data)
 
@@ -316,10 +330,20 @@ class MarketDataQuoteView(APIView):
 
         qs = Instrument.objects.filter(is_active=True)
         if ids_str:
-            ids = [i.strip() for i in ids_str.split(',') if i.strip()]
-            instruments = list(qs.filter(id__in=ids))
+            raw_ids = [i.strip() for i in ids_str.split(',') if i.strip()]
+            if len(raw_ids) > 100:
+                return Response({'detail': 'Cannot query more than 100 instruments at once.'}, status=status.HTTP_400_BAD_REQUEST)
+            valid_ids = []
+            for raw_id in raw_ids:
+                try:
+                    valid_ids.append(str(uuid.UUID(raw_id)))
+                except (ValueError, TypeError):
+                    return Response({'detail': 'Invalid instrument UUID in ids parameter.'}, status=status.HTTP_400_BAD_REQUEST)
+            instruments = list(qs.filter(id__in=valid_ids))
         else:
             symbols = [s.strip().upper() for s in symbols_str.split(',') if s.strip()]
+            if len(symbols) > 100:
+                return Response({'detail': 'Cannot query more than 100 symbols at once.'}, status=status.HTTP_400_BAD_REQUEST)
             instruments = list(qs.filter(symbol__in=symbols))
 
         results = {}
@@ -341,7 +365,7 @@ class MarketDataHistoryView(APIView):
     def get(self, request, pk):
         try:
             instrument = Instrument.objects.get(pk=pk)
-        except (Instrument.DoesNotExist, ValueError):
+        except (Instrument.DoesNotExist, ValueError, ValidationError):
             return Response({'detail': 'Instrument not found.'}, status=status.HTTP_404_NOT_FOUND)
 
         interval = request.query_params.get('interval', '1D').upper()
@@ -497,7 +521,7 @@ class MarketDataSeriesVersionView(APIView):
 
         try:
             series = MarketDataSeries.objects.using('market_data').get(pk=pk)
-        except (MarketDataSeries.DoesNotExist, ValueError):
+        except (MarketDataSeries.DoesNotExist, ValueError, ValidationError):
             return Response({'detail': 'Series not found.'}, status=status.HTTP_404_NOT_FOUND)
 
         return Response({
@@ -580,7 +604,7 @@ class MarketDataRefreshView(APIView):
     def post(self, request, pk):
         try:
             instrument = Instrument.objects.get(pk=pk)
-        except (Instrument.DoesNotExist, ValueError):
+        except (Instrument.DoesNotExist, ValueError, ValidationError):
             return Response({'detail': 'Instrument not found.'}, status=status.HTTP_404_NOT_FOUND)
 
         quote = MarketDataService.get_latest_quote(instrument, force_refresh=True)

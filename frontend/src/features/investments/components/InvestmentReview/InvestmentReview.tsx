@@ -89,7 +89,7 @@ export const InvestmentReview: React.FC<InvestmentReviewProps> = ({
       </div>
 
       <div className={styles.bannerNotice}>
-        Please review the entered investment attributes and contractual details. In Sprint 1, this flow validates your inputs, computes live client previews, and models the target investment record.
+        Please review the entered investment attributes and contractual details before confirming your new holding record.
       </div>
 
       <div className={styles.detailsGrid}>

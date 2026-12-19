@@ -49,12 +49,12 @@ class WatchlistViewSet(viewsets.ViewSet):
             item = WatchlistService.get_item(request.user, pk)
             serializer = WatchlistItemResponseSerializer(item)
             return Response(serializer.data, status=status.HTTP_200_OK)
-        except (ObjectDoesNotExist, ValueError):
+        except (ObjectDoesNotExist, ValueError, ValidationError):
             return Response({'detail': 'Watchlist item not found.'}, status=status.HTTP_404_NOT_FOUND)
 
     def destroy(self, request, pk=None):
         try:
             WatchlistService.remove_item(request.user, pk)
             return Response(status=status.HTTP_204_NO_CONTENT)
-        except (ObjectDoesNotExist, ValueError):
+        except (ObjectDoesNotExist, ValueError, ValidationError):
             return Response({'detail': 'Watchlist item not found.'}, status=status.HTTP_404_NOT_FOUND)

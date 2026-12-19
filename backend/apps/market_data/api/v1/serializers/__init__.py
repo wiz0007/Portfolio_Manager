@@ -1,14 +1,7 @@
 from rest_framework import serializers
 
 from apps.market_data.models.instrument import Instrument
-from apps.market_data.models.provider_mapping import ProviderInstrumentMapping
 from apps.market_data.models.reference_data import InstrumentReferenceData
-
-
-class ProviderMappingSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = ProviderInstrumentMapping
-        fields = ['provider_name', 'provider_symbol', 'is_primary']
 
 
 class InstrumentReferenceDataSerializer(serializers.ModelSerializer):
@@ -58,9 +51,12 @@ class InstrumentSerializer(serializers.ModelSerializer):
             'symbol',
             'name',
             'asset_class',
+            'product_type',
             'exchange',
             'currency',
             'isin',
+            'scheme_code',
+            'status',
             'is_active',
             'reference_data',
             'latest_quote',

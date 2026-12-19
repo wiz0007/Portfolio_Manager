@@ -1,7 +1,6 @@
 """Management command to backfill historical NAVs for an Indian mutual fund scheme from MFAPI."""
 import sys
 
-from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand
 
 from apps.market_data.services.mutual_fund_service import MutualFundMarketDataService
@@ -24,12 +23,13 @@ class Command(BaseCommand):
         if dry_run:
             self.stdout.write(self.style.WARNING(f"DRY RUN: Fetching historical NAVs for scheme {scheme_code}..."))
             from apps.market_data.providers.mfapi.client import MFAPIClient
-            _meta, data = MFAPIClient.get_scheme_history(scheme_code)
+            payload = MFAPIClient().get_scheme(scheme_code)
+            data = payload.get('data', [])
             self.stdout.write(self.style.SUCCESS(f"Dry run complete: Retrieved {len(data)} historical points for {scheme_code}."))
             return
 
         self.stdout.write(self.style.NOTICE(f"Backfilling {days} days of NAV history for scheme {scheme_code}..."))
-        publisher = get_user_model().objects.filter(is_superuser=True, is_active=True).first() or SystemPublisher
+        publisher = SystemPublisher
 
         try:
             count = MutualFundMarketDataService.backfill_history(scheme_code=scheme_code, days=days, publisher=publisher)

@@ -68,6 +68,11 @@ class InvestmentListCreateView(generics.ListCreateAPIView):
         return qs.select_related('portfolio').order_by('-created_at')
 
     def create(self, request, *args, **kwargs):
+        if not isinstance(request.data, dict):
+            return Response(
+                {'detail': 'Invalid request payload format; JSON object expected.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         idem_key = extract_valid_idempotency_key(request)
         data = request.data.copy()
         portfolio_id = self.kwargs.get('portfolio_id')

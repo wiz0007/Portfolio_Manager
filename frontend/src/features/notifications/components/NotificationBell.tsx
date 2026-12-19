@@ -155,19 +155,25 @@ export const NotificationBell: React.FC = () => {
                     <p className="text-[11px] text-theme-text-secondary mt-1 leading-relaxed break-words">
                       {item.message}
                     </p>
-                    {item.metadata?.instrument_symbol && (
-                      <div className="mt-1 flex items-center gap-2 text-[10px] text-theme-text-muted">
-                        <span className="font-mono bg-theme-card px-1.5 py-0.5 rounded border border-theme-border">
-                          {item.metadata.instrument_symbol}
-                        </span>
-                        {item.metadata.target_price && (
-                          <span>Target: ₹{item.metadata.target_price}</span>
-                        )}
-                        {item.metadata.observed_price && (
-                          <span>Observed: ₹{item.metadata.observed_price}</span>
-                        )}
-                      </div>
-                    )}
+                    {(() => {
+                      const meta = item.data || item.metadata;
+                      const sym = meta?.symbol || meta?.instrument_symbol;
+                      const observed = meta?.current_price ?? meta?.observed_price;
+                      if (!sym) return null;
+                      return (
+                        <div className="mt-1 flex items-center gap-2 text-[10px] text-theme-text-muted">
+                          <span className="font-mono bg-theme-card px-1.5 py-0.5 rounded border border-theme-border">
+                            {sym}
+                          </span>
+                          {meta?.target_price && (
+                            <span>Target: ₹{meta.target_price}</span>
+                          )}
+                          {observed && (
+                            <span>Observed: ₹{observed}</span>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </div>
                   {!item.is_read && (
                     <button
