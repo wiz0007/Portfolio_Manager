@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { PieChart, Layers, Briefcase, AlertTriangle } from 'lucide-react';
 import { useDashboardAllocation } from '../hooks/useDashboard';
+import { formatDecimalAmount } from '@/shared/utils/formatters';
 import styles from './DashboardSection.module.css';
 
 interface AssetAllocationChartProps {
@@ -28,7 +29,7 @@ export const AssetAllocationChart: React.FC<AssetAllocationChartProps> = ({
   className = '',
 }) => {
   const [viewMode, setViewMode] = useState<'asset_class' | 'portfolio'>('asset_class');
-  const { data: allocation, isLoading, isError } = useDashboardAllocation(portfolioId, currency);
+  const { data: allocation, isLoading, isError, refetch } = useDashboardAllocation(portfolioId, currency);
 
   if (isLoading) {
     return (
@@ -40,12 +41,19 @@ export const AssetAllocationChart: React.FC<AssetAllocationChartProps> = ({
 
   if (isError || !allocation) {
     return (
-      <div className={`${styles.panel} ${styles.stateCompact} ${className}`.trim()}>
+      <div className={`${styles.panel} ${styles.stateCompact} ${className}`.trim()} role="alert">
         <AlertTriangle className="h-5 w-5 text-[var(--color-warning-text)]" aria-hidden="true" />
         <span className={styles.stateTitle}>Allocation Data Unavailable</span>
         <span className={styles.stateDesc}>
           Verify investment valuations to compute distribution.
         </span>
+        <button
+          type="button"
+          onClick={() => refetch()}
+          className="mt-2 px-3 py-1 rounded-lg border border-[var(--color-border-base)] text-xs font-semibold hover:bg-[var(--color-surface-hover)]"
+        >
+          Retry
+        </button>
       </div>
     );
   }
@@ -119,7 +127,7 @@ export const AssetAllocationChart: React.FC<AssetAllocationChartProps> = ({
                 <div
                   key={idx}
                   style={{ width: `${pct}%`, backgroundColor: color }}
-                  className="h-full transition-all duration-200 first:rounded-l-full last:rounded-r-full"
+                  className="h-full transition-opacity duration-200 hover:opacity-90 first:rounded-l-full last:rounded-r-full"
                   title={`${itemName}: ${pct}%`}
                 />
               );
@@ -130,9 +138,9 @@ export const AssetAllocationChart: React.FC<AssetAllocationChartProps> = ({
           <div className={styles.rowScroll}>
             {items.map((item, idx) => {
               const name = 'display_name' in item ? item.display_name : item.portfolio_name;
-              const val = parseFloat(item.total_value).toLocaleString('en-US', {
-                minimumFractionDigits: 2,
-                maximumFractionDigits: 2,
+              const val = formatDecimalAmount(item.total_value, {
+                locale: 'en-US',
+                fallback: '0.00',
               });
               const pct = item.percentage;
               const color =
@@ -171,10 +179,7 @@ export const AssetAllocationChart: React.FC<AssetAllocationChartProps> = ({
           <div className={styles.footnoteBar}>
             <span className="truncate tabular-nums">
               Total: {allocation.currency}{' '}
-              {denominator.toLocaleString('en-US', {
-                minimumFractionDigits: 2,
-                maximumFractionDigits: 2,
-              })}
+              {formatDecimalAmount(denominator, { locale: 'en-US', fallback: '0.00' })}
             </span>
             {allocation.has_unvalued_assets && (
               <span className="text-[var(--color-warning-text)] font-medium">

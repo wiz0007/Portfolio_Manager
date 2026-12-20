@@ -74,6 +74,9 @@ MODEL_OWNERSHIP: Dict[str, Dict[str, str]] = {
     'analytics': {
         'fxrate': PRIMARY_DATABASE,
     },
+    'notifications': {
+        'notification': PRIMARY_DATABASE,
+    },
     # Market Data App Models partitioned by ownership boundary
     'market_data': {
         # Primary canonical reference entities

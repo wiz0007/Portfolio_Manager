@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { useDashboardHoldings } from '../hooks/useDashboard';
 import { PriceFreshnessBadge } from '@/features/watchlists/components/PriceFreshnessBadge';
+import { formatDecimalAmount } from '@/shared/utils/formatters';
 import styles from './DashboardSection.module.css';
 
 interface HoldingsOverviewProps {
@@ -39,7 +40,7 @@ export const HoldingsOverview: React.FC<HoldingsOverviewProps> = ({
   const [page, setPage] = useState<number>(0);
   const limit = 10;
 
-  const { data: holdingsData, isLoading, isError } = useDashboardHoldings({
+  const { data: holdingsData, isLoading, isError, refetch } = useDashboardHoldings({
     portfolioId,
     category: category || undefined,
     sortBy,
@@ -58,13 +59,8 @@ export const HoldingsOverview: React.FC<HoldingsOverviewProps> = ({
     setPage(0);
   };
 
-  const formatAmount = (val?: string | number) => {
-    if (val === undefined || val === null) return '0.00';
-    const num = typeof val === 'string' ? parseFloat(val) : val;
-    return isNaN(num)
-      ? '0.00'
-      : num.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  };
+  const formatAmount = (val?: string | number) =>
+    formatDecimalAmount(val, { locale: 'en-US', fallback: '0.00' });
 
   const totalPages = holdingsData ? Math.ceil(holdingsData.count / limit) : 1;
 
@@ -102,7 +98,20 @@ export const HoldingsOverview: React.FC<HoldingsOverviewProps> = ({
         <div className={`${styles.stateCompact} animate-pulse`}>
           <span className={styles.stateDesc}>Loading investment holdings...</span>
         </div>
-      ) : isError || !holdingsData || holdingsData.results.length === 0 ? (
+      ) : isError ? (
+        <div className={styles.stateCompact} role="alert">
+          <Briefcase className="h-6 w-6 text-[var(--color-negative-text)] opacity-80" aria-hidden="true" />
+          <span className={styles.stateTitle}>Unable to load holdings</span>
+          <span className={styles.stateDesc}>Check your connection and retry.</span>
+          <button
+            type="button"
+            onClick={() => refetch()}
+            className="mt-2 px-3 py-1 rounded-lg border border-[var(--color-border-base)] text-xs font-semibold hover:bg-[var(--color-surface-hover)]"
+          >
+            Retry
+          </button>
+        </div>
+      ) : !holdingsData || holdingsData.results.length === 0 ? (
         <div className={styles.stateCompact}>
           <Briefcase className="h-6 w-6 text-[var(--color-text-muted)] opacity-50" aria-hidden="true" />
           <span className={styles.stateTitle}>No Holdings Found</span>
@@ -120,41 +129,57 @@ export const HoldingsOverview: React.FC<HoldingsOverviewProps> = ({
               <thead>
                 <tr className="border-b border-[var(--color-border-subtle)] text-[11px] text-[var(--color-text-muted)] uppercase font-semibold">
                   <th
-                    className="pb-2.5 cursor-pointer hover:text-[var(--color-text-primary)]"
-                    onClick={() => toggleSort('display_name')}
+                    className="pb-2.5"
+                    aria-sort={sortBy === 'display_name' ? (order === 'asc' ? 'ascending' : 'descending') : 'none'}
                   >
-                    <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => toggleSort('display_name')}
+                      className="inline-flex items-center gap-1 hover:text-[var(--color-text-primary)] uppercase font-semibold"
+                    >
                       <span>Investment</span>
                       <ArrowUpDown className="h-3 w-3" aria-hidden="true" />
-                    </div>
+                    </button>
                   </th>
                   <th className="pb-2.5">Portfolio</th>
                   <th
-                    className="pb-2.5 text-right cursor-pointer hover:text-[var(--color-text-primary)]"
-                    onClick={() => toggleSort('invested_capital')}
+                    className="pb-2.5 text-right"
+                    aria-sort={sortBy === 'invested_capital' ? (order === 'asc' ? 'ascending' : 'descending') : 'none'}
                   >
-                    <div className="flex items-center justify-end gap-1">
+                    <button
+                      type="button"
+                      onClick={() => toggleSort('invested_capital')}
+                      className="inline-flex items-center justify-end gap-1 ml-auto hover:text-[var(--color-text-primary)] uppercase font-semibold"
+                    >
                       <span>Invested</span>
                       <ArrowUpDown className="h-3 w-3" aria-hidden="true" />
-                    </div>
+                    </button>
                   </th>
                   <th
-                    className="pb-2.5 text-right cursor-pointer hover:text-[var(--color-text-primary)]"
-                    onClick={() => toggleSort('current_value')}
+                    className="pb-2.5 text-right"
+                    aria-sort={sortBy === 'current_value' ? (order === 'asc' ? 'ascending' : 'descending') : 'none'}
                   >
-                    <div className="flex items-center justify-end gap-1">
+                    <button
+                      type="button"
+                      onClick={() => toggleSort('current_value')}
+                      className="inline-flex items-center justify-end gap-1 ml-auto hover:text-[var(--color-text-primary)] uppercase font-semibold"
+                    >
                       <span>Current Value</span>
                       <ArrowUpDown className="h-3 w-3" aria-hidden="true" />
-                    </div>
+                    </button>
                   </th>
                   <th
-                    className="pb-2.5 text-right cursor-pointer hover:text-[var(--color-text-primary)]"
-                    onClick={() => toggleSort('gain_loss')}
+                    className="pb-2.5 text-right"
+                    aria-sort={sortBy === 'gain_loss' ? (order === 'asc' ? 'ascending' : 'descending') : 'none'}
                   >
-                    <div className="flex items-center justify-end gap-1">
+                    <button
+                      type="button"
+                      onClick={() => toggleSort('gain_loss')}
+                      className="inline-flex items-center justify-end gap-1 ml-auto hover:text-[var(--color-text-primary)] uppercase font-semibold"
+                    >
                       <span>Return</span>
                       <ArrowUpDown className="h-3 w-3" aria-hidden="true" />
-                    </div>
+                    </button>
                   </th>
                   <th className="pb-2.5 text-center">Freshness</th>
                   <th className="pb-2.5 text-right">Action</th>

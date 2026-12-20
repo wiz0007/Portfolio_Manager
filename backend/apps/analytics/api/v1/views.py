@@ -1,6 +1,7 @@
 from datetime import date
 
 from django.shortcuts import get_object_or_404
+from django.utils import timezone as dj_timezone
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import status
 from rest_framework.response import Response
@@ -20,6 +21,7 @@ from apps.analytics.services.investment_performance_service import InvestmentPer
 from apps.analytics.services.portfolio_performance_service import PortfolioPerformanceService
 from apps.assets.models.investment import Investment
 from apps.market_data.models.instrument import Instrument
+from apps.market_data.services.history_service import MARKET_TZ
 from apps.portfolios.models import Portfolio
 from core.permissions import IsAuthenticatedAndEmailVerified
 
@@ -137,6 +139,12 @@ class PortfolioAllocationView(APIView):
             except ValueError:
                 return Response(
                     {"error": "Invalid as_of_date format. Expected YYYY-MM-DD."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            today_market = dj_timezone.now().astimezone(MARKET_TZ).date()
+            if as_of_d > today_market:
+                return Response(
+                    {"error": "as_of_date cannot be in the future."},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
         result = AllocationAnalyticsService.get_allocation(

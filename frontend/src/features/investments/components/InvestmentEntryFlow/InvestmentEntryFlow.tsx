@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { Suspense, lazy, useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { CheckCircle2, ChevronRight, Check } from 'lucide-react';
 import { Portfolio } from '@/features/portfolios/types';
@@ -8,26 +8,53 @@ import { PortfolioSelector } from '../PortfolioSelector/PortfolioSelector';
 import { AssetCategorySelector } from '../AssetCategorySelector/AssetCategorySelector';
 import { AssetTypeSelector } from '../AssetTypeSelector/AssetTypeSelector';
 import { InvestmentReview } from '../InvestmentReview/InvestmentReview';
+import { LoadingState } from '@/design-system';
 import { Button } from '@/shared/ui/Button';
 import { useCreateInvestment } from '../../hooks/useInvestments';
 
-// Forms
-import {
-  SavingsAccountForm,
-  CurrentAccountForm,
-  FixedDepositForm,
-  RecurringDepositForm,
-  BondForm,
-  StockForm,
-  MutualFundForm,
-  PhysicalGoldForm,
-  DigitalGoldForm,
-  GoldETFForm,
-  SovereignGoldBondForm,
-  RealEstateForm,
-  AgriculturalLandForm,
-  CryptocurrencyForm,
-} from '../../forms';
+// Lazily load individual asset forms by user product selection
+const SavingsAccountForm = lazy(() =>
+  import('../../forms/cash/SavingsAccountForm').then((m) => ({ default: m.SavingsAccountForm }))
+);
+const CurrentAccountForm = lazy(() =>
+  import('../../forms/cash/CurrentAccountForm').then((m) => ({ default: m.CurrentAccountForm }))
+);
+const FixedDepositForm = lazy(() =>
+  import('../../forms/fixed-income/FixedDepositForm').then((m) => ({ default: m.FixedDepositForm }))
+);
+const RecurringDepositForm = lazy(() =>
+  import('../../forms/fixed-income/RecurringDepositForm').then((m) => ({ default: m.RecurringDepositForm }))
+);
+const BondForm = lazy(() =>
+  import('../../forms/fixed-income/BondForm').then((m) => ({ default: m.BondForm }))
+);
+const StockForm = lazy(() =>
+  import('../../forms/equity/StockForm').then((m) => ({ default: m.StockForm }))
+);
+const MutualFundForm = lazy(() =>
+  import('../../forms/mutual-funds/MutualFundForm').then((m) => ({ default: m.MutualFundForm }))
+);
+const PhysicalGoldForm = lazy(() =>
+  import('../../forms/gold/PhysicalGoldForm').then((m) => ({ default: m.PhysicalGoldForm }))
+);
+const DigitalGoldForm = lazy(() =>
+  import('../../forms/gold/DigitalGoldForm').then((m) => ({ default: m.DigitalGoldForm }))
+);
+const GoldETFForm = lazy(() =>
+  import('../../forms/gold/GoldETFForm').then((m) => ({ default: m.GoldETFForm }))
+);
+const SovereignGoldBondForm = lazy(() =>
+  import('../../forms/gold/SovereignGoldBondForm').then((m) => ({ default: m.SovereignGoldBondForm }))
+);
+const RealEstateForm = lazy(() =>
+  import('../../forms/real-estate/RealEstateForm').then((m) => ({ default: m.RealEstateForm }))
+);
+const AgriculturalLandForm = lazy(() =>
+  import('../../forms/real-estate/AgriculturalLandForm').then((m) => ({ default: m.AgriculturalLandForm }))
+);
+const CryptocurrencyForm = lazy(() =>
+  import('../../forms/crypto/CryptocurrencyForm').then((m) => ({ default: m.CryptocurrencyForm }))
+);
 
 import styles from './InvestmentEntryFlow.module.css';
 
@@ -255,10 +282,14 @@ export const InvestmentEntryFlow: React.FC<InvestmentEntryFlowProps> = ({
       isSubmitting,
     };
 
+    const wrapLazyForm = (node: React.ReactNode) => (
+      <Suspense fallback={<LoadingState message="Loading asset form..." size="md" />}>{node}</Suspense>
+    );
+
     switch (selectedType.id) {
       // 1. Cash & Banking
       case 'savings_account':
-        return (
+        return wrapLazyForm(
           <SavingsAccountForm
             {...commonProps}
             initialValues={formData}
@@ -266,7 +297,7 @@ export const InvestmentEntryFlow: React.FC<InvestmentEntryFlowProps> = ({
           />
         );
       case 'current_account':
-        return (
+        return wrapLazyForm(
           <CurrentAccountForm
             {...commonProps}
             initialValues={formData}
@@ -274,7 +305,7 @@ export const InvestmentEntryFlow: React.FC<InvestmentEntryFlowProps> = ({
           />
         );
       case 'cash_balance':
-        return (
+        return wrapLazyForm(
           <CurrentAccountForm
             {...commonProps}
             initialValues={{
@@ -287,7 +318,7 @@ export const InvestmentEntryFlow: React.FC<InvestmentEntryFlowProps> = ({
 
       // 2. Fixed Income
       case 'fixed_deposit':
-        return (
+        return wrapLazyForm(
           <FixedDepositForm
             {...commonProps}
             initialValues={formData}
@@ -295,7 +326,7 @@ export const InvestmentEntryFlow: React.FC<InvestmentEntryFlowProps> = ({
           />
         );
       case 'recurring_deposit':
-        return (
+        return wrapLazyForm(
           <RecurringDepositForm
             {...commonProps}
             initialValues={formData}
@@ -303,7 +334,7 @@ export const InvestmentEntryFlow: React.FC<InvestmentEntryFlowProps> = ({
           />
         );
       case 'bond':
-        return (
+        return wrapLazyForm(
           <BondForm
             {...commonProps}
             initialValues={formData}
@@ -314,7 +345,7 @@ export const InvestmentEntryFlow: React.FC<InvestmentEntryFlowProps> = ({
       // 3. Listed Equities & Stocks
       case 'listed_stock':
       case 'stock':
-        return (
+        return wrapLazyForm(
           <StockForm
             {...commonProps}
             initialValues={formData}
@@ -324,7 +355,7 @@ export const InvestmentEntryFlow: React.FC<InvestmentEntryFlowProps> = ({
 
       // 4. Mutual Funds
       case 'mutual_fund':
-        return (
+        return wrapLazyForm(
           <MutualFundForm
             {...commonProps}
             initialValues={formData}
@@ -334,7 +365,7 @@ export const InvestmentEntryFlow: React.FC<InvestmentEntryFlowProps> = ({
 
       // 5. Gold & Bullion
       case 'physical_gold':
-        return (
+        return wrapLazyForm(
           <PhysicalGoldForm
             {...commonProps}
             initialValues={formData}
@@ -342,7 +373,7 @@ export const InvestmentEntryFlow: React.FC<InvestmentEntryFlowProps> = ({
           />
         );
       case 'digital_gold':
-        return (
+        return wrapLazyForm(
           <DigitalGoldForm
             {...commonProps}
             initialValues={formData}
@@ -350,7 +381,7 @@ export const InvestmentEntryFlow: React.FC<InvestmentEntryFlowProps> = ({
           />
         );
       case 'gold_etf':
-        return (
+        return wrapLazyForm(
           <GoldETFForm
             {...commonProps}
             initialValues={formData}
@@ -358,7 +389,7 @@ export const InvestmentEntryFlow: React.FC<InvestmentEntryFlowProps> = ({
           />
         );
       case 'sovereign_gold_bond':
-        return (
+        return wrapLazyForm(
           <SovereignGoldBondForm
             {...commonProps}
             initialValues={formData}
@@ -369,7 +400,7 @@ export const InvestmentEntryFlow: React.FC<InvestmentEntryFlowProps> = ({
       // 6. Real Estate
       case 'residential_property':
       case 'real_estate':
-        return (
+        return wrapLazyForm(
           <RealEstateForm
             {...commonProps}
             initialValues={{
@@ -380,7 +411,7 @@ export const InvestmentEntryFlow: React.FC<InvestmentEntryFlowProps> = ({
           />
         );
       case 'commercial_property':
-        return (
+        return wrapLazyForm(
           <RealEstateForm
             {...commonProps}
             initialValues={{
@@ -391,7 +422,7 @@ export const InvestmentEntryFlow: React.FC<InvestmentEntryFlowProps> = ({
           />
         );
       case 'land_plot':
-        return (
+        return wrapLazyForm(
           <AgriculturalLandForm
             {...commonProps}
             initialValues={{
@@ -404,7 +435,7 @@ export const InvestmentEntryFlow: React.FC<InvestmentEntryFlowProps> = ({
 
       // 7. Cryptocurrency
       case 'cryptocurrency':
-        return (
+        return wrapLazyForm(
           <CryptocurrencyForm
             {...commonProps}
             initialValues={formData}

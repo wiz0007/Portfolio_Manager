@@ -12,7 +12,7 @@ export const WATCHLIST_QUERY_KEYS = {
     seriesId: string = 'default',
     frequency: string = '1D',
     priceType: string = 'LTP'
-  ) => ['market-history', instrumentId, seriesId, period, frequency, priceType] as const,
+  ) => ['watchlist-market-history', instrumentId, seriesId, period, frequency, priceType] as const,
   status: (instrumentId: string) => ['instrument-market-status', instrumentId] as const,
 };
 

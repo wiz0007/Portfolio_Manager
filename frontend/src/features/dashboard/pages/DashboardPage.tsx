@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { useCurrentUser } from '@/features/authentication/hooks/useAuth';
 import { useDashboardOverview } from '@/features/dashboard/hooks/useDashboard';
+import { formatShortDate } from '@/shared/utils/formatters';
 import { Button } from '@/shared/ui/Button';
 
 import { PortfolioSelector } from '../components/PortfolioSelector';
@@ -35,16 +36,7 @@ export const DashboardPage: React.FC = () => {
 
   const user = overview?.user || currentUser;
 
-  const formatDate = (dateStr: string) => {
-    try {
-      return new Date(dateStr).toLocaleDateString('en-US', {
-        month: 'short',
-        day: 'numeric',
-      });
-    } catch {
-      return dateStr;
-    }
-  };
+  const formatDate = (dateStr: string) => formatShortDate(dateStr);
 
   const getPortfolioCountLabel = () => {
     if (isLoading && !overview) return 'Loading active portfolios...';

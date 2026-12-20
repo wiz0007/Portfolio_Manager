@@ -369,7 +369,23 @@ class CurrentUserView(APIView):
         tags=["Authentication", "User Profile"],
     )
     def get(self, request):
-        serializer = UserSerializer(request.user)
+        from django.contrib.auth import get_user_model
+        from django.db.models import Count, Q
+
+        UserModel = get_user_model()
+        annotated_user = (
+            UserModel.objects.filter(pk=request.user.pk)
+            .annotate(
+                _portfolios_count=Count('portfolios', filter=Q(portfolios__is_archived=False), distinct=True),
+                _active_investments_count=Count(
+                    'investments',
+                    filter=Q(investments__is_active=True, investments__is_visible=True),
+                    distinct=True,
+                ),
+            )
+            .first()
+        )
+        serializer = UserSerializer(annotated_user or request.user)
         return Response(serializer.data, status=status.HTTP_200_OK)
 
     @extend_schema(

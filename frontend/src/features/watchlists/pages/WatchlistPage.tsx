@@ -14,6 +14,7 @@ import { useRemoveWatchlistItem, useWatchlist } from '../hooks/useWatchlist';
 import { WatchlistTable } from '../components/WatchlistTable';
 import { WatchlistEmptyState } from '../components/WatchlistEmptyState';
 import { AddToWatchlistModal } from '../components/AddToWatchlistModal';
+import { Dialog } from '@/design-system/components/Dialog/Dialog';
 import { Button } from '@/shared/ui/Button';
 import sectionStyles from '@/features/dashboard/components/DashboardSection.module.css';
 import styles from './WatchlistPage.module.css';
@@ -31,6 +32,7 @@ export const WatchlistPage: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedAssetClass, setSelectedAssetClass] = useState<string>('ALL');
   const [removingId, setRemovingId] = useState<string | null>(null);
+  const [removingTarget, setRemovingTarget] = useState<{ id: string; symbol: string } | null>(null);
 
   const { data: watchlistItems = [], isLoading, isError, refetch, isFetching } = useWatchlist();
   const removeMutation = useRemoveWatchlistItem();
@@ -80,12 +82,19 @@ export const WatchlistPage: React.FC = () => {
   }, [watchlistItems, searchQuery, selectedAssetClass]);
 
   const handleRemove = (id: string, symbol: string) => {
-    if (window.confirm(`Are you sure you want to remove ${symbol} from your watchlist?`)) {
-      setRemovingId(id);
-      removeMutation.mutate(id, {
-        onSettled: () => setRemovingId(null),
-      });
-    }
+    setRemovingTarget({ id, symbol });
+  };
+
+  const handleConfirmRemove = () => {
+    if (!removingTarget) return;
+    const { id } = removingTarget;
+    setRemovingId(id);
+    removeMutation.mutate(id, {
+      onSettled: () => {
+        setRemovingId(null);
+        setRemovingTarget(null);
+      },
+    });
   };
 
   return (
@@ -162,7 +171,7 @@ export const WatchlistPage: React.FC = () => {
       ) : isError ? (
         <div className={`${sectionStyles.panel} ${sectionStyles.stateCompact}`}>
           <AlertCircle className="h-7 w-7 text-[var(--color-negative-text)]" aria-hidden="true" />
-          <h3 className={sectionStyles.stateTitle}>Failed to load watchlist</h3>
+          <h2 className={sectionStyles.stateTitle}>Failed to load watchlist</h2>
           <p className={sectionStyles.stateDesc}>
             Unable to connect to the market-data price resolver. Please check your connection.
           </p>
@@ -236,10 +245,46 @@ export const WatchlistPage: React.FC = () => {
         </>
       )}
 
-      <AddToWatchlistModal
-        isOpen={isAddModalOpen}
-        onClose={() => setIsAddModalOpen(false)}
-      />
+      {isAddModalOpen && (
+        <AddToWatchlistModal
+          isOpen={isAddModalOpen}
+          onClose={() => setIsAddModalOpen(false)}
+        />
+      )}
+
+      <Dialog
+        isOpen={Boolean(removingTarget)}
+        onClose={() => {
+          if (!removeMutation.isPending) setRemovingTarget(null);
+        }}
+        title={removingTarget ? `Remove ${removingTarget.symbol}?` : 'Remove Instrument'}
+        description="This stops watchlist tracking and price alerts for this instrument."
+        maxWidth="sm"
+        footer={
+          <>
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => setRemovingTarget(null)}
+              disabled={removeMutation.isPending}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="danger"
+              onClick={handleConfirmRemove}
+              disabled={removeMutation.isPending}
+            >
+              {removeMutation.isPending ? 'Removing...' : 'Remove'}
+            </Button>
+          </>
+        }
+      >
+        <p className="text-sm text-[var(--color-text-secondary)]">
+          Are you sure you want to remove <strong>{removingTarget?.symbol}</strong> from your watchlist? You can add it again later from the catalogue.
+        </p>
+      </Dialog>
     </div>
   );
 };

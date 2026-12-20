@@ -37,7 +37,7 @@ from apps.analytics.services.financial_completeness import (
     CompletenessTracker,
     FinancialCompletenessService,
 )
-from apps.analytics.services.financial_math import quantize_currency, to_decimal
+from apps.analytics.services.financial_math import quantize_currency
 from apps.analytics.services.fx_service import FXConversionService
 from apps.assets.models.investment import AssetCategory, Investment
 from apps.portfolios.models import Portfolio
@@ -146,25 +146,6 @@ class AdminUserManagementService:
             )
             cache[curr] = (rate, fx_status)
         return cache
-
-    @classmethod
-    def _convert_cached(
-        cls,
-        amount: Optional[Decimal],
-        from_currency: str,
-        target_currency: str,
-        fx_cache: Dict[str, Tuple[Optional[Decimal], str]],
-        *,
-        has_snapshot: bool = True,
-    ) -> Tuple[Optional[Decimal], str]:
-        val_state = cls.classify_valuation_state(amount, has_snapshot)
-        if val_state == 'MISSING_VALUATION':
-            return None, 'MISSING_VALUATION'
-        curr = (from_currency or target_currency).upper().strip()
-        rate, fx_status = fx_cache.get(curr, (None, 'MISSING'))
-        if rate is None or fx_status == 'MISSING':
-            return None, 'MISSING_FX'
-        return to_decimal(amount) * rate, fx_status
 
     @staticmethod
     def validate_search_term(raw_search: Any) -> str:

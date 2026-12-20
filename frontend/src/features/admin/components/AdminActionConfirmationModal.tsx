@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { AlertTriangle, X } from 'lucide-react';
 import { Button } from '@/shared/ui/Button';
 
@@ -34,6 +34,21 @@ export const AdminActionConfirmationModal: React.FC<AdminActionConfirmationModal
     defaultClosedDate || new Date().toISOString().slice(0, 10)
   );
   const [localError, setLocalError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !isSubmitting) {
+        onCancel();
+      }
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isSubmitting, onCancel]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();

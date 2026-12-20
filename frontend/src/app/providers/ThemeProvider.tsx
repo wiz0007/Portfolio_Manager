@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { flushSync } from 'react-dom';
 
 export type Theme = 'dark' | 'light';
@@ -84,11 +84,11 @@ export const ThemeProvider: React.FC<ThemeProviderProps> = ({
     applyThemeAttributes(theme);
   }, [theme]);
 
-  const setTheme = (newTheme: Theme) => {
+  const setTheme = useCallback((newTheme: Theme) => {
     setThemeState(normalizeTheme(newTheme));
-  };
+  }, []);
 
-  const toggleTheme = (origin?: ThemeTransitionOrigin) => {
+  const toggleTheme = useCallback((origin?: ThemeTransitionOrigin) => {
     const nextTheme: Theme = theme === 'dark' ? 'light' : 'dark';
     const doc = document as DocumentWithViewTransition;
     const prefersReducedMotion =
@@ -155,14 +155,17 @@ export const ThemeProvider: React.FC<ThemeProviderProps> = ({
       root.classList.remove(RADIAL_TRANSITION_CLASS);
       setThemeState(nextTheme);
     }
-  };
+  }, [theme]);
 
-  const contextValue: ThemeContextValue = {
-    theme,
-    isDark,
-    setTheme,
-    toggleTheme,
-  };
+  const contextValue: ThemeContextValue = useMemo(
+    () => ({
+      theme,
+      isDark,
+      setTheme,
+      toggleTheme,
+    }),
+    [theme, isDark, setTheme, toggleTheme]
+  );
 
   return (
     <ThemeContext.Provider value={contextValue}>

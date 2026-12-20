@@ -170,9 +170,9 @@ class PriceObservationSerializer(serializers.ModelSerializer):
     symbol = serializers.CharField(source='instrument.symbol', read_only=True)
     instrument_name = serializers.CharField(source='instrument.name', read_only=True)
     recorded_by = serializers.UUIDField(source='recorded_by_id', read_only=True)
-    recorded_by_email = serializers.CharField(source='recorded_by.email', read_only=True)
+    recorded_by_email = serializers.SerializerMethodField()
     published_by = serializers.UUIDField(source='published_by_id', read_only=True)
-    published_by_email = serializers.CharField(source='published_by.email', read_only=True)
+    published_by_email = serializers.SerializerMethodField()
 
     class Meta:
         model = PriceObservation
@@ -219,6 +219,41 @@ class PriceObservationSerializer(serializers.ModelSerializer):
             'updated_at',
         ]
 
+<<<<<<< Updated upstream
+=======
+    def _is_privileged(self) -> bool:
+        request = self.context.get('request') if hasattr(self, 'context') else None
+        user = getattr(request, 'user', None)
+        return bool(
+            user
+            and user.is_authenticated
+            and (
+                user.is_staff
+                or user.is_superuser
+                or user.groups.filter(name__in=['MarketDataOperator', 'MarketDataPublisher']).exists()
+            )
+        )
+
+    def get_recorded_by_email(self, obj: PriceObservation):
+        if not self._is_privileged() or not obj.recorded_by_id:
+            return None
+        actor = obj.recorded_by
+        return actor.email if actor else None
+
+    def get_published_by_email(self, obj: PriceObservation):
+        if not self._is_privileged() or not obj.published_by_id:
+            return None
+        actor = obj.published_by
+        return actor.email if actor else None
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if not self._is_privileged():
+            data.pop('recorded_by_email', None)
+            data.pop('published_by_email', None)
+        return data
+
+>>>>>>> Stashed changes
     def validate(self, attrs):
         attrs = super().validate(attrs)
         if not attrs.get('series'):

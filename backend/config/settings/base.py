@@ -3,6 +3,11 @@ from pathlib import Path
 from urllib.parse import unquote
 
 import dj_database_url
+<<<<<<< Updated upstream
+=======
+from corsheaders.defaults import default_headers
+from django.core.exceptions import ImproperlyConfigured
+>>>>>>> Stashed changes
 from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
@@ -52,6 +57,8 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     'corsheaders.middleware.CorsMiddleware',
+    'django.middleware.gzip.GZipMiddleware',
+    'core.middleware.RequestContextMiddleware',
     'django.middleware.security.SecurityMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
@@ -96,11 +103,50 @@ except ImportError:
     except ImportError:
         DATABASE_ENGINE = 'django_pg8000'
 
+<<<<<<< Updated upstream
+=======
+def _clean_database_url(url: str | None) -> str:
+    if not url:
+        return ''
+    cleaned = url.strip()
+    if len(cleaned) >= 2 and cleaned[0] == cleaned[-1] and cleaned[0] in ('"', "'"):
+        cleaned = cleaned[1:-1].strip()
+    if cleaned.lower().startswith('psql '):
+        cleaned = cleaned[5:].strip()
+        if len(cleaned) >= 2 and cleaned[0] == cleaned[-1] and cleaned[0] in ('"', "'"):
+            cleaned = cleaned[1:-1].strip()
+    return cleaned
+
+
+DB_CONN_MAX_AGE = int(os.getenv('DB_CONN_MAX_AGE', '60'))
+
+
+>>>>>>> Stashed changes
 def _parse_database_url(url: str):
     if not url:
         return None
+<<<<<<< Updated upstream
     ssl_require = 'neon.tech' in url or 'sslmode=require' in url
     parsed = dj_database_url.parse(url, conn_max_age=0, ssl_require=ssl_require)
+=======
+    if cleaned.startswith('<') or '://' not in cleaned or cleaned.startswith('://'):
+        raise ImproperlyConfigured(
+            "Invalid database URL configuration: expected a valid database scheme "
+            "(such as 'postgresql://'), not an unreplaced placeholder or malformed prefix."
+        )
+    ssl_require = 'neon.tech' in cleaned or 'sslmode=require' in cleaned
+    try:
+        parsed = dj_database_url.parse(
+            cleaned,
+            conn_max_age=DB_CONN_MAX_AGE,
+            conn_health_checks=True,
+            ssl_require=ssl_require,
+        )
+    except Exception as exc:
+        raise ImproperlyConfigured(
+            "Invalid database URL scheme or format; expected a valid 'postgresql://' connection string."
+        ) from exc
+>>>>>>> Stashed changes
     if parsed.get('PASSWORD'):
         parsed['PASSWORD'] = unquote(parsed['PASSWORD'])
     parsed['ENGINE'] = DATABASE_ENGINE
@@ -185,6 +231,8 @@ REST_FRAMEWORK = {
         'user': '120/minute',
         'auth': '15/minute',
     },
+    'NUM_PROXIES': int(os.getenv('DRF_NUM_PROXIES', '0')),
+    'EXCEPTION_HANDLER': 'core.exceptions.custom_exception_handler',
     'DEFAULT_SCHEMA_CLASS': 'drf_spectacular.openapi.AutoSchema',
 }
 
@@ -192,8 +240,42 @@ REST_FRAMEWORK = {
 SESSION_ENGINE = 'django.contrib.sessions.backends.db'
 SESSION_COOKIE_AGE = 60 * 60 * 24 * 7  # 7 days
 SESSION_COOKIE_HTTPONLY = True
+<<<<<<< Updated upstream
 SESSION_COOKIE_SAMESITE = 'Lax'
 SESSION_SAVE_EVERY_REQUEST = True
+=======
+SESSION_COOKIE_SAMESITE = _parse_samesite('SESSION_COOKIE_SAMESITE', 'Lax')
+SESSION_COOKIE_SECURE = os.getenv('SESSION_COOKIE_SECURE', 'False').lower() in ('true', '1', 't')
+SESSION_SAVE_EVERY_REQUEST = False
+
+# Structured request-correlated logging
+LOG_LEVEL = os.getenv('DJANGO_LOG_LEVEL', 'INFO').upper()
+LOGGING = {
+    'version': 1,
+    'disable_existing_loggers': False,
+    'filters': {
+        'request_id': {
+            '()': 'core.middleware.RequestIDLogFilter',
+        },
+    },
+    'formatters': {
+        'standard': {
+            'format': '%(asctime)s %(levelname)s [req=%(request_id)s] %(name)s: %(message)s',
+        },
+    },
+    'handlers': {
+        'console': {
+            'class': 'logging.StreamHandler',
+            'filters': ['request_id'],
+            'formatter': 'standard',
+        },
+    },
+    'root': {
+        'handlers': ['console'],
+        'level': LOG_LEVEL,
+    },
+}
+>>>>>>> Stashed changes
 
 CSRF_COOKIE_HTTPONLY = False
 CSRF_COOKIE_SAMESITE = 'Lax'
@@ -206,6 +288,14 @@ CORS_ALLOWED_ORIGINS = [
     if origin.strip()
 ]
 CORS_ALLOW_CREDENTIALS = True
+CORS_ALLOW_HEADERS = [
+    *default_headers,
+    'if-none-match',
+    'idempotency-key',
+    'x-request-id',
+    'x-background-poll',
+]
+CORS_EXPOSE_HEADERS = ['ETag', 'X-Request-ID']
 
 CSRF_TRUSTED_ORIGINS = [
     origin.strip()

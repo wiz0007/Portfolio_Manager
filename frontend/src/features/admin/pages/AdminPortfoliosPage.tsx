@@ -190,8 +190,15 @@ export const AdminPortfoliosPage: React.FC = () => {
                 {portfolios.map((portfolio) => (
                   <tr
                     key={portfolio.id}
-                    className="hover:bg-theme-surface/40 cursor-pointer transition-colors"
+                    tabIndex={0}
+                    className="hover:bg-theme-surface/40 focus-visible:bg-theme-surface/40 cursor-pointer transition-colors"
                     onClick={() => navigate(`/admin-panel/portfolios/${portfolio.id}`)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        navigate(`/admin-panel/portfolios/${portfolio.id}`);
+                      }
+                    }}
                   >
                     <td className="px-4 py-3">
                       <div className="font-medium text-theme-text">{portfolio.name}</div>

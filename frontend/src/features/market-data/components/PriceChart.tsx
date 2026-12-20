@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { HistoricalPoint } from '../types';
 
 interface PriceChartProps {
@@ -31,7 +31,7 @@ const formatAxisPrice = (val: number, currency = 'INR'): string => {
   return `${sym}${val.toFixed(abs < 10 ? 2 : 1)}`;
 };
 
-export const PriceChart: React.FC<PriceChartProps> = ({
+export const PriceChart: React.FC<PriceChartProps> = React.memo(({
   points,
   symbol,
   currency = 'INR',
@@ -44,6 +44,14 @@ export const PriceChart: React.FC<PriceChartProps> = ({
   className = '',
 }) => {
   const [hoverIndex, setHoverIndex] = useState<number | null>(null);
+  const gradientId = useId();
+  const hoverRafRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (hoverRafRef.current !== null) cancelAnimationFrame(hoverRafRef.current);
+    };
+  }, []);
 
   const ranges = ['1W', '1M', '3M', '6M', '1Y', 'ALL'];
 
@@ -60,12 +68,18 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       : null;
 
   const isCarryForwardOnly = sortedPoints.length === 0 && parsedFallback !== null;
-  const isSingleOrFlat =
-    isCarryForwardOnly ||
-    sortedPoints.length === 1 ||
-    (sortedPoints.length > 1 &&
-      Math.max(...sortedPoints.map((p) => parseFloat(p.price))) ===
-        Math.min(...sortedPoints.map((p) => parseFloat(p.price))));
+  const isSingleOrFlat = useMemo(() => {
+    if (isCarryForwardOnly || sortedPoints.length === 1) return true;
+    if (sortedPoints.length <= 1) return false;
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (const pt of sortedPoints) {
+      const val = parseFloat(pt.price);
+      if (val < lo) lo = val;
+      if (val > hi) hi = val;
+    }
+    return lo === hi;
+  }, [isCarryForwardOnly, sortedPoints]);
 
   const { minPrice, maxPrice, startPrice, endPrice, isPositive, pathD, areaD, coordinates } =
     useMemo(() => {
@@ -282,11 +296,25 @@ export const PriceChart: React.FC<PriceChartProps> = ({
               <svg
                 viewBox="0 0 800 180"
                 preserveAspectRatio="none"
-                className="w-full h-full"
-                onMouseLeave={() => setHoverIndex(null)}
+                className="w-full h-full cursor-crosshair"
+                onMouseMove={(e) => {
+                  if (coordinates.length === 0) return;
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  if (rect.width <= 0) return;
+                  const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+                  const nextIdx = Math.round(ratio * (coordinates.length - 1));
+                  if (hoverRafRef.current !== null) cancelAnimationFrame(hoverRafRef.current);
+                  hoverRafRef.current = requestAnimationFrame(() => {
+                    setHoverIndex((prev) => (prev === nextIdx ? prev : nextIdx));
+                  });
+                }}
+                onMouseLeave={() => {
+                  if (hoverRafRef.current !== null) cancelAnimationFrame(hoverRafRef.current);
+                  setHoverIndex(null);
+                }}
               >
                 <defs>
-                  <linearGradient id="chartGradient" x1="0" y1="0" x2="0" y2="1">
+                  <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
                     <stop
                       offset="0%"
                       stopColor={isPositive ? '#10b981' : '#f43f5e'}
@@ -306,7 +334,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
                 <line x1="0" y1="168" x2="800" y2="168" stroke="currentColor" strokeOpacity="0.1" strokeDasharray="4 4" vectorEffect="non-scaling-stroke" />
 
                 {/* Area under curve */}
-                <path d={areaD} fill="url(#chartGradient)" />
+                <path d={areaD} fill={`url(#${gradientId})`} />
 
                 {/* Price Line */}
                 <path
@@ -334,20 +362,6 @@ export const PriceChart: React.FC<PriceChartProps> = ({
                     vectorEffect="non-scaling-stroke"
                   />
                 )}
-
-                {/* Invisible hover interaction bars */}
-                {coordinates.map((c, i) => (
-                  <rect
-                    key={i}
-                    x={c.x - (800 / coordinates.length) / 2}
-                    y="0"
-                    width={800 / coordinates.length}
-                    height="180"
-                    fill="transparent"
-                    onMouseEnter={() => setHoverIndex(i)}
-                    className="cursor-crosshair"
-                  />
-                ))}
               </svg>
 
               {/* Circular endpoint / hover dot (HTML keeps 1:1 aspect ratio) */}
@@ -399,4 +413,4 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       </div>
     </div>
   );
-};
+});

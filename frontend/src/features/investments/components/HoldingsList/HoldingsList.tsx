@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useEffect, useState, useMemo, useRef } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   Layers,
@@ -15,6 +15,11 @@ import { usePortfolioPerformance } from '@/features/analytics/api/analyticsApi';
 import { InvestmentDetailModal } from '../InvestmentDetailModal/InvestmentDetailModal';
 import { InvestmentEditModal } from '../InvestmentEditModal/InvestmentEditModal';
 import { Button } from '@/shared/ui/Button';
+<<<<<<< Updated upstream
+=======
+import { getApiErrorData } from '@/services/api/client';
+import { useDialogA11y } from '@/shared/hooks/useDialogA11y';
+>>>>>>> Stashed changes
 import sectionStyles from '@/features/dashboard/components/DashboardSection.module.css';
 
 export interface HoldingsListProps {
@@ -55,6 +60,18 @@ export const HoldingsList: React.FC<HoldingsListProps> = ({
   const [editInvestmentId, setEditInvestmentId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<InvestmentListItem | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const deleteDialogRef = useRef<HTMLDivElement | null>(null);
+
+  useDialogA11y({
+    isOpen: Boolean(deleteTarget),
+    onClose: () => {
+      if (!deleteMutation.isPending && !archiveMutation.isPending) {
+        setDeleteTarget(null);
+        setDeleteError(null);
+      }
+    },
+    containerRef: deleteDialogRef,
+  });
 
   useEffect(() => {
     if (initialDetailId) {
@@ -392,12 +409,23 @@ export const HoldingsList: React.FC<HoldingsListProps> = ({
       {/* Delete Confirmation Dialog */}
       {deleteTarget && (
         <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="delete-holding-title"
+          role="presentation"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !deleteMutation.isPending && !archiveMutation.isPending) {
+              setDeleteTarget(null);
+              setDeleteError(null);
+            }
+          }}
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
         >
-          <div className="relative w-full max-w-md bg-theme-surface border border-theme-border rounded-2xl shadow-2xl p-6 space-y-4">
+          <div
+            ref={deleteDialogRef}
+            tabIndex={-1}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="delete-holding-title"
+            className="relative w-full max-w-md max-h-[90dvh] overflow-y-auto bg-theme-surface border border-theme-border rounded-2xl shadow-2xl p-6 space-y-4 focus:outline-none"
+          >
             <div className="flex items-center gap-3 text-rose-400">
               <div className="h-10 w-10 rounded-full bg-rose-500/10 border border-rose-500/20 flex items-center justify-center shrink-0">
                 <AlertCircle className="h-5 w-5" />

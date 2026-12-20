@@ -29,9 +29,9 @@ def clean_cell(val: Any) -> str:
         return ''
     s = str(val).strip()
     # Strip dangerous spreadsheet formula prefixes (=, @, \t, \r)
-    # Never strip '-' or '+' as they are essential for numbers and normal text
-    if s.startswith(('=', '@', '\t', '\r')):
-        s = s.lstrip('=@\t\r').strip()
+    # Never strip '-' or '+' unconditionally from numbers, as they can be valid numeric signs.
+    if s.lstrip().startswith(('=', '@', '\t', '\r')):
+        s = s.lstrip('=@\t\r ').strip()
     return s
 
 
@@ -52,6 +52,7 @@ class PriceImportService:
         """
         if len(csv_content.encode('utf-8')) > cls.MAX_CONTENT_BYTES:
             raise ValidationError('CSV exceeds the 5 MB upload limit.')
+        safe_filename = (str(filename or 'import.csv').replace('\\', '/').split('/')[-1].strip()[:255]) or 'import.csv'
         reader = csv.DictReader(io.StringIO(csv_content))
         total_rows = 0
         valid_rows: List[Dict[str, Any]] = []
@@ -63,6 +64,8 @@ class PriceImportService:
         series_cache = {}
 
         now_utc = dj_timezone.now()
+        ist_tz = ZoneInfo('Asia/Kolkata')
+        pending_candidates: List[Dict[str, Any]] = []
 
         for idx, raw_row in enumerate(reader, start=2):  # Header is line 1
             total_rows += 1
@@ -206,49 +209,93 @@ class PriceImportService:
                     row_errors.append({'field': 'price_type', 'error': f"Price type mismatch: expected '{cov.price_type}', got '{price_type}'."})
 
             if instrument and eff_dt and series:
-                dedup_key = (instrument.id, series.id, eff_dt.astimezone(ZoneInfo('Asia/Kolkata')).date())
+                market_day = eff_dt.astimezone(ist_tz).date()
+                dedup_key = (instrument.id, series.id, market_day)
                 if dedup_key in seen_series_dates:
                     row_errors.append({'field': 'series_id', 'error': f"Duplicate observation for series {series.id} on this market date inside this CSV."})
                 else:
                     seen_series_dates.add(dedup_key)
-                market_day = eff_dt.astimezone(ZoneInfo('Asia/Kolkata')).date()
-                day_start = datetime.combine(market_day, datetime.min.time(), tzinfo=ZoneInfo('Asia/Kolkata')).astimezone(timezone.utc)
-                day_end = datetime.combine(market_day + timedelta(days=1), datetime.min.time(), tzinfo=ZoneInfo('Asia/Kolkata')).astimezone(timezone.utc)
-                if PriceObservation.objects.using('market_data').filter(
-                    instrument_id=instrument.id, series_id=series.id,
-                    effective_at__gte=day_start, effective_at__lt=day_end,
-                    price_type=price_type, source=source_name, status=ObservationStatus.PUBLISHED,
-                ).exists():
-                    row_errors.append({'field': 'effective_at', 'error': 'An observation for this exact series and market date is already published.'})
 
             if row_errors:
+                sanitized_raw = {k: clean_cell(v) if isinstance(v, str) else v for k, v in raw_row.items()}
                 for err in row_errors:
                     errors.append({
                         'row_number': idx,
                         'field': err['field'],
                         'error': err['error'],
-                        'raw_data': raw_row,
+                        'raw_data': sanitized_raw,
                     })
             else:
-                valid_rows.append({
+                pending_candidates.append({
                     'row_number': idx,
-                    'instrument_id': str(instrument.id),
-                    'symbol': instrument.symbol,
-                    'instrument_name': instrument.name,
-                    'series_id': str(series.id),
+                    'instrument': instrument,
+                    'series': series,
                     'price_type': price_type,
                     'value': str(dec_val),
                     'currency': currency,
                     'unit': unit,
-                    'effective_at': eff_dt.isoformat(),
+                    'eff_dt': eff_dt,
+                    'market_day': eff_dt.astimezone(ist_tz).date(),
                     'source': source_name,
                     'source_reference': clean_cell(raw_row.get('source_reference')),
                     'notes': clean_cell(raw_row.get('notes')),
+                    'raw_row': raw_row,
+                })
+
+        # Single batch query checking all candidate rows against already-published observations
+        published_keys: set = set()
+        if pending_candidates:
+            cand_series_ids = {c['series'].id for c in pending_candidates}
+            min_day = min(c['market_day'] for c in pending_candidates)
+            max_day = max(c['market_day'] for c in pending_candidates)
+            min_utc = datetime.combine(min_day, datetime.min.time(), tzinfo=ist_tz).astimezone(timezone.utc)
+            max_utc = datetime.combine(max_day + timedelta(days=1), datetime.min.time(), tzinfo=ist_tz).astimezone(timezone.utc)
+            for pub_inst_id, pub_ser_id, pub_eff, pub_pt, pub_src in (
+                PriceObservation.objects.using('market_data')
+                .filter(
+                    series_id__in=cand_series_ids,
+                    effective_at__gte=min_utc,
+                    effective_at__lt=max_utc,
+                    status=ObservationStatus.PUBLISHED,
+                )
+                .values_list('instrument_id', 'series_id', 'effective_at', 'price_type', 'source')
+            ):
+                published_keys.add(
+                    (pub_inst_id, pub_ser_id, pub_eff.astimezone(ist_tz).date(), pub_pt, pub_src)
+                )
+
+        for cand in pending_candidates:
+            inst = cand['instrument']
+            ser = cand['series']
+            dup_key = (inst.id, ser.id, cand['market_day'], cand['price_type'], cand['source'])
+            if dup_key in published_keys:
+                sanitized_raw = {k: clean_cell(v) if isinstance(v, str) else v for k, v in cand['raw_row'].items()}
+                errors.append({
+                    'row_number': cand['row_number'],
+                    'field': 'effective_at',
+                    'error': 'An observation for this exact series and market date is already published.',
+                    'raw_data': sanitized_raw,
+                })
+            else:
+                valid_rows.append({
+                    'row_number': cand['row_number'],
+                    'instrument_id': str(inst.id),
+                    'symbol': inst.symbol,
+                    'instrument_name': inst.name,
+                    'series_id': str(ser.id),
+                    'price_type': cand['price_type'],
+                    'value': cand['value'],
+                    'currency': cand['currency'],
+                    'unit': cand['unit'],
+                    'effective_at': cand['eff_dt'].isoformat(),
+                    'source': cand['source'],
+                    'source_reference': cand['source_reference'],
+                    'notes': cand['notes'],
                 })
 
         batch = PriceImportBatch.objects.create(
             user=user,
-            filename=filename,
+            filename=safe_filename,
             schema_version='1.0',
             total_rows=total_rows,
             valid_rows=len(valid_rows),
@@ -259,7 +306,7 @@ class PriceImportService:
 
         return {
             'batch_id': str(batch.id),
-            'filename': filename,
+            'filename': safe_filename,
             'total_rows': total_rows,
             'valid_count': len(valid_rows),
             'error_count': len(errors),
@@ -289,24 +336,41 @@ class PriceImportService:
             batch.save(update_fields=['status', 'updated_at'])
             raise ValidationError("Batch has no valid rows to commit.")
 
-        # Log row errors for operator report download
-        for err in errors:
-            PriceImportRowError.objects.create(
-                batch=batch,
-                row_number=err['row_number'],
-                raw_data=err.get('raw_data', {}),
-                error_field=err.get('field', ''),
-                error_message=err.get('error', ''),
+        # Batch log row errors for operator report download
+        if errors:
+            PriceImportRowError.objects.bulk_create([
+                PriceImportRowError(
+                    batch=batch,
+                    row_number=err['row_number'],
+                    raw_data=err.get('raw_data', {}),
+                    error_field=err.get('field', ''),
+                    error_message=err.get('error', ''),
+                )
+                for err in errors
+            ])
+
+        # Verify all referenced series in a single batch query before creating observations
+        series_ids = {row['series_id'] for row in valid_rows}
+        active_series = {
+            str(s.id): s
+            for s in MarketDataSeries.objects.using('market_data').filter(
+                pk__in=series_ids, is_active=True
             )
+        }
+        for row in valid_rows:
+            ser = active_series.get(str(row['series_id']))
+            if (
+                not ser
+                or str(ser.instrument_id) != str(row['instrument_id'])
+                or ser.price_type != row['price_type']
+                or ser.currency != row['currency']
+                or ser.unit != row['unit']
+                or ser.source != row['source']
+            ):
+                raise ValidationError(f"Series {row['series_id']} changed or is no longer active; create a new preview.")
 
         # Create draft PriceObservation for every valid row
         for row in valid_rows:
-            if not MarketDataSeries.objects.using('market_data').filter(
-                pk=row['series_id'], instrument_id=row['instrument_id'],
-                price_type=row['price_type'], currency=row['currency'], unit=row['unit'],
-                source=row['source'], is_active=True,
-            ).exists():
-                raise ValidationError(f"Series {row['series_id']} changed or is no longer active; create a new preview.")
             PriceObservation.objects.create(
                 instrument_id=row['instrument_id'],
                 series_id=row['series_id'],

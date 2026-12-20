@@ -45,7 +45,7 @@ export const MarketInstrumentDetailPage: React.FC = () => {
           : instrument?.asset_class === 'COMMODITY'
             ? 'INDICATIVE_VALUATION'
             : 'LTP',
-    enabled: Boolean(id),
+    enabled: Boolean(id && instrument),
   });
 
   const { data: watchlistItems = [] } = useWatchlist();
@@ -180,7 +180,7 @@ export const MarketInstrumentDetailPage: React.FC = () => {
               {instrument.exchange && <span className={styles.badgePill}>{instrument.exchange}</span>}
               <span className={styles.classPill}>{instrument.asset_class}</span>
             </div>
-            <h1 className={styles.instrumentTitle}>{instrument.name}</h1>
+            <h2 className={styles.instrumentTitle}>{instrument.name}</h2>
           </div>
         </div>
 

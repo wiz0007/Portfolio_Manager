@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   X,
   FileText,
@@ -12,6 +12,7 @@ import {
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useInvestment } from '../../hooks/useInvestments';
 import { investmentValuationApi } from '../../api/investmentValuationApi';
+import { useDialogA11y } from '@/shared/hooks/useDialogA11y';
 import { ValuationHistoryModal } from '../ValuationHistoryModal/ValuationHistoryModal';
 import { ManualValuationModal } from '../ManualValuationModal/ManualValuationModal';
 import { ProjectionCalculatorModal } from '../ProjectionCalculatorModal/ProjectionCalculatorModal';
@@ -39,6 +40,14 @@ export const InvestmentDetailModal: React.FC<InvestmentDetailModalProps> = ({
   const queryClient = useQueryClient();
   const { data: investment, isLoading, isError } = useInvestment(portfolioId, investmentId);
   const { data: analyticsPerf } = useInvestmentPerformance(investmentId);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+
+  useDialogA11y({
+    isOpen: true,
+    onClose,
+    containerRef: dialogRef,
+    ready: !isLoading && !isError && Boolean(investment),
+  });
 
   const [showValuationHistory, setShowValuationHistory] = useState(false);
   const [showManualValuation, setShowManualValuation] = useState(false);
@@ -95,7 +104,7 @@ export const InvestmentDetailModal: React.FC<InvestmentDetailModalProps> = ({
       .replace(/\b\w/g, (c) => c.toUpperCase());
   };
 
-  const formatVal = (val: any): string => {
+  const formatVal = (val: unknown): string => {
     if (typeof val === 'boolean') return val ? 'Yes' : 'No';
     if (typeof val === 'number') {
       return val.toLocaleString('en-IN');
@@ -105,12 +114,20 @@ export const InvestmentDetailModal: React.FC<InvestmentDetailModalProps> = ({
 
   return (
     <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="investment-detail-title"
+      role="presentation"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 overflow-y-auto"
     >
-      <div className="relative w-full max-w-3xl bg-theme-surface border border-theme-border rounded-2xl shadow-2xl overflow-hidden my-8 max-h-[90vh] flex flex-col">
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="investment-detail-title"
+        className="relative w-full max-w-3xl bg-theme-surface border border-theme-border rounded-2xl shadow-2xl overflow-hidden my-8 max-h-[90dvh] flex flex-col focus:outline-none"
+      >
         {/* Header */}
         <div className="flex items-center justify-between p-6 border-b border-theme-border bg-theme-card/40">
           <div>
@@ -415,11 +432,13 @@ export const InvestmentDetailModal: React.FC<InvestmentDetailModalProps> = ({
         />
       )}
 
-      <AiComingSoonModal
-        isOpen={isAiModalOpen}
-        onClose={() => setIsAiModalOpen(false)}
-        title={`AI Insights: ${investment.display_name}`}
-      />
+      {isAiModalOpen && (
+        <AiComingSoonModal
+          isOpen={isAiModalOpen}
+          onClose={() => setIsAiModalOpen(false)}
+          title={`AI Insights: ${investment.display_name}`}
+        />
+      )}
     </div>
   );
 };

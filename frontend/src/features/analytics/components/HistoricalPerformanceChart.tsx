@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { PortfolioTimeSeriesPoint } from '../types';
 import sectionStyles from '@/features/dashboard/components/DashboardSection.module.css';
 import styles from '../pages/AnalyticsPage.module.css';
@@ -27,13 +27,21 @@ const formatAxisCurrency = (val: number, currency = 'INR'): string => {
   return `${sign}${sym}${Math.round(abs)}`;
 };
 
-export const HistoricalPerformanceChart: React.FC<HistoricalPerformanceChartProps> = ({
+export const HistoricalPerformanceChart: React.FC<HistoricalPerformanceChartProps> = React.memo(({
   points,
   currency = 'INR',
   title = 'Portfolio Growth History',
   className = '',
 }) => {
   const [hoverIndex, setHoverIndex] = useState<number | null>(null);
+  const gradientId = useId();
+  const hoverRafRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (hoverRafRef.current !== null) cancelAnimationFrame(hoverRafRef.current);
+    };
+  }, []);
 
   const sortedPoints = useMemo(() => {
     return [...points].sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
@@ -146,11 +154,25 @@ export const HistoricalPerformanceChart: React.FC<HistoricalPerformanceChartProp
           <svg
             viewBox="0 0 800 180"
             preserveAspectRatio="none"
-            className="w-full h-full select-none"
-            onMouseLeave={() => setHoverIndex(null)}
+            className="w-full h-full select-none cursor-crosshair"
+            onMouseMove={(e) => {
+              if (coordinates.length === 0) return;
+              const rect = e.currentTarget.getBoundingClientRect();
+              if (rect.width <= 0) return;
+              const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+              const nextIdx = Math.round(ratio * (coordinates.length - 1));
+              if (hoverRafRef.current !== null) cancelAnimationFrame(hoverRafRef.current);
+              hoverRafRef.current = requestAnimationFrame(() => {
+                setHoverIndex((prev) => (prev === nextIdx ? prev : nextIdx));
+              });
+            }}
+            onMouseLeave={() => {
+              if (hoverRafRef.current !== null) cancelAnimationFrame(hoverRafRef.current);
+              setHoverIndex(null);
+            }}
           >
             <defs>
-              <linearGradient id="analyticsGrowthGrad" x1="0" y1="0" x2="0" y2="1">
+              <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
                 <stop offset="0%" stopColor="#10b981" stopOpacity="0.22" />
                 <stop offset="100%" stopColor="#10b981" stopOpacity="0.0" />
               </linearGradient>
@@ -160,7 +182,7 @@ export const HistoricalPerformanceChart: React.FC<HistoricalPerformanceChartProp
             <line x1="0" y1="90" x2="800" y2="90" stroke="currentColor" strokeOpacity="0.1" strokeDasharray="4 4" vectorEffect="non-scaling-stroke" />
             <line x1="0" y1="168" x2="800" y2="168" stroke="currentColor" strokeOpacity="0.1" strokeDasharray="4 4" vectorEffect="non-scaling-stroke" />
 
-            <path d={areaVal} fill="url(#analyticsGrowthGrad)" />
+            <path d={areaVal} fill={`url(#${gradientId})`} />
             <path d={pathCap} fill="none" stroke="#3b82f6" strokeWidth="1.75" strokeDasharray="4 4" vectorEffect="non-scaling-stroke" />
             <path d={pathVal} fill="none" stroke="#10b981" strokeWidth="2.25" vectorEffect="non-scaling-stroke" />
 
@@ -177,19 +199,6 @@ export const HistoricalPerformanceChart: React.FC<HistoricalPerformanceChartProp
                 vectorEffect="non-scaling-stroke"
               />
             )}
-
-            {coordinates.map((c, i) => (
-              <rect
-                key={i}
-                x={c.x - 800 / (2 * coordinates.length)}
-                y="0"
-                width={800 / coordinates.length}
-                height="180"
-                fill="transparent"
-                className="cursor-crosshair"
-                onMouseEnter={() => setHoverIndex(i)}
-              />
-            ))}
           </svg>
 
           {activeCoord && (
@@ -221,4 +230,4 @@ export const HistoricalPerformanceChart: React.FC<HistoricalPerformanceChartProp
       </div>
     </section>
   );
-};
+});

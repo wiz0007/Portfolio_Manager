@@ -87,8 +87,9 @@ class InvestmentTransaction(models.Model):
         db_table = 'investment_transactions'
         ordering = ['-transaction_date', '-created_at']
         indexes = [
-            models.Index(fields=['investment', '-transaction_date'], name='inv_tx_inv_date_idx'),
+            models.Index(fields=['investment', '-transaction_date', '-created_at'], name='inv_tx_inv_date_idx'),
             models.Index(fields=['portfolio', '-transaction_date'], name='inv_tx_port_date_idx'),
+            models.Index(fields=['user', '-transaction_date', '-created_at'], name='inv_tx_user_date_crt_idx'),
         ]
         constraints = [
             models.CheckConstraint(condition=Q(amount__gte=0), name='inv_tx_amount_non_negative'),

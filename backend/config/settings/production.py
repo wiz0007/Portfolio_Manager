@@ -103,6 +103,26 @@ if not CORS_ALLOWED_ORIGINS or not CSRF_TRUSTED_ORIGINS:
 if any('localhost' in origin or '127.0.0.1' in origin for origin in CORS_ALLOWED_ORIGINS + CSRF_TRUSTED_ORIGINS):
     raise ImproperlyConfigured('Production CORS/CSRF origins must not contain localhost entries.')
 
+# Reverse-proxy IP extraction for DRF rate throttling (defaults to 1 edge proxy on Render/hosted infra)
+REST_FRAMEWORK = {
+    **REST_FRAMEWORK,
+    'NUM_PROXIES': int(os.getenv('DRF_NUM_PROXIES', '1')),
+}
+
+# Validate shared cache configuration in multi-worker production
+_redis_url = os.getenv('REDIS_URL', '').strip()
+if _redis_url and not _redis_url.startswith(('redis://', 'rediss://', 'unix://')):
+    raise ImproperlyConfigured('REDIS_URL must use a valid redis://, rediss://, or unix:// scheme.')
+try:
+    _web_concurrency = int(os.getenv('WEB_CONCURRENCY', '1') or '1')
+except ValueError:
+    _web_concurrency = 1
+_require_redis = os.getenv('REQUIRE_REDIS', 'False').lower() in ('true', '1', 't')
+if not _redis_url and (_require_redis or _web_concurrency > 1):
+    raise ImproperlyConfigured(
+        'REDIS_URL is required in production when running multiple workers (WEB_CONCURRENCY > 1) or REQUIRE_REDIS=True.'
+    )
+
 _raw_admin_emails = (ADMIN_ALLOWED_EMAILS or '').strip() if isinstance(ADMIN_ALLOWED_EMAILS, str) else ''
 _admin_entries = [entry.strip() for entry in _raw_admin_emails.split(',') if entry.strip()]
 if not _admin_entries:

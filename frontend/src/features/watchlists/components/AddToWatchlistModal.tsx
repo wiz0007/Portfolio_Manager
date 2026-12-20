@@ -1,9 +1,14 @@
-import React, { useState } from 'react';
+import React, { useId, useRef, useState } from 'react';
 import { X, Loader2, Plus, BellRing, FileText, CheckCircle2 } from 'lucide-react';
 import { InstrumentSearch } from '@/features/market-data/components/InstrumentSearch';
 import { Instrument } from '@/features/market-data/types';
 import { useAddWatchlistItem } from '../hooks/useWatchlist';
 import { Button } from '@/shared/ui/Button';
+<<<<<<< Updated upstream
+=======
+import { getApiErrorData } from '@/services/api/client';
+import { useDialogA11y } from '@/shared/hooks/useDialogA11y';
+>>>>>>> Stashed changes
 
 interface AddToWatchlistModalProps {
   isOpen: boolean;
@@ -22,6 +27,12 @@ export const AddToWatchlistModal: React.FC<AddToWatchlistModalProps> = ({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const addMutation = useAddWatchlistItem();
+  const titleId = useId();
+  const targetInputId = useId();
+  const notesInputId = useId();
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+
+  useDialogA11y({ isOpen, onClose, containerRef: dialogRef });
 
   if (!isOpen) return null;
 
@@ -60,16 +71,29 @@ export const AddToWatchlistModal: React.FC<AddToWatchlistModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in">
-      <div className="relative w-full max-w-lg rounded-2xl border border-theme-border bg-theme-surface p-6 shadow-2xl text-theme-text transition-all">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in"
+      role="presentation"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !addMutation.isPending) onClose();
+      }}
+    >
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        className="relative w-full max-w-lg max-h-[90dvh] overflow-y-auto rounded-2xl border border-theme-border bg-theme-surface p-6 shadow-2xl text-theme-text transition-all focus:outline-none"
+      >
         {/* Header */}
         <div className="flex items-center justify-between pb-4 border-b border-theme-border/70 mb-5">
           <div className="flex items-center gap-2.5">
             <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-theme-primary-subtle text-theme-primary">
-              <Plus className="h-5 w-5" />
+              <Plus className="h-5 w-5" aria-hidden="true" />
             </div>
             <div>
-              <h2 className="text-lg font-bold tracking-tight">Add to Watchlist</h2>
+              <h2 id={titleId} className="text-lg font-bold tracking-tight">Add to Watchlist</h2>
               <p className="text-xs text-theme-text-muted">Search canonical catalogue instruments</p>
             </div>
           </div>
@@ -129,9 +153,9 @@ export const AddToWatchlistModal: React.FC<AddToWatchlistModalProps> = ({
 
           {/* Optional Target Price */}
           <div>
-            <label className="block text-xs font-semibold text-theme-text mb-1.5">
+            <label htmlFor={targetInputId} className="block text-xs font-semibold text-theme-text mb-1.5">
               <span className="flex items-center gap-1.5">
-                <BellRing className="h-3.5 w-3.5 text-theme-primary" />
+                <BellRing className="h-3.5 w-3.5 text-theme-primary" aria-hidden="true" />
                 Configured Price Target (Optional)
               </span>
             </label>
@@ -140,6 +164,7 @@ export const AddToWatchlistModal: React.FC<AddToWatchlistModalProps> = ({
                 ₹
               </span>
               <input
+                id={targetInputId}
                 type="number"
                 step="0.0001"
                 min="0.0001"
@@ -156,13 +181,14 @@ export const AddToWatchlistModal: React.FC<AddToWatchlistModalProps> = ({
 
           {/* Optional Personal Notes */}
           <div>
-            <label className="block text-xs font-semibold text-theme-text mb-1.5">
+            <label htmlFor={notesInputId} className="block text-xs font-semibold text-theme-text mb-1.5">
               <span className="flex items-center gap-1.5">
-                <FileText className="h-3.5 w-3.5 text-theme-primary" />
+                <FileText className="h-3.5 w-3.5 text-theme-primary" aria-hidden="true" />
                 Personal Notes (Optional)
               </span>
             </label>
             <textarea
+              id={notesInputId}
               rows={2}
               value={notes}
               onChange={(e) => setNotes(e.target.value)}

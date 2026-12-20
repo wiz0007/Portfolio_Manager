@@ -357,21 +357,19 @@ class InvestmentPerformanceService:
 
         # 3. Fetch non-market InvestmentValuation snapshots in one bounded batch
         valuations_by_date: Dict[str, Decimal] = {}
-        prior_val = (
+        last_known_valuation_amount: Optional[Decimal] = None
+        for val_d, val_amt in (
             InvestmentValuation.objects.filter(
                 investment=investment,
-                valuation_date__lt=resolved_start,
+                valuation_date__lte=resolved_end,
             )
-            .order_by('-valuation_date', '-created_at')
-            .first()
-        )
-        val_snaps = InvestmentValuation.objects.filter(
-            investment=investment,
-            valuation_date__gte=resolved_start,
-            valuation_date__lte=resolved_end,
-        ).order_by('valuation_date', 'created_at')
-        for v in val_snaps:
-            valuations_by_date[v.valuation_date.isoformat()] = v.amount
+            .order_by('valuation_date', 'created_at')
+            .values_list('valuation_date', 'amount')
+        ):
+            if val_d < resolved_start:
+                last_known_valuation_amount = val_amt
+            else:
+                valuations_by_date[val_d.isoformat()] = val_amt
 
         # Seed prior market price if investment was acquired before resolved_start
         prior_market_price: Optional[Decimal] = None
@@ -441,9 +439,12 @@ class InvestmentPerformanceService:
                     orig_fee = to_decimal(orig_t.gross_amount or orig_t.amount) or to_decimal(orig_t.fees)
                     running_realized += orig_fee
 
+        # Cache O(1) unit/cost totals; recompute only on dates where transactions modify running_lots
+        h_units = sum((lot_item.remaining_units for lot_item in running_lots), Decimal('0'))
+        h_cost = sum((lot_item.remaining_cost for lot_item in running_lots), Decimal('0'))
+
         # Now advance day-by-day in single pass
         last_known_market_price: Optional[Decimal] = prior_market_price
-        last_known_valuation_amount: Optional[Decimal] = prior_val.amount if prior_val else None
         curr_d = resolved_start
 
         while curr_d <= resolved_end:
@@ -496,8 +497,9 @@ class InvestmentPerformanceService:
                         orig_fee = to_decimal(orig_t.gross_amount or orig_t.amount) or to_decimal(orig_t.fees)
                         running_realized += orig_fee
 
-            h_units = sum(lot_item.remaining_units for lot_item in running_lots)
-            h_cost = sum(lot_item.remaining_cost for lot_item in running_lots)
+            if days_txs:
+                h_units = sum((lot_item.remaining_units for lot_item in running_lots), Decimal('0'))
+                h_cost = sum((lot_item.remaining_cost for lot_item in running_lots), Decimal('0'))
 
             # Price carry-forward for market-traded assets (weekends / holidays)
             m_price = market_price_by_date.get(d_str)

@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
+import React, { useId, useRef, useState } from 'react';
 import { X, Upload, CheckCircle2, AlertCircle, Loader2, ChevronRight } from 'lucide-react';
 import { marketDataApi } from '../api/marketDataApi';
 import { ImportPreviewResult } from '../types';
+import { useDialogA11y } from '@/shared/hooks/useDialogA11y';
 
 interface CsvImportModalProps {
   isOpen: boolean;
@@ -20,6 +21,10 @@ export const CsvImportModal: React.FC<CsvImportModalProps> = ({
   const [preview, setPreview] = useState<ImportPreviewResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isCommitted, setIsCommitted] = useState(false);
+  const formId = useId();
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+
+  useDialogA11y({ isOpen, onClose, containerRef: dialogRef });
 
   if (!isOpen) return null;
 
@@ -77,11 +82,24 @@ export const CsvImportModal: React.FC<CsvImportModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in">
-      <div className="relative w-full max-w-2xl p-6 rounded-2xl border border-theme-border bg-theme-surface shadow-2xl max-h-[90vh] flex flex-col">
+    <div
+      role="presentation"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !isLoading) onClose();
+      }}
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in"
+    >
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={`${formId}-title`}
+        className="relative w-full max-w-2xl p-6 rounded-2xl border border-theme-border bg-theme-surface shadow-2xl max-h-[90dvh] flex flex-col focus:outline-none"
+      >
         <div className="flex items-center justify-between pb-4 border-b border-theme-border shrink-0">
           <div>
-            <h3 className="text-lg font-bold text-theme-text">Bulk CSV Price Import</h3>
+            <h3 id={`${formId}-title`} className="text-lg font-bold text-theme-text">Bulk CSV Price Import</h3>
             <p className="text-xs text-theme-text-muted mt-0.5">
               Upload price collection batches matching schema v1.0. All valid rows commit as reviewable drafts.
             </p>
@@ -114,9 +132,9 @@ export const CsvImportModal: React.FC<CsvImportModalProps> = ({
           ) : !preview ? (
             <div className="space-y-4">
               <div>
-                <label className="block text-xs font-semibold text-theme-text mb-2">Upload CSV File</label>
+                <label htmlFor={`${formId}-file`} className="block text-xs font-semibold text-theme-text mb-2">Upload CSV File</label>
                 <div className="p-6 rounded-xl border-2 border-dashed border-theme-border hover:border-theme-primary/50 bg-theme-bg/50 flex flex-col items-center justify-center text-center transition-colors">
-                  <Upload className="h-8 w-8 text-theme-text-muted mb-2" />
+                  <Upload className="h-8 w-8 text-theme-text-muted mb-2" aria-hidden="true" />
                   <p className="text-sm font-medium text-theme-text">
                     Choose a CSV file or drag and drop here
                   </p>
@@ -124,6 +142,7 @@ export const CsvImportModal: React.FC<CsvImportModalProps> = ({
                     Standard header: <code>schema_version,instrument_id,price_type,value,currency,unit,effective_at...</code>
                   </p>
                   <input
+                    id={`${formId}-file`}
                     type="file"
                     accept=".csv"
                     onChange={handleFileUpload}
@@ -134,7 +153,7 @@ export const CsvImportModal: React.FC<CsvImportModalProps> = ({
 
               <div>
                 <div className="flex items-center justify-between mb-1">
-                  <label className="text-xs font-semibold text-theme-text">Or Paste CSV Content</label>
+                  <label htmlFor={`${formId}-paste`} className="text-xs font-semibold text-theme-text">Or Paste CSV Content</label>
                   <button
                     type="button"
                     onClick={() => {
@@ -148,6 +167,7 @@ export const CsvImportModal: React.FC<CsvImportModalProps> = ({
                   </button>
                 </div>
                 <textarea
+                  id={`${formId}-paste`}
                   value={csvText}
                   onChange={(e) => setCsvText(e.target.value)}
                   placeholder="Paste CSV rows here..."

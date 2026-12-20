@@ -49,10 +49,16 @@ class UserSerializer(serializers.ModelSerializer):
         )
 
     def get_portfolios_count(self, obj) -> int:
+        annotated = getattr(obj, '_portfolios_count', None)
+        if annotated is not None:
+            return annotated
         from apps.portfolios.models import Portfolio
         return Portfolio.objects.filter(user=obj, is_archived=False).count()
 
     def get_active_investments_count(self, obj) -> int:
+        annotated = getattr(obj, '_active_investments_count', None)
+        if annotated is not None:
+            return annotated
         from apps.assets.models.investment import Investment
         return Investment.objects.filter(user=obj, is_active=True, is_visible=True).count()
 

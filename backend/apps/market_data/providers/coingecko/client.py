@@ -102,30 +102,6 @@ class CoinGeckoClient:
             raise CoinGeckoAPIError("Expected list response from coins/list")
         return data
 
-    def get_simple_price(
-        self,
-        ids: List[str],
-        vs_currency: str = 'inr',
-        include_market_cap: bool = True,
-        include_24hr_vol: bool = True,
-        include_24hr_change: bool = True,
-    ) -> Dict[str, Dict[str, Any]]:
-        """Retrieve price and 24h summary for multiple coin IDs."""
-        if not ids:
-            return {}
-        params = {
-            'ids': ','.join(ids),
-            'vs_currencies': vs_currency.lower(),
-            'include_market_cap': 'true' if include_market_cap else 'false',
-            'include_24hr_vol': 'true' if include_24hr_vol else 'false',
-            'include_24hr_change': 'true' if include_24hr_change else 'false',
-        }
-        req = self._build_request('simple/price', params=params)
-        data = self._execute(req)
-        if not isinstance(data, dict):
-            raise CoinGeckoAPIError("Expected dictionary response from simple/price")
-        return data
-
     def get_markets(
         self,
         ids: Optional[List[str]] = None,

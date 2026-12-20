@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useId, useMemo, useState } from 'react';
 import { Loader2, TrendingUp, Info, AlertCircle } from 'lucide-react';
 import { useInstrumentHistory } from '../hooks/useWatchlist';
 
@@ -11,19 +11,18 @@ interface InstrumentPriceChartProps {
 
 const PERIODS = ['1D', '1W', '1M', '3M', '6M', '1Y', 'ALL'] as const;
 
-export const InstrumentPriceChart: React.FC<InstrumentPriceChartProps> = ({
+export const InstrumentPriceChart: React.FC<InstrumentPriceChartProps> = React.memo(({
   instrumentId,
   symbol,
   currency = '₹',
   className = '',
 }) => {
   const [selectedPeriod, setSelectedPeriod] = useState<string>('1M');
+  const gradientId = useId();
 
-  const { data: historyData, isLoading, isError } = useInstrumentHistory(instrumentId, selectedPeriod);
+  const { data: historyData, isLoading, isError, refetch } = useInstrumentHistory(instrumentId, selectedPeriod);
 
-  const rawPoints = historyData?.points || [];
-  // Guarantee chronological ascending order
-  const points = [...rawPoints].sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
+  const rawPoints = historyData?.points;
   const isSupported = historyData?.supported ?? true;
 
   const isIndex =
@@ -35,26 +34,6 @@ export const InstrumentPriceChart: React.FC<InstrumentPriceChartProps> = ({
   const unitPrefix = isIndex ? '' : (historyData?.currency ? (historyData.currency === 'INR' ? currency : `${historyData.currency} `) : currency);
   const unitSuffix = isIndex ? ' pts' : '';
 
-  // Compute true OHLC metrics from actual point data
-  const prices = points.map((p) => parseFloat(p.price)).filter((n) => !isNaN(n));
-  const highCandidates = points
-    .map((p) => (p.high_price ? parseFloat(p.high_price) : parseFloat(p.price)))
-    .filter((n) => !isNaN(n));
-  const lowCandidates = points
-    .map((p) => (p.low_price ? parseFloat(p.low_price) : parseFloat(p.price)))
-    .filter((n) => !isNaN(n) && n > 0);
-
-  const minPrice = lowCandidates.length > 0 ? Math.min(...lowCandidates) : 0;
-  const maxPrice = highCandidates.length > 0 ? Math.max(...highCandidates) : 0;
-  const firstPrice = points.length > 0
-    ? (points[0].open_price ? parseFloat(points[0].open_price) : parseFloat(points[0].price))
-    : 0;
-  const lastPrice = prices.length > 0 ? prices[prices.length - 1] : 0;
-  const priceRange = maxPrice - minPrice;
-  const netChange = lastPrice - firstPrice;
-  const netChangePercent = firstPrice > 0 ? (netChange / firstPrice) * 100 : 0;
-
-  // Generate SVG coordinates
   const svgWidth = 600;
   const svgHeight = 220;
   const paddingX = 40;
@@ -62,19 +41,71 @@ export const InstrumentPriceChart: React.FC<InstrumentPriceChartProps> = ({
   const innerWidth = svgWidth - paddingX * 2;
   const innerHeight = svgHeight - paddingY * 2;
 
-  const polylinePoints = prices
-    .map((price, idx) => {
-      const x = paddingX + (idx / Math.max(prices.length - 1, 1)) * innerWidth;
-      const yNorm = priceRange > 0 ? (price - minPrice) / priceRange : 0.5;
-      const y = svgHeight - paddingY - yNorm * innerHeight;
-      return `${x.toFixed(1)},${y.toFixed(1)}`;
-    })
-    .join(' ');
+  const {
+    points,
+    prices,
+    minPrice,
+    maxPrice,
+    firstPrice,
+    lastPrice,
+    priceRange,
+    netChange,
+    netChangePercent,
+    polylinePoints,
+    areaPoints,
+  } = useMemo(() => {
+    const sorted = [...(rawPoints || [])].sort(
+      (a, b) => new Date(a.date).getTime() - new Date(b.date).getTime()
+    );
+    const parsedPrices = sorted.map((p) => parseFloat(p.price)).filter((n) => !isNaN(n));
+    const highCandidates = sorted
+      .map((p) => (p.high_price ? parseFloat(p.high_price) : parseFloat(p.price)))
+      .filter((n) => !isNaN(n));
+    const lowCandidates = sorted
+      .map((p) => (p.low_price ? parseFloat(p.low_price) : parseFloat(p.price)))
+      .filter((n) => !isNaN(n) && n > 0);
 
-  const areaPoints =
-    polylinePoints.length > 0
-      ? `${paddingX},${svgHeight - paddingY} ${polylinePoints} ${svgWidth - paddingX},${svgHeight - paddingY}`
-      : '';
+    const minP = lowCandidates.length > 0 ? Math.min(...lowCandidates) : 0;
+    const maxP = highCandidates.length > 0 ? Math.max(...highCandidates) : 0;
+    const firstP =
+      sorted.length > 0
+        ? sorted[0].open_price
+          ? parseFloat(sorted[0].open_price)
+          : parseFloat(sorted[0].price)
+        : 0;
+    const lastP = parsedPrices.length > 0 ? parsedPrices[parsedPrices.length - 1] : 0;
+    const pRange = maxP - minP;
+    const nChange = lastP - firstP;
+    const nChangePct = firstP > 0 ? (nChange / firstP) * 100 : 0;
+
+    const poly = parsedPrices
+      .map((price, idx) => {
+        const x = paddingX + (idx / Math.max(parsedPrices.length - 1, 1)) * innerWidth;
+        const yNorm = pRange > 0 ? (price - minP) / pRange : 0.5;
+        const y = svgHeight - paddingY - yNorm * innerHeight;
+        return `${x.toFixed(1)},${y.toFixed(1)}`;
+      })
+      .join(' ');
+
+    const area =
+      poly.length > 0
+        ? `${paddingX},${svgHeight - paddingY} ${poly} ${svgWidth - paddingX},${svgHeight - paddingY}`
+        : '';
+
+    return {
+      points: sorted,
+      prices: parsedPrices,
+      minPrice: minP,
+      maxPrice: maxP,
+      firstPrice: firstP,
+      lastPrice: lastP,
+      priceRange: pRange,
+      netChange: nChange,
+      netChangePercent: nChangePct,
+      polylinePoints: poly,
+      areaPoints: area,
+    };
+  }, [rawPoints, innerWidth, innerHeight]);
 
   return (
     <div className={`rounded-2xl border border-theme-border bg-theme-surface p-5 shadow-sm ${className}`}>
@@ -163,8 +194,15 @@ export const InstrumentPriceChart: React.FC<InstrumentPriceChartProps> = ({
           </div>
         ) : isError ? (
           <div className="flex flex-col items-center justify-center gap-2 text-rose-400 text-xs p-6 text-center">
-            <AlertCircle className="h-6 w-6" />
+            <AlertCircle className="h-6 w-6" aria-hidden="true" />
             <span>Unable to retrieve historical market observations.</span>
+            <button
+              type="button"
+              onClick={() => refetch()}
+              className="mt-1 px-3 py-1 rounded-lg border border-theme-border text-theme-text hover:bg-theme-hover transition-colors"
+            >
+              Retry
+            </button>
           </div>
         ) : !isSupported ? (
           <div className="flex flex-col items-center justify-center gap-2 text-theme-text-muted text-xs p-6 text-center">
@@ -193,7 +231,7 @@ export const InstrumentPriceChart: React.FC<InstrumentPriceChartProps> = ({
             preserveAspectRatio="none"
           >
             <defs>
-              <linearGradient id="chartGradient" x1="0" y1="0" x2="0" y2="1">
+              <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
                 <stop offset="0%" stopColor="var(--theme-primary, #6366f1)" stopOpacity="0.25" />
                 <stop offset="100%" stopColor="var(--theme-primary, #6366f1)" stopOpacity="0.0" />
               </linearGradient>
@@ -230,7 +268,7 @@ export const InstrumentPriceChart: React.FC<InstrumentPriceChartProps> = ({
 
             {/* Shaded Area */}
             {areaPoints && (
-              <polygon points={areaPoints} fill="url(#chartGradient)" />
+              <polygon points={areaPoints} fill={`url(#${gradientId})`} />
             )}
 
             {/* Price Line */}
@@ -275,4 +313,4 @@ export const InstrumentPriceChart: React.FC<InstrumentPriceChartProps> = ({
       </div>
     </div>
   );
-};
+});

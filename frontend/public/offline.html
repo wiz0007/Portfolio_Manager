@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Offline — Portfolio Manager</title>
+    <style>
+      body {
+        margin: 0;
+        min-height: 100dvh;
+        display: grid;
+        place-items: center;
+        background: #07131c;
+        color: #f8fafc;
+        font-family: system-ui, -apple-system, sans-serif;
+        padding: 1.5rem;
+      }
+      main {
+        max-width: 24rem;
+        text-align: center;
+        background: #0d1f2d;
+        border: 1px solid #1e3548;
+        border-radius: 1rem;
+        padding: 1.75rem;
+      }
+      h1 {
+        font-size: 1.125rem;
+        margin: 0 0 0.5rem;
+      }
+      p {
+        font-size: 0.875rem;
+        color: #94a3b8;
+        margin: 0 0 1.25rem;
+      }
+      button {
+        padding: 0.625rem 1.25rem;
+        border: none;
+        border-radius: 0.5rem;
+        background: #0ea5e9;
+        color: #04131c;
+        font-weight: 600;
+        cursor: pointer;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Connection Unavailable</h1>
+      <p>Portfolio Manager requires connectivity to sync live valuations and holdings securely.</p>
+      <button type="button" onclick="window.location.reload()">Reconnect</button>
+    </main>
+    <script>
+      window.addEventListener('online', () => window.location.reload());
+    </script>
+  </body>
+</html>

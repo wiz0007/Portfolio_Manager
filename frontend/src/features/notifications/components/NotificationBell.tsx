@@ -13,7 +13,7 @@ export const NotificationBell: React.FC = () => {
   const dropdownRef = useRef<HTMLDivElement>(null);
 
   const { data: count = 0 } = useUnreadNotificationCount();
-  const { data: notifications = [], isLoading } = useNotifications();
+  const { data: notifications = [], isLoading } = useNotifications(isOpen);
   const markReadMutation = useMarkNotificationRead();
   const markAllReadMutation = useMarkAllNotificationsRead();
 
@@ -155,6 +155,7 @@ export const NotificationBell: React.FC = () => {
                     <p className="text-[11px] text-theme-text-secondary mt-1 leading-relaxed break-words">
                       {item.message}
                     </p>
+<<<<<<< Updated upstream
                     {item.metadata?.instrument_symbol && (
                       <div className="mt-1 flex items-center gap-2 text-[10px] text-theme-text-muted">
                         <span className="font-mono bg-theme-card px-1.5 py-0.5 rounded border border-theme-border">
@@ -168,15 +169,41 @@ export const NotificationBell: React.FC = () => {
                         )}
                       </div>
                     )}
+=======
+                    {(() => {
+                      const meta = item.data || item.metadata;
+                      const symRaw = meta?.symbol || meta?.instrument_symbol;
+                      const sym = symRaw ? String(symRaw) : '';
+                      const targetPrice = meta?.target_price != null ? String(meta.target_price) : null;
+                      const observedRaw = meta?.current_price ?? meta?.observed_price;
+                      const observed = observedRaw != null ? String(observedRaw) : null;
+                      if (!sym) return null;
+                      return (
+                        <div className="mt-1 flex items-center gap-2 text-[10px] text-theme-text-muted">
+                          <span className="font-mono bg-theme-card px-1.5 py-0.5 rounded border border-theme-border">
+                            {sym}
+                          </span>
+                          {targetPrice && (
+                            <span>Target: ₹{targetPrice}</span>
+                          )}
+                          {observed && (
+                            <span>Observed: ₹{observed}</span>
+                          )}
+                        </div>
+                      );
+                    })()}
+>>>>>>> Stashed changes
                   </div>
                   {!item.is_read && (
                     <button
                       type="button"
                       onClick={(e) => handleMarkRead(e, item.id)}
-                      className="shrink-0 text-theme-text-muted hover:text-theme-primary p-1 rounded"
+                      disabled={markReadMutation.isPending}
+                      aria-label="Mark notification as read"
+                      className="shrink-0 text-theme-text-muted hover:text-theme-primary p-1 rounded disabled:opacity-50"
                       title="Mark as read"
                     >
-                      <Check className="h-3.5 w-3.5" />
+                      <Check className="h-3.5 w-3.5" aria-hidden="true" />
                     </button>
                   )}
                 </div>

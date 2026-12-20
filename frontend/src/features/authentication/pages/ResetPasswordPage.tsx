@@ -8,6 +8,7 @@ import { resetPasswordSchema, ResetPasswordFormData } from '../schemas/authSchem
 import { useConfirmPasswordReset } from '../hooks/useAuth';
 import { PasswordStrengthIndicator } from '../components/PasswordStrengthIndicator';
 import { Button } from '@/shared/ui/Button';
+import { getApiErrorData } from '@/services/api/client';
 import { Input } from '@/shared/ui/Input';
 import { Label } from '@/shared/ui/Label';
 import { Card, CardHeader, CardTitle, CardDescription } from '@/shared/ui/Card';
@@ -83,30 +84,36 @@ export const ResetPasswordPage: React.FC = () => {
         onSuccess: () => {
           setIsSuccess(true);
         },
-        onError: (err: any) => {
-          if (err?.data?.code === 'invalid_or_expired_token') {
+        onError: (err: unknown) => {
+          const data = getApiErrorData<{
+            code?: string;
+            new_password?: string | string[];
+            confirm_password?: string | string[];
+          }>(err);
+          const message = err instanceof Error ? err.message : undefined;
+          if (data?.code === 'invalid_or_expired_token') {
             setIsTokenInvalid(true);
-            setServerError(err.message || 'Password reset link is invalid or has expired.');
+            setServerError(message || 'Password reset link is invalid or has expired.');
             return;
           }
-          if (err?.data && typeof err.data === 'object') {
-            if (err.data.new_password) {
-              const msg = Array.isArray(err.data.new_password)
-                ? err.data.new_password.join(' ')
-                : String(err.data.new_password);
+          if (data && typeof data === 'object') {
+            if (data.new_password) {
+              const msg = Array.isArray(data.new_password)
+                ? data.new_password.join(' ')
+                : String(data.new_password);
               setError('new_password', { type: 'server', message: msg });
               setServerError(msg);
               return;
             }
-            if (err.data.confirm_password) {
-              const msg = Array.isArray(err.data.confirm_password)
-                ? err.data.confirm_password.join(' ')
-                : String(err.data.confirm_password);
+            if (data.confirm_password) {
+              const msg = Array.isArray(data.confirm_password)
+                ? data.confirm_password.join(' ')
+                : String(data.confirm_password);
               setError('confirm_password', { type: 'server', message: msg });
               return;
             }
           }
-          setServerError(err.message || 'Unable to reset password. Please try again.');
+          setServerError(message || 'Unable to reset password. Please try again.');
         },
       }
     );
@@ -216,7 +223,6 @@ export const ResetPasswordPage: React.FC = () => {
                     <Lock className="absolute left-3 top-2.5 h-5 w-5 text-theme-text-muted pointer-events-none" />
                     <button
                       type="button"
-                      tabIndex={-1}
                       onClick={() => setShowPassword(!showPassword)}
                       className="absolute right-3 top-2.5 text-theme-text-muted hover:text-theme-text transition-colors"
                       aria-label={showPassword ? 'Hide password' : 'Show password'}
@@ -244,7 +250,6 @@ export const ResetPasswordPage: React.FC = () => {
                     <Lock className="absolute left-3 top-2.5 h-5 w-5 text-theme-text-muted pointer-events-none" />
                     <button
                       type="button"
-                      tabIndex={-1}
                       onClick={() => setShowConfirmPassword(!showConfirmPassword)}
                       className="absolute right-3 top-2.5 text-theme-text-muted hover:text-theme-text transition-colors"
                       aria-label={showConfirmPassword ? 'Hide password' : 'Show password'}

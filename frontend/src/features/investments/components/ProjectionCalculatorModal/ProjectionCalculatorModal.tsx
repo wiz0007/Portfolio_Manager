@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { X, TrendingUp, Sparkles, Clock, AlertCircle } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { investmentValuationApi } from '../../api/investmentValuationApi';
 import { Button } from '@/shared/ui/Button';
+import { useDialogA11y } from '@/shared/hooks/useDialogA11y';
 
 export interface ProjectionCalculatorModalProps {
   investmentId: string;
@@ -26,6 +27,8 @@ export const ProjectionCalculatorModal: React.FC<ProjectionCalculatorModalProps>
   const [timing, setTiming] = useState<'END_OF_PERIOD' | 'BEGINNING_OF_PERIOD'>('END_OF_PERIOD');
   const [activeScenario, setActiveScenario] = useState<string>('base');
   const [customRate, setCustomRate] = useState<string>('');
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  useDialogA11y({ isOpen: true, onClose, containerRef: dialogRef });
 
   const { data: projection, isLoading, isError } = useQuery({
     queryKey: [
@@ -51,12 +54,20 @@ export const ProjectionCalculatorModal: React.FC<ProjectionCalculatorModalProps>
 
   return (
     <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="projection-calc-title"
+      role="presentation"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto"
     >
-      <div className="relative w-full max-w-4xl bg-theme-surface border border-theme-border rounded-2xl shadow-2xl overflow-hidden my-8 max-h-[90vh] flex flex-col">
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="projection-calc-title"
+        className="relative w-full max-w-4xl bg-theme-surface border border-theme-border rounded-2xl shadow-2xl overflow-hidden my-8 max-h-[90dvh] flex flex-col focus:outline-none"
+      >
         {/* Header */}
         <div className="flex items-center justify-between p-5 border-b border-theme-border bg-theme-card/40">
           <div>

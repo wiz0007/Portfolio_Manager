@@ -99,6 +99,8 @@ class Investment(models.Model):
         ordering = ['-created_at']
         indexes = [
             models.Index(fields=['portfolio', 'category'], name='inv_portfolio_cat_idx'),
+            models.Index(fields=['portfolio', 'is_visible', 'is_active'], name='inv_port_vis_act_idx'),
+            models.Index(fields=['instrument', 'is_active'], name='inv_inst_act_idx'),
             models.Index(fields=['user', 'asset_type'], name='inv_user_type_idx'),
             models.Index(fields=['user', '-created_at'], name='inv_user_created_idx'),
             models.Index(fields=['user', 'is_visible', 'is_active'], name='inv_user_vis_act_idx'),

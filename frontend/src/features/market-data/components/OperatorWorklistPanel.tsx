@@ -53,8 +53,13 @@ export const OperatorWorklistPanel: React.FC = () => {
   }, [selectedDate]);
 
   const handleDownload = (format: 'md' | 'csv') => {
+<<<<<<< Updated upstream
     const url = `/api/v1/market-data/worklists/${selectedDate}/export-${format}/`;
     window.open(url, '_blank');
+=======
+    const url = getApiUrl(`/market-data/worklists/${selectedDate}/export-${format}/`);
+    window.open(url, '_blank', 'noopener,noreferrer');
+>>>>>>> Stashed changes
   };
 
   const getDueBadge = (reason: string) => {
@@ -106,6 +111,7 @@ export const OperatorWorklistPanel: React.FC = () => {
         <div className="flex items-center gap-2 flex-wrap">
           <input
             type="date"
+            aria-label="Worklist date"
             value={selectedDate}
             onChange={(e) => setSelectedDate(e.target.value)}
             className="px-3 py-1.5 rounded-xl border border-theme-border bg-theme-bg text-theme-text text-xs focus:outline-none focus:ring-2 focus:ring-theme-primary/40"
@@ -257,18 +263,22 @@ export const OperatorWorklistPanel: React.FC = () => {
         )}
       </div>
 
-      <ManualPriceEntryModal
-        isOpen={isManualModalOpen}
-        onClose={() => setIsManualModalOpen(false)}
-        instrument={selectedInstrument}
-        onSuccess={() => loadWorklist(selectedDate)}
-      />
+      {isManualModalOpen && selectedInstrument && (
+        <ManualPriceEntryModal
+          isOpen={isManualModalOpen}
+          onClose={() => setIsManualModalOpen(false)}
+          instrument={selectedInstrument}
+          onSuccess={() => loadWorklist(selectedDate)}
+        />
+      )}
 
-      <CsvImportModal
-        isOpen={isCsvModalOpen}
-        onClose={() => setIsCsvModalOpen(false)}
-        onSuccess={() => loadWorklist(selectedDate)}
-      />
+      {isCsvModalOpen && (
+        <CsvImportModal
+          isOpen={isCsvModalOpen}
+          onClose={() => setIsCsvModalOpen(false)}
+          onSuccess={() => loadWorklist(selectedDate)}
+        />
+      )}
     </div>
   );
 };

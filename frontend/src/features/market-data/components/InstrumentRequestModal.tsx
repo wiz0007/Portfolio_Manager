@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
+import React, { useId, useRef, useState } from 'react';
 import { X, Send, AlertCircle, CheckCircle2, Loader2 } from 'lucide-react';
 import { marketDataApi } from '../api/marketDataApi';
 import { AssetClassType } from '../types';
+import { useDialogA11y } from '@/shared/hooks/useDialogA11y';
 
 interface InstrumentRequestModalProps {
   isOpen: boolean;
@@ -24,6 +25,10 @@ export const InstrumentRequestModal: React.FC<InstrumentRequestModalProps> = ({
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isSuccess, setIsSuccess] = useState(false);
+  const formId = useId();
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+
+  useDialogA11y({ isOpen, onClose, containerRef: dialogRef });
 
   if (!isOpen) return null;
 
@@ -59,11 +64,24 @@ export const InstrumentRequestModal: React.FC<InstrumentRequestModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in">
-      <div className="relative w-full max-w-lg p-6 rounded-2xl border border-theme-border bg-theme-surface shadow-2xl">
+    <div
+      role="presentation"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !isLoading) onClose();
+      }}
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in"
+    >
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={`${formId}-title`}
+        className="relative w-full max-w-lg max-h-[90dvh] overflow-y-auto p-6 rounded-2xl border border-theme-border bg-theme-surface shadow-2xl focus:outline-none"
+      >
         <div className="flex items-center justify-between pb-4 border-b border-theme-border">
           <div>
-            <h3 className="text-lg font-bold text-theme-text">Request Instrument Addition</h3>
+            <h3 id={`${formId}-title`} className="text-lg font-bold text-theme-text">Request Instrument Addition</h3>
             <p className="text-xs text-theme-text-muted mt-0.5">
               Submit an unlisted instrument for verification and central price coverage.
             </p>
@@ -95,10 +113,11 @@ export const InstrumentRequestModal: React.FC<InstrumentRequestModalProps> = ({
             )}
 
             <div>
-              <label className="block text-xs font-semibold text-theme-text mb-1">
+              <label htmlFor={`${formId}-name`} className="block text-xs font-semibold text-theme-text mb-1">
                 Instrument Name <span className="text-rose-400">*</span>
               </label>
               <input
+                id={`${formId}-name`}
                 type="text"
                 value={rawName}
                 onChange={(e) => setRawName(e.target.value)}
@@ -108,10 +127,11 @@ export const InstrumentRequestModal: React.FC<InstrumentRequestModalProps> = ({
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-semibold text-theme-text mb-1">Asset Class</label>
+                <label htmlFor={`${formId}-class`} className="block text-xs font-semibold text-theme-text mb-1">Asset Class</label>
                 <select
+                  id={`${formId}-class`}
                   value={assetClass}
                   onChange={(e) => setAssetClass(e.target.value as AssetClassType)}
                   className="w-full px-3 py-2 rounded-xl border border-theme-border bg-theme-bg text-theme-text text-sm focus:outline-none focus:ring-2 focus:ring-theme-primary/40"
@@ -126,8 +146,9 @@ export const InstrumentRequestModal: React.FC<InstrumentRequestModalProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-theme-text mb-1">Ticker / Symbol</label>
+                <label htmlFor={`${formId}-symbol`} className="block text-xs font-semibold text-theme-text mb-1">Ticker / Symbol</label>
                 <input
+                  id={`${formId}-symbol`}
                   type="text"
                   value={symbol}
                   onChange={(e) => setSymbol(e.target.value)}
@@ -137,10 +158,11 @@ export const InstrumentRequestModal: React.FC<InstrumentRequestModalProps> = ({
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-semibold text-theme-text mb-1">Exchange / Platform</label>
+                <label htmlFor={`${formId}-exchange`} className="block text-xs font-semibold text-theme-text mb-1">Exchange / Platform</label>
                 <input
+                  id={`${formId}-exchange`}
                   type="text"
                   value={exchange}
                   onChange={(e) => setExchange(e.target.value)}
@@ -150,8 +172,9 @@ export const InstrumentRequestModal: React.FC<InstrumentRequestModalProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-theme-text mb-1">Currency</label>
+                <label htmlFor={`${formId}-currency`} className="block text-xs font-semibold text-theme-text mb-1">Currency</label>
                 <input
+                  id={`${formId}-currency`}
                   type="text"
                   value="INR"
                   disabled
@@ -161,8 +184,9 @@ export const InstrumentRequestModal: React.FC<InstrumentRequestModalProps> = ({
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-theme-text mb-1">Additional Notes</label>
+              <label htmlFor={`${formId}-notes`} className="block text-xs font-semibold text-theme-text mb-1">Additional Notes</label>
               <textarea
+                id={`${formId}-notes`}
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
                 placeholder="Optional link to exchange page, ISIN, or prospectus detail..."

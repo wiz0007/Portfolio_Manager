@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { BellRing, ChevronRight, PlusCircle, Trash2 } from 'lucide-react';
 import { WatchlistItem } from '../types';
 import { PriceFreshnessBadge } from './PriceFreshnessBadge';
+import { formatSignedPercent, getCurrencySymbol } from '@/shared/utils/formatters';
 import styles from '../pages/WatchlistPage.module.css';
 
 interface WatchlistTableProps {
@@ -10,27 +11,6 @@ interface WatchlistTableProps {
   onRemove: (id: string, symbol: string) => void;
   isRemoving?: string | null;
 }
-
-const CURRENCY_SYMBOLS: Record<string, string> = {
-  INR: '₹',
-  USD: '$',
-  EUR: '€',
-  GBP: '£',
-};
-
-const getCurrencySymbol = (currency?: string): string => {
-  if (!currency) return '₹';
-  return CURRENCY_SYMBOLS[currency.toUpperCase()] || `${currency} `;
-};
-
-const formatMovementPct = (pctStr?: string | null): { text: string; tone: 'pos' | 'neg' | 'neu' } => {
-  if (!pctStr) return { text: '—', tone: 'neu' };
-  const num = parseFloat(pctStr);
-  if (!Number.isFinite(num)) return { text: '—', tone: 'neu' };
-  if (num > 0) return { text: `+${num.toFixed(2)}%`, tone: 'pos' };
-  if (num < 0) return { text: `${num.toFixed(2)}%`, tone: 'neg' };
-  return { text: '0.00%', tone: 'neu' };
-};
 
 export const WatchlistTable: React.FC<WatchlistTableProps> = ({
   items,
@@ -41,7 +21,8 @@ export const WatchlistTable: React.FC<WatchlistTableProps> = ({
 
   return (
     <section className={styles.listCard} aria-label="Watchlist Instruments">
-      <table className={styles.watchlistTable}>
+      <div className="overflow-x-auto w-full">
+        <table className={styles.watchlistTable}>
         <thead>
           <tr>
             <th>Instrument</th>
@@ -58,7 +39,7 @@ export const WatchlistTable: React.FC<WatchlistTableProps> = ({
             const targetNum = item.target_price ? parseFloat(item.target_price) : null;
             const isRemovingThis = isRemoving === item.id;
             const currSymbol = getCurrencySymbol(inst.currency);
-            const change24h = formatMovementPct(md.movement?.change_percent);
+            const change24h = formatSignedPercent(md.movement?.change_percent);
 
             return (
               <tr
@@ -192,7 +173,8 @@ export const WatchlistTable: React.FC<WatchlistTableProps> = ({
             );
           })}
         </tbody>
-      </table>
+        </table>
+      </div>
     </section>
   );
 };

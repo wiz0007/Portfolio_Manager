@@ -1,8 +1,11 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { investmentValuationApi } from '../../api/investmentValuationApi';
+import { invalidateDashboardQueries } from '@/features/dashboard/hooks/useDashboard';
+import { getApiErrorData } from '@/services/api/client';
 import { Button } from '@/shared/ui/Button';
+import { useDialogA11y } from '@/shared/hooks/useDialogA11y';
 
 export interface ManualValuationModalProps {
   portfolioId: string;
@@ -32,6 +35,8 @@ export const ManualValuationModal: React.FC<ManualValuationModalProps> = ({
   onSuccess,
 }) => {
   const queryClient = useQueryClient();
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  useDialogA11y({ isOpen: true, onClose, containerRef: dialogRef });
   const todayStr = getTodayLocalDate();
   const [amount, setAmount] = useState<string>(String(currentValue || ''));
   const [valuationDate, setValuationDate] = useState<string>(todayStr);
@@ -45,20 +50,18 @@ export const ManualValuationModal: React.FC<ManualValuationModalProps> = ({
       queryClient.invalidateQueries({ queryKey: ['investment', portfolioId, investmentId] });
       queryClient.invalidateQueries({ queryKey: ['investment-valuations', investmentId] });
       queryClient.invalidateQueries({ queryKey: ['investments'] });
-      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
-      queryClient.invalidateQueries({ queryKey: ['holdings'] });
       queryClient.invalidateQueries({ queryKey: ['portfolios'] });
-      queryClient.invalidateQueries({ queryKey: ['portfolio-performance'] });
-      queryClient.invalidateQueries({ queryKey: ['investment-performance'] });
-      queryClient.invalidateQueries({ queryKey: ['portfolio-allocation'] });
+      queryClient.invalidateQueries({ queryKey: ['analytics'] });
+      invalidateDashboardQueries(queryClient);
       onSuccess();
     },
-    onError: (err: any) => {
+    onError: (err: unknown) => {
+      const data = getApiErrorData<{ amount?: string[]; valuation_date?: string[]; detail?: string }>(err);
       const msg =
-        err?.data?.amount?.[0] ||
-        err?.data?.valuation_date?.[0] ||
-        err?.data?.detail ||
-        err?.message ||
+        data?.amount?.[0] ||
+        data?.valuation_date?.[0] ||
+        data?.detail ||
+        (err instanceof Error ? err.message : undefined) ||
         'Failed to record valuation snapshot.';
       setErrorMsg(msg);
     },
@@ -82,12 +85,20 @@ export const ManualValuationModal: React.FC<ManualValuationModalProps> = ({
 
   return (
     <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="manual-val-title"
+      role="presentation"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !mutation.isPending) onClose();
+      }}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4 overflow-y-auto"
     >
-      <div className="relative w-full max-w-md bg-theme-surface border border-theme-border rounded-2xl shadow-2xl overflow-hidden my-8">
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="manual-val-title"
+        className="relative w-full max-w-md max-h-[90dvh] overflow-y-auto bg-theme-surface border border-theme-border rounded-2xl shadow-2xl my-8 focus:outline-none"
+      >
         {/* Header */}
         <div className="flex items-center justify-between p-5 border-b border-theme-border bg-theme-card/40">
           <div>

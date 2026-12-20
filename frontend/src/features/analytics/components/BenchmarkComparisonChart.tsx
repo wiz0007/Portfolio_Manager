@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { NormalizedPoint } from '../types';
 import sectionStyles from '@/features/dashboard/components/DashboardSection.module.css';
 import styles from '../pages/AnalyticsPage.module.css';
@@ -17,7 +17,7 @@ const formatReturnPct = (val: number): string => {
   return `${sign}${val.toFixed(1)}%`;
 };
 
-export const BenchmarkComparisonChart: React.FC<BenchmarkComparisonChartProps> = ({
+export const BenchmarkComparisonChart: React.FC<BenchmarkComparisonChartProps> = React.memo(({
   points,
   benchmarkSymbol,
   targetName = 'Portfolio',
@@ -25,6 +25,13 @@ export const BenchmarkComparisonChart: React.FC<BenchmarkComparisonChartProps> =
   className = '',
 }) => {
   const [hoverIndex, setHoverIndex] = useState<number | null>(null);
+  const hoverRafRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (hoverRafRef.current !== null) cancelAnimationFrame(hoverRafRef.current);
+    };
+  }, []);
 
   const sortedPoints = useMemo(() => {
     return [...points].sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
@@ -151,8 +158,22 @@ export const BenchmarkComparisonChart: React.FC<BenchmarkComparisonChartProps> =
           <svg
             viewBox="0 0 800 180"
             preserveAspectRatio="none"
-            className="w-full h-full select-none"
-            onMouseLeave={() => setHoverIndex(null)}
+            className="w-full h-full select-none cursor-crosshair"
+            onMouseMove={(e) => {
+              if (coordinates.length === 0) return;
+              const rect = e.currentTarget.getBoundingClientRect();
+              if (rect.width <= 0) return;
+              const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+              const nextIdx = Math.round(ratio * (coordinates.length - 1));
+              if (hoverRafRef.current !== null) cancelAnimationFrame(hoverRafRef.current);
+              hoverRafRef.current = requestAnimationFrame(() => {
+                setHoverIndex((prev) => (prev === nextIdx ? prev : nextIdx));
+              });
+            }}
+            onMouseLeave={() => {
+              if (hoverRafRef.current !== null) cancelAnimationFrame(hoverRafRef.current);
+              setHoverIndex(null);
+            }}
           >
             <line x1="0" y1="12" x2="800" y2="12" stroke="currentColor" strokeOpacity="0.08" strokeDasharray="4 4" vectorEffect="non-scaling-stroke" />
             <line x1="0" y1={zeroLineY} x2="800" y2={zeroLineY} stroke="currentColor" strokeOpacity="0.22" strokeDasharray="3 3" vectorEffect="non-scaling-stroke" />
@@ -174,19 +195,6 @@ export const BenchmarkComparisonChart: React.FC<BenchmarkComparisonChartProps> =
                 vectorEffect="non-scaling-stroke"
               />
             )}
-
-            {coordinates.map((c, i) => (
-              <rect
-                key={i}
-                x={c.x - 800 / (2 * coordinates.length)}
-                y="0"
-                width={800 / coordinates.length}
-                height="180"
-                fill="transparent"
-                className="cursor-crosshair"
-                onMouseEnter={() => setHoverIndex(i)}
-              />
-            ))}
           </svg>
 
           {activeCoord && (
@@ -218,4 +226,4 @@ export const BenchmarkComparisonChart: React.FC<BenchmarkComparisonChartProps> =
       </div>
     </div>
   );
-};
+});

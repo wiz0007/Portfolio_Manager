@@ -65,13 +65,15 @@ class InvestmentTransactionListCreateView(generics.ListCreateAPIView):
         return InvestmentTransactionSerializer
 
     def get_investment(self):
-        inv_id = self.kwargs.get('investment_id')
-        return get_object_or_404(
-            Investment.objects.select_related('portfolio'),
-            id=inv_id,
-            user=self.request.user,
-            is_visible=True,
-        )
+        if not hasattr(self, '_cached_investment'):
+            inv_id = self.kwargs.get('investment_id')
+            self._cached_investment = get_object_or_404(
+                Investment.objects.select_related('portfolio'),
+                id=inv_id,
+                user=self.request.user,
+                is_visible=True,
+            )
+        return self._cached_investment
 
     def get_serializer_context(self):
         ctx = super().get_serializer_context()

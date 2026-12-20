@@ -1,6 +1,6 @@
 .shell {
   --shell-header-height: 3.75rem;
-  min-height: 100vh;
+  min-height: 100dvh;
   display: flex;
   background-color: var(--color-bg-app);
   color: var(--color-text-primary);
@@ -20,16 +20,16 @@
   flex-direction: column;
   position: sticky;
   top: 0;
-  height: 100vh;
-  max-height: 100vh;
+  height: 100dvh;
+  max-height: 100dvh;
   width: var(--layout-sidebar-width);
   flex-shrink: 0;
   overflow: hidden;
+  contain: layout style;
   z-index: var(--z-index-sidebar);
   background-color: var(--color-surface-base);
   border-right: 1px solid var(--color-border-subtle);
-  transition: width var(--motion-duration-normal) var(--motion-ease-out),
-              background-color var(--motion-duration-normal) var(--motion-ease-standard),
+  transition: background-color var(--motion-duration-normal) var(--motion-ease-standard),
               border-color var(--motion-duration-normal) var(--motion-ease-standard);
 }
 

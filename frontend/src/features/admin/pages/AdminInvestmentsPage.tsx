@@ -271,8 +271,15 @@ export const AdminInvestmentsPage: React.FC = () => {
                 {investments.map((inv) => (
                   <tr
                     key={inv.id}
+                    tabIndex={0}
                     onClick={() => navigate(`/admin-panel/investments/${inv.id}`)}
-                    className="hover:bg-theme-surface/40 cursor-pointer"
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        navigate(`/admin-panel/investments/${inv.id}`);
+                      }
+                    }}
+                    className="hover:bg-theme-surface/40 focus-visible:bg-theme-surface/40 cursor-pointer"
                   >
                     <td className="px-4 py-3">
                       <div className="font-medium text-theme-text">{inv.display_name}</div>
