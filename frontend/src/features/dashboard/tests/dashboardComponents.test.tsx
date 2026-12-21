@@ -199,6 +199,10 @@ describe('Dashboard Modular Components', () => {
         'href',
         '/portfolios/port-1?holding=inv-123'
       );
+      expect(screen.getAllByRole('link', { name: /View/i })[0]).toHaveAttribute(
+        'href',
+        '/portfolios/port-1?holding=inv-123'
+      );
     });
   });
 

@@ -109,13 +109,13 @@ class MarketDataService:
         )
 
     @classmethod
-<<<<<<< Updated upstream
     def persist_quote(cls, instrument: Instrument, quote_data):
         raise ValidationError(
             'Direct MarketDataPoint quote persistence is deprecated. '
             'Create a PriceObservation through the review and publication workflow.'
         )
-=======
+
+    @classmethod
     def get_latest_quotes_bulk(cls, instruments: Sequence[Instrument]) -> Dict[Any, ResolvedQuote]:
         """Resolve latest quotes and daily movements across instruments in bounded batch queries."""
         unique = list({inst.id: inst for inst in instruments}.values())
@@ -212,7 +212,6 @@ class MarketDataService:
                 notes=resolved.notes if resolved else '',
             )
         return quotes
->>>>>>> Stashed changes
 
     @classmethod
     def get_history(cls, instrument: Instrument, start_date: date, end_date: date, interval: str = '1D') -> List[Any]:

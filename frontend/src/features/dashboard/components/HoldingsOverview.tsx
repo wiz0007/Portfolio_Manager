@@ -345,7 +345,7 @@ export const HoldingsOverview: React.FC<HoldingsOverviewProps> = ({
                         ` (${isPos ? '+' : ''}${parseFloat(holding.gain_loss_percentage).toFixed(2)}%)`}
                     </span>
                     <Link
-                      to={`/investments/${holding.id}`}
+                      to={`/portfolios/${holding.portfolio_id}?holding=${holding.id}`}
                       className="text-xs font-semibold text-[var(--color-brand-primary)] inline-flex items-center gap-1 hover:underline shrink-0"
                     >
                       <span>View</span>

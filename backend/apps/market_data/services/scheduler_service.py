@@ -186,12 +186,24 @@ class MarketDataSchedulerService:
             logger.info("Scheduler: provider %s is disabled. Skipping job %s.", provider, job_name)
             return {'status': 'SKIPPED', 'reason': f'Provider {provider} disabled'}
 
+        publisher = SystemPublisher
+        if dry_run:
+            try:
+                result = cls._dispatch_job(job_name, dry_run=True, limit=limit, publisher=publisher)
+                result['status'] = 'DRY_RUN'
+                return result
+            except Exception as exc:
+                err_msg = str(exc)
+                failure_cat = 'NETWORK_ERROR' if 'timeout' in err_msg.lower() or 'connection' in err_msg.lower() else 'EXECUTION_ERROR'
+                logger.exception("Scheduler: Dry-run job %s failed: %s", job_name, err_msg)
+                return {'status': 'FAILED', 'error': err_msg, 'failure_category': failure_cat}
+
         # G12/G18: Distributed lock acquisition with unique token ownership verification
         import uuid
         lock_token = uuid.uuid4().hex
         lock_key = f"market_data_job_lock_{job_name}"
         acquired = cache.add(lock_key, lock_token, timeout=cls.LOCK_TIMEOUT_SECONDS)
-        if not acquired and not dry_run:
+        if not acquired:
             logger.warning("Scheduler: Job %s is currently locked by another worker. Skipping.", job_name)
             return {'status': 'LOCKED', 'reason': 'Another worker is executing this job'}
 
@@ -204,7 +216,6 @@ class MarketDataSchedulerService:
             'last_error': None,
         })
 
-        publisher = SystemPublisher
         try:
             result = cls._dispatch_job(job_name, dry_run=dry_run, limit=limit, publisher=publisher)
 

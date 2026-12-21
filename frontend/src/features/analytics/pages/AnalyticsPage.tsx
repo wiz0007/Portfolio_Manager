@@ -76,6 +76,9 @@ const getGrowthToneClass = (val: string | null | undefined): string => {
   return num > 0 ? styles.textPositive : styles.textNegative;
 };
 
+const toIstDateIso = (d: Date): string =>
+  d.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+
 export const AnalyticsPage: React.FC = () => {
   const { data: portfolios, isLoading: isPortfoliosLoading } = usePortfolios();
   const [selectedPortfolioId, setSelectedPortfolioId] = useState<string>('');
@@ -111,8 +114,8 @@ export const AnalyticsPage: React.FC = () => {
         return { startDate: undefined, endDate: undefined };
     }
     return {
-      startDate: start.toISOString().split('T')[0],
-      endDate: end.toISOString().split('T')[0],
+      startDate: toIstDateIso(start),
+      endDate: toIstDateIso(end),
     };
   }, [selectedRange]);
 

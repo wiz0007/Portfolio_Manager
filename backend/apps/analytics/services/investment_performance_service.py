@@ -149,13 +149,16 @@ class InvestmentPerformanceService:
                 })
 
             elif tx_type in ('SELL', 'WITHDRAWAL'):
-                match = LotMatchingEngine.match_fifo(
-                    open_lots=open_lots,
-                    sell_units=u,
-                    sell_price_per_unit=p,
-                    sell_fees=f,
-                    sell_taxes=t,
-                )
+                try:
+                    match = LotMatchingEngine.match_fifo(
+                        open_lots=open_lots,
+                        sell_units=u,
+                        sell_price_per_unit=p,
+                        sell_fees=f,
+                        sell_taxes=t,
+                    )
+                except ValueError:
+                    continue
                 disposal_matches[str(tx.id)] = match
                 cumulative_realized_pnl += match.realized_gain_loss
                 cash_flows.append(CashFlow(d, match.net_proceeds))

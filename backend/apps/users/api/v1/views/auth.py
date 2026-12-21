@@ -323,8 +323,6 @@ class PasswordResetConfirmView(APIView):
         serializer = PasswordResetConfirmSerializer(data=request.data, context={'reset_user': reset_user})
         serializer.is_valid(raise_exception=True)
 
-        from django.core.exceptions import ValidationError as DjangoValidationError
-
         try:
             PasswordResetService.confirm_password_reset_by_token(
                 uid=serializer.validated_data['uid'],

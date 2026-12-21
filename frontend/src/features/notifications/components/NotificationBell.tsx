@@ -155,21 +155,6 @@ export const NotificationBell: React.FC = () => {
                     <p className="text-[11px] text-theme-text-secondary mt-1 leading-relaxed break-words">
                       {item.message}
                     </p>
-<<<<<<< Updated upstream
-                    {item.metadata?.instrument_symbol && (
-                      <div className="mt-1 flex items-center gap-2 text-[10px] text-theme-text-muted">
-                        <span className="font-mono bg-theme-card px-1.5 py-0.5 rounded border border-theme-border">
-                          {item.metadata.instrument_symbol}
-                        </span>
-                        {item.metadata.target_price && (
-                          <span>Target: ₹{item.metadata.target_price}</span>
-                        )}
-                        {item.metadata.observed_price && (
-                          <span>Observed: ₹{item.metadata.observed_price}</span>
-                        )}
-                      </div>
-                    )}
-=======
                     {(() => {
                       const meta = item.data || item.metadata;
                       const symRaw = meta?.symbol || meta?.instrument_symbol;
@@ -192,7 +177,6 @@ export const NotificationBell: React.FC = () => {
                         </div>
                       );
                     })()}
->>>>>>> Stashed changes
                   </div>
                   {!item.is_read && (
                     <button

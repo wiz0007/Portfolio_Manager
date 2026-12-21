@@ -4,11 +4,8 @@ import { InstrumentSearch } from '@/features/market-data/components/InstrumentSe
 import { Instrument } from '@/features/market-data/types';
 import { useAddWatchlistItem } from '../hooks/useWatchlist';
 import { Button } from '@/shared/ui/Button';
-<<<<<<< Updated upstream
-=======
 import { getApiErrorData } from '@/services/api/client';
 import { useDialogA11y } from '@/shared/hooks/useDialogA11y';
->>>>>>> Stashed changes
 
 interface AddToWatchlistModalProps {
   isOpen: boolean;
@@ -62,8 +59,9 @@ export const AddToWatchlistModal: React.FC<AddToWatchlistModalProps> = ({
           setTargetPrice('');
           onClose();
         },
-        onError: (err: any) => {
-          const detail = err?.response?.data?.detail || err?.message || 'Failed to add instrument to watchlist.';
+        onError: (err: unknown) => {
+          const fallback = err instanceof Error ? err.message : undefined;
+          const detail = getApiErrorData<{ detail?: string }>(err)?.detail || fallback || 'Failed to add instrument to watchlist.';
           setErrorMessage(detail);
         },
       }

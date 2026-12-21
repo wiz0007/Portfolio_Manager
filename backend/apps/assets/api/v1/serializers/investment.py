@@ -148,14 +148,9 @@ def _resolve_detail_attr_and_instance(investment: Investment):
     return None, None
 
 
-<<<<<<< Updated upstream
-=======
 def _get_detail_instance(investment: Investment):
     _, detail_obj = _resolve_detail_attr_and_instance(investment)
     return detail_obj
-
-
->>>>>>> Stashed changes
 class InvestmentListSerializer(serializers.ModelSerializer):
     instrument = serializers.PrimaryKeyRelatedField(read_only=True)
 
@@ -317,7 +312,7 @@ class InvestmentCreateSerializer(serializers.ModelSerializer):
         check_no_immutable_fields(clean_details, is_creation=True)
         validator_cls = get_detail_validator(category, asset_type, is_creation=True)
         if validator_cls:
-            validator = validator_cls(data=clean_details)
+            validator = validator_cls(data=clean_details, context={'asset_type': asset_type})
             if not validator.is_valid():
                 raise serializers.ValidationError({'details': validator.errors})
             # Store validated details preserving original raw inputs
@@ -469,8 +464,13 @@ class InvestmentCreateSerializer(serializers.ModelSerializer):
                 qty = Decimal(str(details_data.get('quantity', 0)))
                 buy_price = Decimal(str(details_data.get('purchase_price') or details_data.get('purchase_price_per_share') or details_data.get('average_buy_price') or details_data.get('buy_price', 0)))
                 p_date = details_data.get('purchase_date') or timezone.now().date()
-                fees = Decimal(str(details_data.get('brokerage') or details_data.get('brokerage_fees', 0)))
-                taxes = Decimal(str(details_data.get('stt_charges') or details_data.get('statutory_taxes', 0)))
+                fees = Decimal(str(details_data.get('brokerage') or details_data.get('brokerage_fees') or 0))
+                taxes = Decimal(str(
+                    details_data.get('stt_charges')
+                    or details_data.get('statutory_taxes')
+                    or details_data.get('taxes')
+                    or 0
+                ))
                 EquityDetail.objects.create(
                     investment=investment,
                     company_name=details_data.get('stock_name', details_data.get('company_name', display_name)),
@@ -524,14 +524,20 @@ class InvestmentCreateSerializer(serializers.ModelSerializer):
             elif category == 'gold':
                 p_price = Decimal(str(details_data.get('purchase_price_per_gram', details_data.get('purchase_price', 0))))
                 p_date = details_data.get('purchase_date') or timezone.now().date()
-                making = Decimal(str(details_data.get('making_charges', 0)))
-                gst = Decimal(str(details_data.get('gst_paid', details_data.get('gst_amount', 0))))
+                making = Decimal(str(details_data.get('making_charges') or details_data.get('brokerage_fees') or 0))
+                gst = Decimal(str(details_data.get('gst_paid') or details_data.get('gst_amount') or 0))
                 weight = details_data.get('gross_weight_grams') or details_data.get('weight_grams')
                 weight_dec = Decimal(str(weight)) if weight is not None else None
                 GoldDetail.objects.create(
                     investment=investment,
-                    item_name=details_data.get('item_name', display_name),
-                    gold_type=details_data.get('form_factor', details_data.get('gold_type', 'PHYSICAL')),
+                    item_name=(
+                        details_data.get('item_name')
+                        or details_data.get('fund_name')
+                        or details_data.get('series_name')
+                        or details_data.get('provider')
+                        or display_name
+                    ),
+                    gold_type=details_data.get('form_factor') or details_data.get('gold_type') or details_data.get('gold_form') or 'PHYSICAL',
                     weight_grams=weight_dec,
                     purity_karat=Decimal(str(details_data.get('purity_karats', details_data.get('purity_karat', 24)))),
                     purchase_price=p_price,
@@ -542,7 +548,12 @@ class InvestmentCreateSerializer(serializers.ModelSerializer):
                     coupon_rate_pct=details_data.get('coupon_rate_pct'),
                     maturity_date=details_data.get('maturity_date'),
                 )
-                if 'purchase_price_per_gram' in details_data and weight_dec:
+                is_per_unit_etf = (
+                    asset_type == 'gold_etf'
+                    and 'purchase_price_total' not in details_data
+                    and 'purchase_amount' not in details_data
+                )
+                if (('purchase_price_per_gram' in details_data) or is_per_unit_etf) and weight_dec:
                     base_cost = weight_dec * p_price
                 else:
                     base_cost = p_price
@@ -730,7 +741,8 @@ class InvestmentUpdateSerializer(serializers.ModelSerializer):
             if instance:
                 validator_cls = get_detail_validator(instance.category, instance.asset_type, is_creation=False)
                 if validator_cls:
-                    val = validator_cls(data=details, partial=True)
+                    detail_obj = _get_detail_instance(instance)
+                    val = validator_cls(instance=detail_obj, data=details, partial=True)
                     if not val.is_valid():
                         raise serializers.ValidationError({'details': val.errors})
                     self._validated_details = {**details, **val.validated_data}
@@ -759,20 +771,7 @@ class InvestmentUpdateSerializer(serializers.ModelSerializer):
 
             # Securely update child details if provided
             if details_data and isinstance(details_data, dict):
-                detail_model = None
-                for attr_name in [
-                    'cash_detail',
-                    'deposit_detail',
-                    'bond_detail',
-                    'equity_detail',
-                    'mutual_fund_detail',
-                    'gold_detail',
-                    'real_estate_detail',
-                    'crypto_detail',
-                ]:
-                    if hasattr(instance, attr_name):
-                        detail_model = getattr(instance, attr_name)
-                        break
+                detail_model = _get_detail_instance(instance)
 
                 if detail_model:
                     # Explicit whitelist of non-relational fields

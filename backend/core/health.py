@@ -6,6 +6,8 @@ from rest_framework import permissions, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.admin_panel.permissions import IsAdminStaffUser
+
 logger = logging.getLogger(__name__)
 
 
@@ -58,7 +60,7 @@ class HealthObservabilityView(APIView):
     outbox queue depths, and market data scheduler state (G30).
     """
 
-    permission_classes = [permissions.IsAdminUser]
+    permission_classes = [IsAdminStaffUser]
 
     @extend_schema(
         summary="System Operational Observability",

@@ -219,8 +219,6 @@ class PriceObservationSerializer(serializers.ModelSerializer):
             'updated_at',
         ]
 
-<<<<<<< Updated upstream
-=======
     def _is_privileged(self) -> bool:
         request = self.context.get('request') if hasattr(self, 'context') else None
         user = getattr(request, 'user', None)
@@ -252,8 +250,6 @@ class PriceObservationSerializer(serializers.ModelSerializer):
             data.pop('recorded_by_email', None)
             data.pop('published_by_email', None)
         return data
-
->>>>>>> Stashed changes
     def validate(self, attrs):
         attrs = super().validate(attrs)
         if not attrs.get('series'):

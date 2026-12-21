@@ -109,7 +109,7 @@ class DashboardService:
             if latest_val:
                 val_date = latest_val.valuation_date
                 now_date = datetime.now(timezone.utc).date()
-                max_age_days = 365 if getattr(inv, 'asset_category', None) == AssetCategory.REAL_ESTATE else 90
+                max_age_days = 365 if inv.category == AssetCategory.REAL_ESTATE else 90
                 if (now_date - val_date).days > max_age_days:
                     return (
                         'stale',

@@ -46,14 +46,8 @@ export const InstrumentSearch: React.FC<InstrumentSearchProps> = ({
         setResults(data);
         setIsOpen(true);
         setSelectedIndex(-1);
-<<<<<<< Updated upstream
-      } catch (err) {
-        console.error('Failed to search instruments:', err);
-        setResults([]);
-=======
       } catch {
         if (!cancelled) setResults([]);
->>>>>>> Stashed changes
       } finally {
         if (!cancelled) setIsLoading(false);
       }

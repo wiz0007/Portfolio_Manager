@@ -108,3 +108,108 @@ def test_production_settings_rejects_empty_wildcard_or_malformed_admin_allowlist
         reload_settings_modules()
         with pytest.raises(ImproperlyConfigured):
             importlib.import_module("config.settings.production")
+
+
+@pytest.mark.parametrize(
+    "override_key,override_val",
+    [
+        ("EMAIL_BACKEND", "django.core.mail.backends.locmem.EmailBackend"),
+        ("EMAIL_BACKEND", "django.core.mail.backends.dummy.EmailBackend"),
+        ("CORS_ALLOWED_ORIGINS", "http://portfolio.example.com"),
+        ("CSRF_TRUSTED_ORIGINS", "http://portfolio.example.com"),
+    ],
+)
+def test_production_settings_rejects_non_real_email_and_non_https_origins(override_key, override_val):
+    """Ensure staging/production rejects non-SMTP test backends and insecure HTTP origins."""
+    env = {
+        "DATABASE_URL": "postgresql://user:pass@localhost:5432/testdb",
+        "NEON_STORAGE_DATABASE_URL": "postgresql://user:pass@remotehost:5432/storagedb",
+        "SECRET_KEY": "a-very-secure-production-secret-key-that-is-not-insecure",
+        "ALLOWED_HOSTS": "api.portfolio.example.com",
+        "EMAIL_BACKEND": "django.core.mail.backends.smtp.EmailBackend",
+        "DEFAULT_FROM_EMAIL": "notifications@portfolio.example.com",
+        "FRONTEND_BASE_URL": "https://portfolio.example.com",
+        "CORS_ALLOWED_ORIGINS": "https://portfolio.example.com",
+        "CSRF_TRUSTED_ORIGINS": "https://portfolio.example.com",
+        "ADMIN_ALLOWED_EMAILS": "admin@portfolio.example.com",
+        override_key: override_val,
+    }
+    with mock.patch.dict(os.environ, env, clear=False):
+        reload_settings_modules()
+        with pytest.raises(ImproperlyConfigured):
+            importlib.import_module("config.settings.production")
+
+
+def test_production_settings_supports_samesite_none_for_cross_origin_staging():
+    """Verify cross-origin frontends (e.g. Vercel -> backend host) can opt into SameSite=None with Secure=True."""
+    env = {
+        "DATABASE_URL": "postgresql://user:pass@localhost:5432/testdb",
+        "NEON_STORAGE_DATABASE_URL": "postgresql://user:pass@remotehost:5432/storagedb",
+        "SECRET_KEY": "a-very-secure-production-secret-key-that-is-not-insecure",
+        "ALLOWED_HOSTS": "api.portfolio.example.com",
+        "EMAIL_BACKEND": "django.core.mail.backends.smtp.EmailBackend",
+        "DEFAULT_FROM_EMAIL": "notifications@portfolio.example.com",
+        "FRONTEND_BASE_URL": "https://portfolio.example.com/",
+        "CORS_ALLOWED_ORIGINS": "https://portfolio.example.com/",
+        "CSRF_TRUSTED_ORIGINS": "https://portfolio.example.com/",
+        "ADMIN_ALLOWED_EMAILS": "admin@portfolio.example.com",
+        "SESSION_COOKIE_SAMESITE": "none",
+        "CSRF_COOKIE_SAMESITE": "none",
+    }
+    with mock.patch.dict(os.environ, env, clear=False):
+        reload_settings_modules()
+        mod = importlib.import_module("config.settings.production")
+        assert mod.SESSION_COOKIE_SAMESITE == "None"
+        assert mod.CSRF_COOKIE_SAMESITE == "None"
+        assert mod.SESSION_COOKIE_SECURE is True
+        assert mod.CORS_ALLOWED_ORIGINS == ["https://portfolio.example.com"]
+        assert mod.CSRF_TRUSTED_ORIGINS == ["https://portfolio.example.com"]
+        assert mod.FRONTEND_BASE_URL == "https://portfolio.example.com"
+
+
+@pytest.mark.parametrize(
+    "quoted_db_url",
+    [
+        '"postgresql://user:pass@localhost:5432/testdb"',
+        "'postgresql://user:pass@localhost:5432/testdb'",
+        "psql 'postgresql://user:pass@localhost:5432/testdb'",
+    ],
+)
+def test_production_settings_normalizes_quoted_or_psql_database_urls(quoted_db_url):
+    """Ensure accidental quotes or 'psql' CLI prefixes around DB URLs do not fail with UnknownSchemeError."""
+    env = {
+        "DATABASE_URL": quoted_db_url,
+        "NEON_STORAGE_DATABASE_URL": '"postgresql://user:pass@remotehost:5432/storagedb"',
+        "SECRET_KEY": "a-very-secure-production-secret-key-that-is-not-insecure",
+        "RENDER_EXTERNAL_HOSTNAME": "portfolio-manager.onrender.com",
+        "EMAIL_BACKEND": "django.core.mail.backends.smtp.EmailBackend",
+        "DEFAULT_FROM_EMAIL": "notifications@portfolio.example.com",
+        "FRONTEND_BASE_URL": "https://portfolio.example.com",
+        "CORS_ALLOWED_ORIGINS": "https://portfolio.example.com",
+        "CSRF_TRUSTED_ORIGINS": "https://portfolio.example.com",
+        "ADMIN_ALLOWED_EMAILS": "admin@portfolio.example.com",
+    }
+    clean_env = {k: v for k, v in os.environ.items() if k != "ALLOWED_HOSTS"}
+    clean_env.update(env)
+    with mock.patch.dict(os.environ, clean_env, clear=True):
+        reload_settings_modules()
+        mod = importlib.import_module("config.settings.production")
+        assert mod.DATABASES["default"]["NAME"] == "testdb"
+        assert mod.DATABASES["market_data"]["NAME"] == "storagedb"
+        assert mod.ALLOWED_HOSTS == ["portfolio-manager.onrender.com"]
+
+
+@pytest.mark.parametrize(
+    "placeholder_url",
+    [
+        "<your primary Neon PostgreSQL URL>",
+        "://missing-scheme",
+    ],
+)
+def test_production_settings_rejects_placeholder_or_schemeless_db_url_clearly(placeholder_url):
+    """Ensure unreplaced placeholders fail with ImproperlyConfigured rather than dj_database_url UnknownSchemeError."""
+    with mock.patch.dict(os.environ, {"DATABASE_URL": placeholder_url}, clear=False):
+        reload_settings_modules()
+        with pytest.raises(ImproperlyConfigured) as exc_info:
+            importlib.import_module("config.settings.production")
+        assert "Invalid database URL configuration" in str(exc_info.value)

@@ -1,8 +1,4 @@
 -r base.txt
 gunicorn>=21.2.0
-<<<<<<< Updated upstream
-uvicorn>=0.28.0
-=======
 whitenoise>=6.7.0
->>>>>>> Stashed changes
 

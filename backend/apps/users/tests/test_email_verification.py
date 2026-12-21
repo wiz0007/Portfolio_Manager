@@ -161,3 +161,17 @@ class TestEmailVerification:
 
         assert results.count(True) == 3
         assert results.count(False) == 5
+
+    def test_verify_token_suppresses_demo_account_without_crashing(self, api_client):
+        """Verifying a token generated for a demo account rejects safely with 400 rather than 500 ValueError."""
+        demo_user = User.objects.create_user(
+            email="demo_verify@demo.portfoliomanager.local",
+            password=None,
+            full_name="Demo Verify",
+            is_demo=True,
+        )
+        token = EmailVerificationService.generate_token(demo_user)
+        response = api_client.post('/api/v1/auth/verify-email/', {"token": token}, format='json')
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        demo_user.refresh_from_db()
+        assert demo_user.is_email_verified is False

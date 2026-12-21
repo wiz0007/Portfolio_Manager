@@ -320,3 +320,88 @@ class TestInvestmentAPI:
         hard_del_res = client_a.delete(f'/api/v1/portfolios/{portfolio_a.id}/investments/{empty_inv.id}/')
         assert hard_del_res.status_code == status.HTTP_204_NO_CONTENT
         assert not Investment.objects.filter(id=empty_inv.id).exists()
+
+    def test_bond_gold_etf_physical_gold_and_stock_tax_payloads(self, client_a, portfolio_a):
+        """Verify frontend payload keys (purchase_price_per_unit, gold_form, brokerage_fees, taxes) map accurately."""
+        from decimal import Decimal
+
+        # Bond using purchase_price_per_unit
+        bond_res = client_a.post(
+            f'/api/v1/portfolios/{portfolio_a.id}/investments/',
+            {
+                "category": "fixed_income",
+                "asset_type": "bond_holding",
+                "display_name": "REC 2030 NCD",
+                "details": {
+                    "issuer_name": "REC Limited",
+                    "bond_name": "REC 2030 NCD",
+                    "face_value": 1000,
+                    "quantity": 5,
+                    "purchase_price_per_unit": 980,
+                    "maturity_date": "2030-12-31",
+                },
+            },
+            format='json',
+        )
+        assert bond_res.status_code == status.HTTP_201_CREATED
+        assert Decimal(bond_res.json()["initial_value"]) == Decimal('4900.0000')
+
+        # Gold ETF using units, per-unit purchase_price, brokerage_fees
+        etf_res = client_a.post(
+            f'/api/v1/portfolios/{portfolio_a.id}/investments/',
+            {
+                "category": "gold",
+                "asset_type": "gold_etf",
+                "display_name": "Gold BeES",
+                "details": {
+                    "item_name": "Gold BeES",
+                    "units": 10,
+                    "purchase_price": 65,
+                    "brokerage_fees": 15,
+                },
+            },
+            format='json',
+        )
+        assert etf_res.status_code == status.HTTP_201_CREATED
+        assert Decimal(etf_res.json()["current_value"]) == Decimal('650.0000')
+        assert Decimal(etf_res.json()["initial_value"]) == Decimal('665.0000')
+
+        # Physical Gold preserving gold_form
+        phys_res = client_a.post(
+            f'/api/v1/portfolios/{portfolio_a.id}/investments/',
+            {
+                "category": "gold",
+                "asset_type": "physical_gold",
+                "display_name": "Gold Coin",
+                "details": {
+                    "item_name": "MMTC Coin",
+                    "gold_form": "COIN",
+                    "gross_weight_grams": 10,
+                    "purchase_price_total": 75000,
+                },
+            },
+            format='json',
+        )
+        assert phys_res.status_code == status.HTTP_201_CREATED
+        assert phys_res.json()["details"]["gold_type"] == "COIN"
+
+        # Equity preserving taxes alias
+        eq_res = client_a.post(
+            f'/api/v1/portfolios/{portfolio_a.id}/investments/',
+            {
+                "category": "equity",
+                "asset_type": "listed_stock",
+                "display_name": "INFY",
+                "details": {
+                    "company_name": "Infosys",
+                    "symbol": "INFY",
+                    "quantity": 10,
+                    "purchase_price_per_share": 1000,
+                    "taxes": 25,
+                },
+            },
+            format='json',
+        )
+        assert eq_res.status_code == status.HTTP_201_CREATED
+        assert Decimal(eq_res.json()["details"]["statutory_taxes"]) == Decimal('25.0000')
+        assert Decimal(eq_res.json()["initial_value"]) == Decimal('10025.0000')

@@ -94,14 +94,10 @@ class AllocationAnalyticsService:
 
             inv_curr = getattr(inv, 'currency', reporting_curr)
             if inv_curr != reporting_curr:
-<<<<<<< Updated upstream
-                c_val, _, _ = FXConversionService.convert_amount(c_val, inv_curr, reporting_curr, effective_date)
-=======
                 rate, fx_status = rate_lookup(inv_curr, effective_date)
                 if fx_status == 'MISSING' or rate is None:
                     continue
                 c_val = (c_val * rate).quantize(four_places, rounding=ROUND_HALF_UP)
->>>>>>> Stashed changes
 
             total_val += c_val
 

@@ -31,6 +31,8 @@ export const AllocationBreakdownCard: React.FC<AllocationBreakdownCardProps> = (
   asOfDate,
   onAsOfDateChange,
 }) => {
+  const maxMarketDate = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+
   return (
     <section className={`${sectionStyles.panel} ${className}`.trim()}>
       <div className={sectionStyles.panelHeader}>
@@ -49,8 +51,12 @@ export const AllocationBreakdownCard: React.FC<AllocationBreakdownCardProps> = (
             <input
               id="alloc-as-of"
               type="date"
+              max={maxMarketDate}
               value={asOfDate || ''}
-              onChange={(e) => onAsOfDateChange(e.target.value)}
+              onChange={(e) => {
+                const nextDate = e.target.value;
+                onAsOfDateChange(nextDate && nextDate > maxMarketDate ? maxMarketDate : nextDate);
+              }}
               className={styles.dateInput}
             />
           </div>

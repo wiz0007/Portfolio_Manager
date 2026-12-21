@@ -1,9 +1,6 @@
-<<<<<<< Updated upstream
-=======
 import hashlib
 import json
 import uuid
->>>>>>> Stashed changes
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -112,7 +109,10 @@ class InstrumentViewSet(viewsets.ReadOnlyModelViewSet):
         asset_class = request.query_params.get('asset_class')
         exchange = request.query_params.get('exchange')
         product_type = request.query_params.get('product_type')
-        limit = min(int(request.query_params.get('limit', 20)), 100)
+        try:
+            limit = max(1, min(int(request.query_params.get('limit', 20)), 100))
+        except (TypeError, ValueError):
+            limit = 20
 
         if not query and not asset_class and not exchange and not product_type:
             return Response([])
@@ -140,7 +140,10 @@ class InstrumentViewSet(viewsets.ReadOnlyModelViewSet):
             return Response({'detail': 'Search query exceeds 100 characters.'}, status=status.HTTP_400_BAD_REQUEST)
         plan_type = request.query_params.get('plan_type')
         option_type = request.query_params.get('option_type')
-        limit = min(int(request.query_params.get('limit', 50)), 100)
+        try:
+            limit = max(1, min(int(request.query_params.get('limit', 50)), 100))
+        except (TypeError, ValueError):
+            limit = 50
 
         qs = Instrument.objects.select_related('reference_data').filter(
             asset_class='MUTUAL_FUND',
@@ -351,17 +354,22 @@ class MarketDataQuoteView(APIView):
 
         qs = Instrument.objects.filter(is_active=True)
         if ids_str:
-            ids = [i.strip() for i in ids_str.split(',') if i.strip()]
+            raw_ids = [i.strip() for i in ids_str.split(',') if i.strip()]
+            if len(raw_ids) > 100:
+                return Response({'detail': 'Cannot query more than 100 instrument IDs at once.'}, status=status.HTTP_400_BAD_REQUEST)
+            ids = []
+            for raw_id in raw_ids:
+                try:
+                    ids.append(str(uuid.UUID(raw_id)))
+                except (ValueError, TypeError):
+                    return Response({'detail': f'Invalid instrument UUID: {raw_id}'}, status=status.HTTP_400_BAD_REQUEST)
             instruments = list(qs.filter(id__in=ids))
         else:
             symbols = [s.strip().upper() for s in symbols_str.split(',') if s.strip()]
-<<<<<<< Updated upstream
-=======
             if len(symbols) > 100:
                 return Response({'detail': 'Cannot query more than 100 symbols at once.'}, status=status.HTTP_400_BAD_REQUEST)
             if any(len(sym) > 64 for sym in symbols):
                 return Response({'detail': 'Instrument symbol length exceeds 64 characters.'}, status=status.HTTP_400_BAD_REQUEST)
->>>>>>> Stashed changes
             instruments = list(qs.filter(symbol__in=symbols))
 
         quotes_by_inst = MarketDataService.get_latest_quotes_bulk(instruments)

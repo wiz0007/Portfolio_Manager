@@ -224,3 +224,26 @@ class TestAIInsightsAPI:
 
             assert response.status_code == status.HTTP_400_BAD_REQUEST
             assert 'refused' in response.data['error']['message']
+
+    def test_explain_rejects_oversized_idempotency_key_and_rolls_back_quota_on_failure(self, auth_client, auth_user, sample_portfolio):
+        long_key_res = auth_client.post(
+            '/api/v1/ai/explain/',
+            {'portfolio_id': str(sample_portfolio.id), 'question': 'Explain returns'},
+            format='json',
+            HTTP_IDEMPOTENCY_KEY='k' * 300,
+        )
+        assert long_key_res.status_code == status.HTTP_400_BAD_REQUEST
+        assert long_key_res.data['error']['code'] == 'INVALID_IDEMPOTENCY_KEY'
+
+        daily_cache_key = f"ai_quota:{auth_user.id}:{date.today().isoformat()}"
+        assert cache.get(daily_cache_key) is None
+
+        with patch('apps.ai_insights.services.insight_generator.OpenAIResponsesClient.is_configured', True), \
+             patch('apps.ai_insights.services.insight_generator.OpenAIResponsesClient.generate_explanation', side_effect=AITimeoutError("Timed out")):
+            fail_res = auth_client.post(
+                '/api/v1/ai/explain/',
+                {'portfolio_id': str(sample_portfolio.id), 'question': 'Explain returns'},
+                format='json',
+            )
+            assert fail_res.status_code == status.HTTP_504_GATEWAY_TIMEOUT
+        assert cache.get(daily_cache_key) == 0

@@ -110,12 +110,18 @@ export function useCancelAccountDeletion() {
 export function useChangePassword() {
   return useMutation({
     mutationFn: (payload: ChangePasswordPayload) => authService.changePassword(payload),
+    onSuccess: () => {
+      resetCsrfCache();
+    },
   });
 }
 
 export function useRevokeOtherSessions() {
   return useMutation({
     mutationFn: () => authService.revokeOtherSessions(),
+    onSuccess: () => {
+      resetCsrfCache();
+    },
   });
 }
 
@@ -148,6 +154,7 @@ export function useConfirmPasswordReset() {
   return useMutation({
     mutationFn: (payload: PasswordResetConfirmPayload) => authService.confirmPasswordReset(payload),
     onSuccess: () => {
+      resetCsrfCache();
       queryClient.clear();
       queryClient.setQueryData(AUTH_USER_QUERY_KEY, null);
     },

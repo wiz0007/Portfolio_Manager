@@ -88,30 +88,6 @@ class AlertEvaluationService:
                 )
             )
 
-<<<<<<< Updated upstream
-                if not already_notified:
-                    notif = Notification.objects.create(
-                        user=item.user,
-                        title=f"Price Alert: {instrument.symbol}",
-                        message=(
-                            f"{instrument.symbol} reached or crossed your target price of "
-                            f"{currency} {target:,.2f}. Current market price: {currency} {current_price:,.2f}."
-                        ),
-                        notification_type=Notification.NotificationType.PRICE_ALERT,
-                        data={
-                            'instrument_id': str(instrument.id),
-                            'symbol': instrument.symbol,
-                            'target_price': str(target),
-                            'current_price': str(current_price),
-                            'currency': currency,
-                        },
-                    )
-                    created_notifications.append(notif)
-                    logger.info(
-                        "Created watchlist price alert notification for user %s: %s @ %s",
-                        item.user.email, instrument.symbol, current_price,
-                    )
-=======
         if not to_create:
             return []
 
@@ -121,6 +97,5 @@ class AlertEvaluationService:
                 "Created watchlist price alert notification for user_id=%s: %s @ %s",
                 notif.user_id, instrument.symbol, current_price,
             )
->>>>>>> Stashed changes
 
         return created_notifications

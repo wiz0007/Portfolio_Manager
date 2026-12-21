@@ -3,11 +3,8 @@ from pathlib import Path
 from urllib.parse import unquote
 
 import dj_database_url
-<<<<<<< Updated upstream
-=======
 from corsheaders.defaults import default_headers
 from django.core.exceptions import ImproperlyConfigured
->>>>>>> Stashed changes
 from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
@@ -103,8 +100,6 @@ except ImportError:
     except ImportError:
         DATABASE_ENGINE = 'django_pg8000'
 
-<<<<<<< Updated upstream
-=======
 def _clean_database_url(url: str | None) -> str:
     if not url:
         return ''
@@ -121,14 +116,10 @@ def _clean_database_url(url: str | None) -> str:
 DB_CONN_MAX_AGE = int(os.getenv('DB_CONN_MAX_AGE', '60'))
 
 
->>>>>>> Stashed changes
 def _parse_database_url(url: str):
-    if not url:
+    cleaned = _clean_database_url(url)
+    if not cleaned:
         return None
-<<<<<<< Updated upstream
-    ssl_require = 'neon.tech' in url or 'sslmode=require' in url
-    parsed = dj_database_url.parse(url, conn_max_age=0, ssl_require=ssl_require)
-=======
     if cleaned.startswith('<') or '://' not in cleaned or cleaned.startswith('://'):
         raise ImproperlyConfigured(
             "Invalid database URL configuration: expected a valid database scheme "
@@ -146,7 +137,6 @@ def _parse_database_url(url: str):
         raise ImproperlyConfigured(
             "Invalid database URL scheme or format; expected a valid 'postgresql://' connection string."
         ) from exc
->>>>>>> Stashed changes
     if parsed.get('PASSWORD'):
         parsed['PASSWORD'] = unquote(parsed['PASSWORD'])
     parsed['ENGINE'] = DATABASE_ENGINE
@@ -237,13 +227,15 @@ REST_FRAMEWORK = {
 }
 
 # Cookie & Session Security
+def _parse_samesite(env_name: str, default: str = 'Lax') -> str:
+    raw = os.getenv(env_name, default).strip()
+    normalized = raw.capitalize() if raw.lower() in ('lax', 'strict', 'none') else raw
+    return normalized if normalized in ('Lax', 'Strict', 'None') else default
+
+
 SESSION_ENGINE = 'django.contrib.sessions.backends.db'
 SESSION_COOKIE_AGE = 60 * 60 * 24 * 7  # 7 days
 SESSION_COOKIE_HTTPONLY = True
-<<<<<<< Updated upstream
-SESSION_COOKIE_SAMESITE = 'Lax'
-SESSION_SAVE_EVERY_REQUEST = True
-=======
 SESSION_COOKIE_SAMESITE = _parse_samesite('SESSION_COOKIE_SAMESITE', 'Lax')
 SESSION_COOKIE_SECURE = os.getenv('SESSION_COOKIE_SECURE', 'False').lower() in ('true', '1', 't')
 SESSION_SAVE_EVERY_REQUEST = False
@@ -275,15 +267,15 @@ LOGGING = {
         'level': LOG_LEVEL,
     },
 }
->>>>>>> Stashed changes
 
 CSRF_COOKIE_HTTPONLY = False
-CSRF_COOKIE_SAMESITE = 'Lax'
+CSRF_COOKIE_SAMESITE = _parse_samesite('CSRF_COOKIE_SAMESITE', 'Lax')
+CSRF_COOKIE_SECURE = os.getenv('CSRF_COOKIE_SECURE', 'False').lower() in ('true', '1', 't')
 CSRF_USE_SESSIONS = False
 
 # CORS and CSRF Origins
 CORS_ALLOWED_ORIGINS = [
-    origin.strip()
+    origin.strip().rstrip('/')
     for origin in os.getenv('CORS_ALLOWED_ORIGINS', 'http://localhost:5173,http://127.0.0.1:5173').split(',')
     if origin.strip()
 ]
@@ -298,7 +290,7 @@ CORS_ALLOW_HEADERS = [
 CORS_EXPOSE_HEADERS = ['ETag', 'X-Request-ID']
 
 CSRF_TRUSTED_ORIGINS = [
-    origin.strip()
+    origin.strip().rstrip('/')
     for origin in os.getenv('CSRF_TRUSTED_ORIGINS', 'http://localhost:5173,http://127.0.0.1:5173').split(',')
     if origin.strip()
 ]
@@ -319,7 +311,7 @@ EMAIL_HOST_USER = os.getenv('EMAIL_HOST_USER', '')
 EMAIL_HOST_PASSWORD = os.getenv('EMAIL_HOST_PASSWORD', '')
 EMAIL_USE_TLS = os.getenv('EMAIL_USE_TLS', 'True').lower() in ('true', '1', 't')
 DEFAULT_FROM_EMAIL = os.getenv('DEFAULT_FROM_EMAIL', 'noreply@portfoliomanager.local')
-FRONTEND_BASE_URL = os.getenv('FRONTEND_BASE_URL', 'http://localhost:5173')
+FRONTEND_BASE_URL = os.getenv('FRONTEND_BASE_URL', 'http://localhost:5173').strip().rstrip('/')
 EMAIL_VERIFICATION_TIMEOUT = int(os.getenv('EMAIL_VERIFICATION_TIMEOUT', '1800'))
 PASSWORD_RESET_TIMEOUT = int(os.getenv('PASSWORD_RESET_TIMEOUT', '1800'))  # 30 minutes
 

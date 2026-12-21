@@ -303,13 +303,17 @@ class DepositDetailUpdateValidator(serializers.ModelSerializer):
 
 class BondDetailCreateValidator(serializers.ModelSerializer):
     bond_name = serializers.CharField(max_length=200, required=False, allow_blank=True)
+    bond_type = serializers.CharField(max_length=50, required=False, allow_blank=True)
     issuer = serializers.CharField(max_length=150, required=False, allow_blank=True)
     issuer_name = serializers.CharField(max_length=150, required=False, allow_blank=True)
     face_value = serializers.DecimalField(
         max_digits=18, decimal_places=4, min_value=Decimal('0.0001'), required=True
     )
     purchase_price = serializers.DecimalField(
-        max_digits=18, decimal_places=4, min_value=Decimal('0.0001'), required=True
+        max_digits=18, decimal_places=4, min_value=Decimal('0.0001'), required=False
+    )
+    purchase_price_per_unit = serializers.DecimalField(
+        max_digits=18, decimal_places=4, min_value=Decimal('0.0001'), required=False
     )
     quantity = serializers.DecimalField(
         max_digits=18, decimal_places=4, min_value=Decimal('0.0001'), required=True
@@ -326,8 +330,15 @@ class BondDetailCreateValidator(serializers.ModelSerializer):
 
     def validate(self, attrs):
         check_no_immutable_fields(self.initial_data, is_creation=True)
+        if 'purchase_price_per_unit' in attrs and 'purchase_price' not in attrs:
+            attrs['purchase_price'] = attrs['purchase_price_per_unit']
+        if not attrs.get('purchase_price'):
+            raise serializers.ValidationError({'purchase_price': "Purchase price per bond unit is required."})
         if 'issuer' in attrs and not attrs.get('issuer_name'):
             attrs['issuer_name'] = attrs['issuer']
+        if not attrs.get('bond_type'):
+            asset_type_ctx = self.context.get('asset_type', '').lower()
+            attrs['bond_type'] = 'SOVEREIGN' if ('sovereign' in asset_type_ctx or 'government' in asset_type_ctx) else 'CORPORATE'
         if not attrs.get('issuer_name'):
             raise serializers.ValidationError({'issuer_name': "Issuer name is required."})
         if not attrs.get('purchase_date'):
@@ -395,10 +406,16 @@ class EquityDetailCreateValidator(serializers.ModelSerializer):
     average_buy_price = serializers.DecimalField(
         max_digits=18, decimal_places=4, min_value=Decimal('0.0001'), required=False
     )
+    purchase_price_per_share = serializers.DecimalField(
+        max_digits=18, decimal_places=4, min_value=Decimal('0.0001'), required=False
+    )
     brokerage_fees = serializers.DecimalField(
         max_digits=14, decimal_places=4, min_value=Decimal('0.00'), required=False
     )
     statutory_taxes = serializers.DecimalField(
+        max_digits=14, decimal_places=4, min_value=Decimal('0.00'), required=False
+    )
+    taxes = serializers.DecimalField(
         max_digits=14, decimal_places=4, min_value=Decimal('0.00'), required=False
     )
 
@@ -414,10 +431,14 @@ class EquityDetailCreateValidator(serializers.ModelSerializer):
             attrs['purchase_price'] = attrs['buy_price']
         if 'average_buy_price' in attrs and 'purchase_price' not in attrs:
             attrs['purchase_price'] = attrs['average_buy_price']
+        if 'purchase_price_per_share' in attrs and 'purchase_price' not in attrs:
+            attrs['purchase_price'] = attrs['purchase_price_per_share']
         if 'brokerage_fees' in attrs and 'brokerage' not in attrs:
             attrs['brokerage'] = attrs['brokerage_fees']
         if 'statutory_taxes' in attrs and 'stt_charges' not in attrs:
             attrs['stt_charges'] = attrs['statutory_taxes']
+        if 'taxes' in attrs and 'stt_charges' not in attrs:
+            attrs['stt_charges'] = attrs['taxes']
 
         if not attrs.get('purchase_date'):
             attrs['purchase_date'] = timezone.now().date()
@@ -542,6 +563,13 @@ class MutualFundDetailUpdateValidator(serializers.ModelSerializer):
 # =====================================================================
 
 class GoldDetailCreateValidator(serializers.ModelSerializer):
+    item_name = serializers.CharField(max_length=150, required=False, allow_blank=True)
+    gold_type = serializers.CharField(max_length=50, required=False, allow_blank=True)
+    fund_name = serializers.CharField(max_length=150, required=False, allow_blank=True)
+    gold_form = serializers.CharField(max_length=50, required=False, allow_blank=True)
+    brokerage_fees = serializers.DecimalField(
+        max_digits=14, decimal_places=4, min_value=Decimal('0.00'), required=False
+    )
     weight_grams = serializers.DecimalField(
         max_digits=14, decimal_places=4, min_value=Decimal('0.0001'), required=False, allow_null=True
     )
@@ -639,6 +667,19 @@ class GoldDetailCreateValidator(serializers.ModelSerializer):
 
         if not attrs.get('purchase_date'):
             attrs['purchase_date'] = timezone.now().date()
+        if not attrs.get('gold_type'):
+            if attrs.get('gold_form'):
+                attrs['gold_type'] = str(attrs['gold_form']).upper()
+            else:
+                asset_type_ctx = self.context.get('asset_type', '').lower()
+                if asset_type_ctx == 'gold_etf':
+                    attrs['gold_type'] = 'ETF'
+                elif asset_type_ctx == 'digital_gold':
+                    attrs['gold_type'] = 'DIGITAL'
+                elif asset_type_ctx in ('sovereign_gold_bond', 'sgb'):
+                    attrs['gold_type'] = 'SGB'
+                else:
+                    attrs['gold_type'] = 'PHYSICAL'
 
         gold_type = attrs.get('gold_type', '').upper()
         # Sovereign gold bond does not strictly require physical weight

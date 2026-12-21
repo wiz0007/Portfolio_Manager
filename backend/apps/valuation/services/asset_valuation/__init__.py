@@ -146,7 +146,6 @@ __all__ = [
     'DigitalGoldValuationStrategy',
     'EquityValuationStrategy',
     'FixedDepositValuationStrategy',
-    'GoldDetailSerializer',
     'GoldEtfValuationStrategy',
     'GoldValuationStrategy',
     'MutualFundValuationStrategy',

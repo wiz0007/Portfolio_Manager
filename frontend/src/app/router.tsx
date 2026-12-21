@@ -1,39 +1,5 @@
-import React from 'react';
+import React, { Suspense, lazy } from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
-<<<<<<< Updated upstream
-import { LoginPage } from '@/features/authentication/pages/LoginPage';
-import { RegisterPage } from '@/features/authentication/pages/RegisterPage';
-import { ForgotPasswordPage } from '@/features/authentication/pages/ForgotPasswordPage';
-import { ResetPasswordPage } from '@/features/authentication/pages/ResetPasswordPage';
-import { VerifyEmailPage } from '@/features/authentication/pages/VerifyEmailPage';
-import { DashboardPage } from '@/features/dashboard/pages/DashboardPage';
-import { PortfoliosPage } from '@/features/portfolios/pages/PortfoliosPage';
-import { PortfolioCreatePage } from '@/features/portfolios/pages/PortfolioCreatePage';
-import { PortfolioDetailPage } from '@/features/portfolios/pages/PortfolioDetailPage';
-import { PortfolioEditPage } from '@/features/portfolios/pages/PortfolioEditPage';
-import { InvestmentCreatePage } from '@/features/investments/pages/InvestmentCreatePage';
-import { MarketOverviewPage } from '@/features/market-data/pages/MarketOverviewPage';
-import { MarketInstrumentDetailPage } from '@/features/market-data/pages/MarketInstrumentDetailPage';
-import { ProfilePage } from '@/features/settings/pages/ProfilePage';
-import { AccountPage } from '@/features/settings/pages/AccountPage';
-import { AnalyticsPage } from '@/features/analytics/pages/AnalyticsPage';
-import { WatchlistPage } from '@/features/watchlists/pages/WatchlistPage';
-import { InstrumentDetailPage } from '@/features/watchlists/pages/InstrumentDetailPage';
-import { ProtectedRoute } from './layouts/ProtectedRoute';
-import { PublicOnlyRoute } from './layouts/PublicOnlyRoute';
-import { AuthenticatedLayout } from './layouts/AuthenticatedLayout';
-import {
-  AdminDashboardPage,
-  AdminInvestmentDetailPage,
-  AdminInvestmentsPage,
-  AdminLayout,
-  AdminPortfolioDetailPage,
-  AdminPortfoliosPage,
-  AdminProtectedRoute,
-  UserDetailsPage,
-  UsersPage,
-} from '@/features/admin';
-=======
 import { LoadingState } from '@/design-system';
 import { ProtectedRoute } from './layouts/ProtectedRoute';
 import { PublicOnlyRoute } from './layouts/PublicOnlyRoute';
@@ -131,7 +97,6 @@ const AdminInvestmentDetailPage = lazy(() =>
 const AdminSuspense: React.FC<{ children: React.ReactNode }> = ({ children }) => (
   <Suspense fallback={<LoadingState message="Loading admin portal..." size="lg" />}>{children}</Suspense>
 );
->>>>>>> Stashed changes
 
 export const AppRouter: React.FC = () => {
   return (
@@ -167,17 +132,30 @@ export const AppRouter: React.FC = () => {
         </Route>
       </Route>
 
-      {/* Admin routes (completely separate from customer layout and guarded by /api/v1/admin/me/) */}
-      <Route path="/admin-panel" element={<AdminProtectedRoute />}>
-        <Route element={<AdminLayout />}>
+      {/* Admin routes (code-split from customer bundle and guarded by /api/v1/admin/me/) */}
+      <Route
+        path="/admin-panel"
+        element={
+          <AdminSuspense>
+            <AdminProtectedRoute />
+          </AdminSuspense>
+        }
+      >
+        <Route
+          element={
+            <AdminSuspense>
+              <AdminLayout />
+            </AdminSuspense>
+          }
+        >
           <Route index element={<Navigate to="/admin-panel/dashboard" replace />} />
-          <Route path="dashboard" element={<AdminDashboardPage />} />
-          <Route path="users" element={<UsersPage />} />
-          <Route path="users/:userId" element={<UserDetailsPage />} />
-          <Route path="portfolios" element={<AdminPortfoliosPage />} />
-          <Route path="portfolios/:portfolioId" element={<AdminPortfolioDetailPage />} />
-          <Route path="investments" element={<AdminInvestmentsPage />} />
-          <Route path="investments/:investmentId" element={<AdminInvestmentDetailPage />} />
+          <Route path="dashboard" element={<AdminSuspense><AdminDashboardPage /></AdminSuspense>} />
+          <Route path="users" element={<AdminSuspense><UsersPage /></AdminSuspense>} />
+          <Route path="users/:userId" element={<AdminSuspense><UserDetailsPage /></AdminSuspense>} />
+          <Route path="portfolios" element={<AdminSuspense><AdminPortfoliosPage /></AdminSuspense>} />
+          <Route path="portfolios/:portfolioId" element={<AdminSuspense><AdminPortfolioDetailPage /></AdminSuspense>} />
+          <Route path="investments" element={<AdminSuspense><AdminInvestmentsPage /></AdminSuspense>} />
+          <Route path="investments/:investmentId" element={<AdminSuspense><AdminInvestmentDetailPage /></AdminSuspense>} />
         </Route>
       </Route>
 

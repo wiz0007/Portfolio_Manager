@@ -4,6 +4,7 @@ from datetime import time as dt_time
 from datetime import timezone as dt_timezone
 from zoneinfo import ZoneInfo
 
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
 from django.http import HttpResponse
 from django.utils import timezone
@@ -303,6 +304,10 @@ class PriceObservationViewSet(viewsets.ModelViewSet):
 
         inst_id = self.request.query_params.get('instrument')
         if inst_id:
+            try:
+                inst_id = str(uuid.UUID(inst_id))
+            except (ValueError, TypeError):
+                return qs.none()
             qs = qs.filter(instrument_id=inst_id)
         status_param = self.request.query_params.get('status')
         if status_param:
@@ -340,8 +345,14 @@ class PriceObservationViewSet(viewsets.ModelViewSet):
 
     @action(detail=True, methods=['post'], permission_classes=[IsAuthenticatedAndEmailVerified, IsMarketDataOperator], url_path='submit-for-review')
     def submit_for_review(self, request, pk=None):
+        try:
+            uuid.UUID(str(pk))
+        except (ValueError, TypeError):
+            return Response({'detail': 'Observation not found.'}, status=status.HTTP_404_NOT_FOUND)
         with transaction.atomic(using='market_data'):
-            obs = PriceObservation.objects.using('market_data').select_for_update().get(pk=pk)
+            obs = PriceObservation.objects.using('market_data').select_for_update().filter(pk=pk).first()
+            if obs is None:
+                return Response({'detail': 'Observation not found.'}, status=status.HTTP_404_NOT_FOUND)
             if obs.status != ObservationStatus.DRAFT:
                 return Response(
                     {'detail': f"Cannot submit observation in status '{obs.status}' for review. Must be in DRAFT."},
@@ -352,8 +363,14 @@ class PriceObservationViewSet(viewsets.ModelViewSet):
 
     @action(detail=True, methods=['post'], permission_classes=[IsAuthenticatedAndEmailVerified, IsMarketDataPublisher])
     def publish(self, request, pk=None):
+        try:
+            uuid.UUID(str(pk))
+        except (ValueError, TypeError):
+            return Response({'detail': 'Observation not found.'}, status=status.HTTP_404_NOT_FOUND)
         with transaction.atomic(using='market_data'):
-            obs = PriceObservation.objects.using('market_data').select_for_update().get(pk=pk)
+            obs = PriceObservation.objects.using('market_data').select_for_update().filter(pk=pk).first()
+            if obs is None:
+                return Response({'detail': 'Observation not found.'}, status=status.HTTP_404_NOT_FOUND)
             if obs.status == ObservationStatus.PUBLISHED:
                 return Response({'detail': 'Observation is already published.'}, status=status.HTTP_400_BAD_REQUEST)
             if obs.status != ObservationStatus.PENDING_REVIEW:
@@ -400,11 +417,18 @@ class PriceObservationViewSet(viewsets.ModelViewSet):
 
     @action(detail=True, methods=['post'], permission_classes=[IsAuthenticatedAndEmailVerified, IsMarketDataPublisher])
     def reject(self, request, pk=None):
-        reason = request.data.get('reason', '').strip()
+        raw_reason = request.data.get('reason', '')
+        reason = raw_reason.strip() if isinstance(raw_reason, str) else ''
         if not reason:
             return Response({'detail': 'Rejection reason is required.'}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            uuid.UUID(str(pk))
+        except (ValueError, TypeError):
+            return Response({'detail': 'Observation not found.'}, status=status.HTTP_404_NOT_FOUND)
         with transaction.atomic(using='market_data'):
-            obs = PriceObservation.objects.using('market_data').select_for_update().get(pk=pk)
+            obs = PriceObservation.objects.using('market_data').select_for_update().filter(pk=pk).first()
+            if obs is None:
+                return Response({'detail': 'Observation not found.'}, status=status.HTTP_404_NOT_FOUND)
             if obs.status == ObservationStatus.PUBLISHED:
                 return Response({'detail': 'Cannot reject an already published observation.'}, status=status.HTTP_400_BAD_REQUEST)
             obs.reject(request.user, reason)
@@ -412,8 +436,14 @@ class PriceObservationViewSet(viewsets.ModelViewSet):
 
     @action(detail=True, methods=['post'], permission_classes=[IsAuthenticatedAndEmailVerified, IsMarketDataPublisher])
     def correct(self, request, pk=None):
+        try:
+            uuid.UUID(str(pk))
+        except (ValueError, TypeError):
+            return Response({'detail': 'Observation not found.'}, status=status.HTTP_404_NOT_FOUND)
         with transaction.atomic(using='market_data'):
-            original_obs = PriceObservation.objects.using('market_data').select_for_update().get(pk=pk)
+            original_obs = PriceObservation.objects.using('market_data').select_for_update().filter(pk=pk).first()
+            if original_obs is None:
+                return Response({'detail': 'Observation not found.'}, status=status.HTTP_404_NOT_FOUND)
             if original_obs.status != ObservationStatus.PUBLISHED:
                 return Response(
                     {'detail': 'Only published observations can be corrected.'},
@@ -490,27 +520,28 @@ class PriceImportPreviewView(APIView):
             # Fallback to json string body
             csv_content = request.data.get('csv_content')
             filename = request.data.get('filename', 'upload.csv')
+            if not isinstance(filename, str):
+                filename = 'upload.csv'
         else:
             if csv_file.size > PriceImportService.MAX_CONTENT_BYTES:
                 return Response({'detail': 'CSV exceeds the 5 MB upload limit.'}, status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE)
             try:
                 csv_content = csv_file.read().decode('utf-8-sig')
                 filename = csv_file.name
-            except Exception as e:
-                return Response({'detail': f'Could not read CSV file: {e!s}'}, status=status.HTTP_400_BAD_REQUEST)
+            except UnicodeDecodeError:
+                return Response({'detail': 'CSV file must be valid UTF-8 text.'}, status=status.HTTP_400_BAD_REQUEST)
 
-<<<<<<< Updated upstream
-        if not csv_content:
-            return Response({'detail': 'No CSV content provided.'}, status=status.HTTP_400_BAD_REQUEST)
-=======
         if not isinstance(csv_content, str) or not csv_content.strip():
             return Response({'detail': 'No valid CSV content provided.'}, status=status.HTTP_400_BAD_REQUEST)
         if len(csv_content.encode('utf-8')) > PriceImportService.MAX_CONTENT_BYTES:
             return Response({'detail': 'CSV exceeds the 5 MB upload limit.'}, status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE)
         filename = (filename.replace('\\', '/').split('/')[-1].strip()[:255]) or 'upload.csv'
->>>>>>> Stashed changes
 
-        preview = PriceImportService.preview_csv(request.user, csv_content, filename)
+        try:
+            preview = PriceImportService.preview_csv(request.user, csv_content, filename)
+        except DjangoValidationError as exc:
+            msg = exc.messages[0] if hasattr(exc, 'messages') and exc.messages else 'Invalid CSV upload.'
+            return Response({'detail': msg}, status=status.HTTP_400_BAD_REQUEST)
         return Response(preview, status=status.HTTP_200_OK)
 
 
@@ -528,8 +559,11 @@ class PriceImportCommitView(APIView):
 
         try:
             batch = PriceImportService.commit_batch(request.user, batch_id)
-        except Exception as e:
-            return Response({'detail': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except DjangoValidationError as exc:
+            msg = exc.messages[0] if hasattr(exc, 'messages') and exc.messages else 'Invalid import batch.'
+            return Response({'detail': msg}, status=status.HTTP_400_BAD_REQUEST)
+        except ValueError:
+            return Response({'detail': 'Invalid import batch identifier.'}, status=status.HTTP_400_BAD_REQUEST)
 
         return Response(
             {
@@ -836,9 +870,13 @@ class HistoricalBackfillTriggerView(APIView):
 
         inst = None
         if instrument_id:
+            try:
+                uuid.UUID(str(instrument_id))
+            except (ValueError, TypeError):
+                return Response({'detail': 'Instrument not found.'}, status=status.HTTP_404_NOT_FOUND)
             inst = Instrument.objects.filter(id=instrument_id).first()
-        elif symbol:
-            inst = Instrument.objects.filter(symbol=symbol.upper()).first()
+        elif isinstance(symbol, str) and symbol.strip():
+            inst = Instrument.objects.filter(symbol=symbol.strip().upper()).first()
 
         if not inst:
             return Response({'detail': 'Instrument not found.'}, status=status.HTTP_404_NOT_FOUND)

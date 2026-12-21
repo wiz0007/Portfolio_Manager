@@ -250,6 +250,7 @@ describe('AnalyticsPage', () => {
         expect(screen.getByLabelText('Benchmark Y-axis return scale')).toBeInTheDocument();
         expect(screen.getByText('Portfolios Performance')).toBeInTheDocument();
         expect(screen.queryByText(/Normalized Performance \(Base 100\)/i)).not.toBeInTheDocument();
+        expect(screen.getByLabelText(/As of/i)).toHaveAttribute('max', expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/));
       },
       { timeout: 5000 }
     );

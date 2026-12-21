@@ -67,16 +67,6 @@ export function formatIntlCurrency(
   }
 }
 
-export function formatCompactIndianNumber(val: string | number | null | undefined): string {
-  if (val === undefined || val === null || val === '') return '—';
-  const num = typeof val === 'number' ? val : parseFloat(val);
-  if (!Number.isFinite(num)) return '—';
-  if (Math.abs(num) >= 10_000_000) return `${(num / 10_000_000).toFixed(2)}Cr`;
-  if (Math.abs(num) >= 100_000) return `${(num / 100_000).toFixed(2)}L`;
-  if (Math.abs(num) >= 1_000) return `${(num / 1_000).toFixed(1)}K`;
-  return num.toLocaleString('en-IN', { maximumFractionDigits: 0 });
-}
-
 export function formatShortDate(
   dateStr: string | null | undefined,
   options?: { includeYear?: boolean; fallback?: string }

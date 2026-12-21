@@ -469,3 +469,17 @@ class TestCsvSecurityBoundsAndPagination:
         assert len(preview['filename']) <= 255
         obs_selects = [q for q in ctx_md.captured_queries if 'price_observations' in q['sql'].lower()]
         assert len(obs_selects) <= 2
+
+    def test_malformed_ids_limits_and_observation_uuids_return_4xx_not_500(self):
+        staff = create_test_user(email='uuid_guard_staff@example.com')
+        staff.is_staff = True
+        staff.save(update_fields=['is_staff'])
+        client = APIClient()
+        client.force_authenticate(user=staff)
+
+        assert client.get('/api/v1/market-data/quotes/?ids=not-a-uuid').status_code == status.HTTP_400_BAD_REQUEST
+        assert client.get('/api/v1/instruments/search/?q=AAPL&limit=abc').status_code == status.HTTP_200_OK
+        assert client.post('/api/v1/market-data/observations/not-a-uuid/publish/').status_code == status.HTTP_404_NOT_FOUND
+        assert client.post('/api/v1/market-data/observations/not-a-uuid/reject/', {'reason': 'bad'}, format='json').status_code == status.HTTP_404_NOT_FOUND
+        assert client.post('/api/v1/market-data/observations/not-a-uuid/reject/', {'reason': 123}, format='json').status_code == status.HTTP_400_BAD_REQUEST
+        assert client.post('/api/v1/market-data/operations/history-backfill/', {'instrument_id': 'not-a-uuid'}, format='json').status_code == status.HTTP_404_NOT_FOUND
