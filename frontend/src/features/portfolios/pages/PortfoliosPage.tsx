@@ -5,6 +5,7 @@ import {
   Plus,
   Trash2,
   Edit2,
+  ArrowRight,
   Search,
   Calendar,
   AlertTriangle,
@@ -12,7 +13,7 @@ import {
 } from 'lucide-react';
 import { usePortfolios, useDeletePortfolio } from '../hooks/usePortfolios';
 import { Portfolio } from '../types';
-import { Card } from '@/shared/ui/Card';
+import { Dialog } from '@/design-system';
 import { Button } from '@/shared/ui/Button';
 import { Input } from '@/shared/ui/Input';
 import styles from './PortfoliosPage.module.css';
@@ -102,13 +103,13 @@ export const PortfoliosPage: React.FC = () => {
 
       {/* Error state */}
       {isError && (
-        <Card className="border-rose-900/40 bg-rose-950/10 p-5 text-center text-rose-300">
-          <AlertTriangle className="h-6 w-6 text-rose-400 mx-auto mb-1.5" />
-          <h3 className="text-sm font-semibold text-rose-200">Unable to load portfolios</h3>
+        <div role="alert" className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-5 text-center text-rose-300">
+          <AlertTriangle className="h-6 w-6 text-rose-400 mx-auto mb-1.5" aria-hidden="true" />
+          <h2 className="text-sm font-semibold text-rose-200">Unable to load portfolios</h2>
           <p className="text-xs text-rose-400/80 mt-1">
             A network error occurred while loading portfolios.
           </p>
-        </Card>
+        </div>
       )}
 
       {/* Empty State */}
@@ -117,7 +118,7 @@ export const PortfoliosPage: React.FC = () => {
           <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[var(--color-brand-primary-subtle)] text-[var(--color-brand-primary)]">
             <Briefcase className="h-5 w-5" aria-hidden="true" />
           </div>
-          <h3 className="text-sm font-semibold text-[var(--color-text-primary)]">No Portfolios Found</h3>
+          <h2 className="text-sm font-semibold text-[var(--color-text-primary)]">No Portfolios Found</h2>
           <p className="max-w-sm text-xs text-[var(--color-text-muted)]">
             Create your first portfolio to organize holdings and currencies.
           </p>
@@ -142,18 +143,9 @@ export const PortfoliosPage: React.FC = () => {
           ) : (
             <div className={styles.portfolioGrid}>
               {filteredPortfolios.map((portfolio) => (
-                <div
+                <article
                   key={portfolio.id}
                   onClick={() => navigate(`/portfolios/${portfolio.id}`)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      navigate(`/portfolios/${portfolio.id}`);
-                    }
-                  }}
-                  role="button"
-                  tabIndex={0}
-                  aria-label={`Open ${portfolio.name}`}
                   className={styles.portfolioCard}
                 >
                   <div className={styles.cardTop}>
@@ -185,6 +177,18 @@ export const PortfoliosPage: React.FC = () => {
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
+                          navigate(`/portfolios/${portfolio.id}`);
+                        }}
+                        className={styles.iconActionBtn}
+                        title={`Open ${portfolio.name}`}
+                        aria-label={`Open ${portfolio.name}`}
+                      >
+                        <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
                           navigate(`/portfolios/${portfolio.id}/edit`);
                         }}
                         className={styles.iconActionBtn}
@@ -207,58 +211,63 @@ export const PortfoliosPage: React.FC = () => {
                       </button>
                     </div>
                   </div>
-                </div>
+                </article>
               ))}
             </div>
           )}
         </>
       )}
 
-      {/* Delete Confirmation Modal */}
-      {deletingPortfolio && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-theme-bg/80 backdrop-blur-sm">
-          <Card className="w-full max-w-md border-theme-border bg-theme-card p-6 space-y-4 shadow-2xl">
+      {/* Delete Confirmation Dialog */}
+      <Dialog
+        isOpen={Boolean(deletingPortfolio)}
+        onClose={() => {
+          if (!isDeleting) setDeletingPortfolio(null);
+        }}
+        title="Delete Portfolio"
+        maxWidth="sm"
+        footer={
+          <>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setDeletingPortfolio(null)}
+              disabled={isDeleting}
+              className="text-theme-text border-theme-border hover:bg-theme-hover"
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              size="sm"
+              onClick={confirmDelete}
+              isLoading={isDeleting}
+            >
+              Delete
+            </Button>
+          </>
+        }
+      >
+        {deletingPortfolio && (
+          <div className="space-y-3">
             <div className="flex items-start gap-3">
-              <div className="h-10 w-10 rounded-full bg-rose-500/10 text-rose-400 border border-rose-500/20 flex items-center justify-center shrink-0">
-                <AlertTriangle className="h-5 w-5" />
+              <div className="h-9 w-9 rounded-full bg-rose-500/10 text-rose-400 border border-rose-500/20 flex items-center justify-center shrink-0">
+                <AlertTriangle className="h-4 w-4" aria-hidden="true" />
               </div>
-              <div className="min-w-0 flex-1">
-                <h3 className="text-base font-semibold text-theme-text">Delete Portfolio</h3>
-                <p className="text-xs text-theme-text-muted mt-1 leading-relaxed">
-                  Are you sure you want to delete <span className="font-semibold text-theme-text">"{deletingPortfolio.name}"</span>?
-                  This action cannot be undone.
-                </p>
-              </div>
+              <p className="text-xs text-theme-text-muted leading-relaxed m-0">
+                Are you sure you want to delete{' '}
+                <span className="font-semibold text-theme-text">"{deletingPortfolio.name}"</span>?
+                This action cannot be undone.
+              </p>
             </div>
-
             {deleteError && (
               <div className="p-3 rounded-lg bg-rose-950/20 border border-rose-900/30 text-rose-300 text-xs">
                 {deleteError}
               </div>
             )}
-
-            <div className="flex items-center justify-end gap-2 pt-2">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setDeletingPortfolio(null)}
-                disabled={isDeleting}
-                className="text-theme-text border-theme-border hover:bg-theme-hover"
-              >
-                Cancel
-              </Button>
-              <Button
-                variant="danger"
-                size="sm"
-                onClick={confirmDelete}
-                isLoading={isDeleting}
-              >
-                Delete
-              </Button>
-            </div>
-          </Card>
-        </div>
-      )}
+          </div>
+        )}
+      </Dialog>
     </div>
   );
 };

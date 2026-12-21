@@ -101,7 +101,7 @@ export const MarketOverviewPage: React.FC = () => {
 
   const {
     data: overview,
-  } = useMarketOverview();
+  } = useMarketOverview({ enabled: viewMode === 'OVERVIEW' });
 
   const {
     data: directory,
@@ -115,6 +115,7 @@ export const MarketOverviewPage: React.FC = () => {
     page: currentPage,
     pageSize: PAGE_SIZE,
     search: debouncedFilter,
+    enabled: viewMode === 'OVERVIEW',
   });
 
   // Preserve deep-link compatibility for /markets?instrument=<uuid>
@@ -338,7 +339,10 @@ export const MarketOverviewPage: React.FC = () => {
             <div className="p-3 rounded-xl border border-rose-500/30 bg-rose-500/10 text-rose-400 flex items-center justify-between text-xs">
               <div className="flex items-center gap-2">
                 <AlertCircle className="h-4 w-4 shrink-0" />
-                <span>Failed to load market directory: {String(directoryError)}</span>
+                <span>
+                  Failed to load market directory:{' '}
+                  {directoryError instanceof Error ? directoryError.message : 'Network error'}
+                </span>
               </div>
               <button
                 type="button"
@@ -357,6 +361,7 @@ export const MarketOverviewPage: React.FC = () => {
                 Loading {columnTitles.primary.toLowerCase()} directory...
               </div>
             ) : rows.length > 0 ? (
+              <div className="overflow-x-auto w-full">
               <table className={styles.marketTable}>
                 <thead>
                   <tr>
@@ -506,6 +511,7 @@ export const MarketOverviewPage: React.FC = () => {
                   })}
                 </tbody>
               </table>
+              </div>
             ) : (
               <div className="p-8 text-xs text-[var(--color-text-muted)] text-center">
                 No instruments match your filter.

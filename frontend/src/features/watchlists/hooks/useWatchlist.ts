@@ -4,7 +4,6 @@ import { AddWatchlistPayload } from '../types';
 
 export const WATCHLIST_QUERY_KEYS = {
   all: ['watchlist'] as const,
-  detail: (id: string) => ['watchlist-detail', id] as const,
   latestPrice: (instrumentId: string) => ['instrument-latest-price', instrumentId] as const,
   history: (
     instrumentId: string,
@@ -12,7 +11,7 @@ export const WATCHLIST_QUERY_KEYS = {
     seriesId: string = 'default',
     frequency: string = '1D',
     priceType: string = 'LTP'
-  ) => ['market-history', instrumentId, seriesId, period, frequency, priceType] as const,
+  ) => ['watchlist-market-history', instrumentId, seriesId, period, frequency, priceType] as const,
   status: (instrumentId: string) => ['instrument-market-status', instrumentId] as const,
 };
 
@@ -21,14 +20,6 @@ export const useWatchlist = () => {
     queryKey: WATCHLIST_QUERY_KEYS.all,
     queryFn: watchlistApi.getWatchlist,
     staleTime: 60 * 1000,
-  });
-};
-
-export const useWatchlistItem = (id: string) => {
-  return useQuery({
-    queryKey: WATCHLIST_QUERY_KEYS.detail(id),
-    queryFn: () => watchlistApi.getWatchlistItem(id),
-    enabled: !!id,
   });
 };
 

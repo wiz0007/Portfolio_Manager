@@ -33,27 +33,58 @@ export function getApiErrorData<T = Record<string, any>>(err: unknown): T | unde
   return e.data ?? e.response?.data;
 }
 
-async function ensureCsrfToken(): Promise<string | null> {
-  let token = getCookie('csrftoken');
-  if (!token) {
-    try {
-      const res = await fetch(`${BASE_URL}/auth/csrf/`, {
-        credentials: 'include',
-      });
-      if (res.ok) {
-        const json = await res.json();
-        token = json.csrfToken || getCookie('csrftoken');
+let cachedCsrfToken: string | null = null;
+let csrfInFlightPromise: Promise<string | null> | null = null;
+
+export function resetCsrfCache(): void {
+  cachedCsrfToken = null;
+  csrfInFlightPromise = null;
+}
+
+async function fetchCsrfTokenOnce(): Promise<string | null> {
+  if (!csrfInFlightPromise) {
+    csrfInFlightPromise = (async () => {
+      try {
+        const res = await fetch(`${BASE_URL}/auth/csrf/`, {
+          credentials: 'include',
+        });
+        if (res.ok) {
+          const json = await res.json();
+          const token = json.csrfToken || getCookie('csrftoken') || null;
+          cachedCsrfToken = token;
+          return token;
+        }
+      } catch {
+        // Ignore network errors here; fallback to empty token
+      } finally {
+        csrfInFlightPromise = null;
       }
-    } catch {
-      // Ignore network errors here; fallback to empty token
-    }
+      return null;
+    })();
   }
-  return token;
+  return csrfInFlightPromise;
+}
+
+async function ensureCsrfToken(forceRefresh = false): Promise<string | null> {
+  if (forceRefresh) {
+    cachedCsrfToken = null;
+    return fetchCsrfTokenOnce();
+  }
+  const cookieToken = getCookie('csrftoken');
+  if (cookieToken) {
+    cachedCsrfToken = cookieToken;
+    return cookieToken;
+  }
+  if (cachedCsrfToken) {
+    return cachedCsrfToken;
+  }
+  return fetchCsrfTokenOnce();
 }
 
 async function request<T>(
   endpoint: string,
-  options: RequestInit = {}
+  options: RequestInit = {},
+  _csrfRetried = false
 ): Promise<T> {
   const url = `${BASE_URL}${endpoint.startsWith('/') ? endpoint : `/${endpoint}`}`;
 
@@ -63,8 +94,9 @@ async function request<T>(
   }
 
   const method = (options.method || 'GET').toUpperCase();
-  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
-    const csrfToken = await ensureCsrfToken();
+  const isUnsafe = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method);
+  if (isUnsafe) {
+    const csrfToken = await ensureCsrfToken(_csrfRetried);
     if (csrfToken) {
       headers.set('X-CSRFToken', csrfToken);
     }
@@ -79,6 +111,18 @@ async function request<T>(
   const contentType = response.headers.get('content-type') || '';
   const isJson = contentType.includes('application/json');
   const data = isJson ? await response.json() : await response.text();
+
+  if (
+    response.status === 403 &&
+    isUnsafe &&
+    !_csrfRetried &&
+    typeof data === 'object' &&
+    data !== null &&
+    typeof (data as { detail?: unknown }).detail === 'string' &&
+    (data as { detail: string }).detail.toLowerCase().includes('csrf')
+  ) {
+    return request<T>(endpoint, options, true);
+  }
 
   if (!response.ok) {
     let errorMessage = `Server error (${response.status})`;

@@ -1,11 +1,14 @@
 from dataclasses import dataclass, field
 from datetime import date
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Dict, List, Optional
+
+from django.utils import timezone
 
 from apps.analytics.services.financial_math import quantize_currency, to_decimal
 from apps.analytics.services.fx_service import FXConversionService
 from apps.assets.models.investment import AssetCategory, Investment
+from apps.market_data.services.history_service import MARKET_TZ
 from apps.portfolios.models import Portfolio
 
 
@@ -53,15 +56,33 @@ class AllocationAnalyticsService:
 
         cat_map: Dict[str, Dict[str, Any]] = {}
         inst_map: Dict[str, Dict[str, Any]] = {}
-        effective_date = as_of_date or date.today()
+        today_market = timezone.now().astimezone(MARKET_TZ).date()
+        effective_date = as_of_date or today_market
+        four_places = Decimal('0.0001')
+
+        foreign_currencies = {
+            getattr(inv, 'currency', reporting_curr)
+            for inv in investments
+            if getattr(inv, 'currency', reporting_curr) != reporting_curr
+        }
+        rate_lookup = FXConversionService.build_rate_lookup(
+            currencies=foreign_currencies,
+            to_currency=reporting_curr,
+            start_date=effective_date,
+            end_date=effective_date,
+        )
+
+        is_historical_snapshot = bool(as_of_date and as_of_date < today_market)
+        if is_historical_snapshot:
+            from apps.analytics.services.investment_performance_service import (
+                InvestmentPerformanceService,
+            )
 
         for inv in investments:
-            if as_of_date and as_of_date < date.today():
-                from apps.analytics.services.investment_performance_service import (
-                    InvestmentPerformanceService,
-                )
+            if is_historical_snapshot:
                 inv_perf = InvestmentPerformanceService.get_investment_performance(
                     investment=inv,
+                    start_date=as_of_date,
                     end_date=as_of_date,
                 )
                 c_val = to_decimal(inv_perf.current_market_value or Decimal('0.00'))
@@ -73,9 +94,10 @@ class AllocationAnalyticsService:
 
             inv_curr = getattr(inv, 'currency', reporting_curr)
             if inv_curr != reporting_curr:
-                c_val, _, fx_status = FXConversionService.convert_amount(c_val, inv_curr, reporting_curr, effective_date)
-                if fx_status == 'MISSING' or c_val is None:
+                rate, fx_status = rate_lookup(inv_curr, effective_date)
+                if fx_status == 'MISSING' or rate is None:
                     continue
+                c_val = (c_val * rate).quantize(four_places, rounding=ROUND_HALF_UP)
 
             total_val += c_val
 

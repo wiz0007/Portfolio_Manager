@@ -1,8 +1,9 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import { X, Calendar, Layers, ShieldCheck } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { investmentValuationApi } from '../../api/investmentValuationApi';
 import { Button } from '@/shared/ui/Button';
+import { useDialogA11y } from '@/shared/hooks/useDialogA11y';
 
 export interface ValuationHistoryModalProps {
   investmentId: string;
@@ -17,6 +18,8 @@ export const ValuationHistoryModal: React.FC<ValuationHistoryModalProps> = ({
   currency = 'INR',
   onClose,
 }) => {
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  useDialogA11y({ isOpen: true, onClose, containerRef: dialogRef });
   const { data: snapshots = [], isLoading, isError } = useQuery({
     queryKey: ['investment-valuations', investmentId],
     queryFn: () => investmentValuationApi.getValuations(investmentId),
@@ -24,12 +27,20 @@ export const ValuationHistoryModal: React.FC<ValuationHistoryModalProps> = ({
 
   return (
     <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="valuation-history-title"
+      role="presentation"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4 overflow-y-auto"
     >
-      <div className="relative w-full max-w-2xl bg-theme-surface border border-theme-border rounded-2xl shadow-2xl overflow-hidden my-8 max-h-[85vh] flex flex-col">
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="valuation-history-title"
+        className="relative w-full max-w-2xl bg-theme-surface border border-theme-border rounded-2xl shadow-2xl overflow-hidden my-8 max-h-[85dvh] flex flex-col focus:outline-none"
+      >
         {/* Header */}
         <div className="flex items-center justify-between p-5 border-b border-theme-border bg-theme-card/40">
           <div>

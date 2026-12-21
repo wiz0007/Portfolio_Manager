@@ -1,8 +1,11 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { X, ShieldCheck } from 'lucide-react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { investmentApi } from '../../api/investmentApi';
+import { invalidateDashboardQueries } from '@/features/dashboard/hooks/useDashboard';
+import { getApiErrorData } from '@/services/api/client';
 import { Button } from '@/shared/ui/Button';
+import { useDialogA11y } from '@/shared/hooks/useDialogA11y';
 
 export interface RecordTransactionModalProps {
   portfolioId: string;
@@ -32,6 +35,8 @@ export const RecordTransactionModal: React.FC<RecordTransactionModalProps> = ({
   onSuccess,
 }) => {
   const queryClient = useQueryClient();
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  useDialogA11y({ isOpen: true, onClose, containerRef: dialogRef });
 
   const [transactionType, setTransactionType] = useState<string>('BUY');
   const [transactionDate, setTransactionDate] = useState<string>(getTodayDate());
@@ -89,21 +94,24 @@ export const RecordTransactionModal: React.FC<RecordTransactionModalProps> = ({
     onSuccess: () => {
       setIdempotencyKey(crypto.randomUUID());
       queryClient.invalidateQueries({ queryKey: ['investment', portfolioId, investmentId] });
-      queryClient.invalidateQueries({ queryKey: ['investment-performance'] });
-      queryClient.invalidateQueries({ queryKey: ['portfolio-performance'] });
-      queryClient.invalidateQueries({ queryKey: ['portfolio-allocation'] });
-      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      invalidateDashboardQueries(queryClient);
       queryClient.invalidateQueries({ queryKey: ['investments'] });
       queryClient.invalidateQueries({ queryKey: ['analytics'] });
       onSuccess();
     },
-    onError: (err: any) => {
+    onError: (err: unknown) => {
+      const data = getApiErrorData<{
+        units?: string[];
+        amount?: string[];
+        transaction_type?: string[];
+        detail?: string;
+      }>(err);
       const msg =
-        err?.data?.units?.[0] ||
-        err?.data?.amount?.[0] ||
-        err?.data?.transaction_type?.[0] ||
-        err?.data?.detail ||
-        err?.message ||
+        data?.units?.[0] ||
+        data?.amount?.[0] ||
+        data?.transaction_type?.[0] ||
+        data?.detail ||
+        (err instanceof Error ? err.message : undefined) ||
         'Failed to record transaction.';
       setErrorMsg(msg);
     },
@@ -113,12 +121,20 @@ export const RecordTransactionModal: React.FC<RecordTransactionModalProps> = ({
 
   return (
     <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="record-tx-title"
+      role="presentation"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !mutation.isPending) onClose();
+      }}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 overflow-y-auto"
     >
-      <div className="relative w-full max-w-lg bg-theme-surface border border-theme-border rounded-2xl shadow-2xl overflow-hidden my-8">
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="record-tx-title"
+        className="relative w-full max-w-lg max-h-[90dvh] overflow-y-auto bg-theme-surface border border-theme-border rounded-2xl shadow-2xl my-8 focus:outline-none"
+      >
         {/* Header */}
         <div className="flex items-center justify-between p-6 border-b border-theme-border bg-theme-card/40">
           <div>
@@ -151,7 +167,7 @@ export const RecordTransactionModal: React.FC<RecordTransactionModalProps> = ({
             <label className="block text-xs font-semibold text-theme-text-muted uppercase tracking-wider mb-1.5">
               Transaction Type
             </label>
-            <div className="grid grid-cols-5 gap-1.5">
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
               {['BUY', 'SELL', 'DIVIDEND', 'INTEREST', 'FEE'].map((type) => (
                 <button
                   key={type}

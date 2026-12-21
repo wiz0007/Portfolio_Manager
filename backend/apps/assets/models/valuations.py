@@ -49,6 +49,7 @@ class InvestmentValuation(models.Model):
             models.Index(fields=['investment', '-valuation_date'], name='inv_val_inv_date_idx'),
             models.Index(fields=['investment', 'source', '-created_at'], name='inv_val_src_created_idx'),
             models.Index(fields=['investment', 'valuation_method'], name='inv_val_meth_idx'),
+            models.Index(fields=['valuation_date', 'created_at'], name='inv_val_date_crt_idx'),
         ]
         constraints = [
             models.CheckConstraint(condition=Q(amount__gte=0), name='inv_val_amount_non_negative'),

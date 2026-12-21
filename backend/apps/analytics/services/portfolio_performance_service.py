@@ -1,7 +1,7 @@
 import logging
 from dataclasses import dataclass, field
 from datetime import date, timedelta
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Dict, List, Optional, Tuple
 
 from django.utils import timezone
@@ -269,6 +269,43 @@ class PortfolioPerformanceService:
         portfolio_cash_flows: List[CashFlow] = []
         holdings_summary: List[Dict[str, Any]] = []
         fx_warnings: List[str] = []
+        four_places = Decimal('0.0001')
+
+        flow_dates = [
+            date.fromisoformat(entry['date'])
+            for hr in holding_results
+            for entry in hr.timeline
+        ]
+        min_fx_candidates = [resolved_end - timedelta(days=365)]
+        if earliest_start is not None:
+            min_fx_candidates.append(earliest_start)
+        if start_date is not None:
+            min_fx_candidates.append(start_date)
+        if flow_dates:
+            min_fx_candidates.append(min(flow_dates))
+        fx_min_date = max(min(min_fx_candidates), resolved_end - timedelta(days=365 * 5))
+        if flow_dates:
+            fx_min_date = min(fx_min_date, min(flow_dates))
+
+        foreign_currencies = {
+            hr.currency
+            for hr in holding_results
+            if hr.currency and hr.currency != portfolio.base_currency
+        }
+        rate_lookup = FXConversionService.build_rate_lookup(
+            currencies=foreign_currencies,
+            to_currency=portfolio.base_currency,
+            start_date=fx_min_date,
+            end_date=resolved_end,
+        )
+
+        def _conv_holding_amount(amount: Decimal, src_curr: str, ref_d: date) -> Tuple[Optional[Decimal], str]:
+            if src_curr == portfolio.base_currency:
+                return amount, 'SAME_CURRENCY'
+            rate, st = rate_lookup(src_curr, ref_d)
+            if rate is None:
+                return None, 'MISSING'
+            return (amount * rate).quantize(four_places, rounding=ROUND_HALF_UP), st
 
         for hr in holding_results:
             is_active = hr.current_quantity > Decimal('0') or (hr.current_market_value or Decimal('0')) > Decimal('0')
@@ -296,24 +333,12 @@ class PortfolioPerformanceService:
             c_inv_capital = raw_inv_capital
 
             if hr.currency != portfolio.base_currency:
-                conv_val, _, s_val = FXConversionService.convert_amount(
-                    raw_curr_val, hr.currency, portfolio.base_currency, resolved_end
-                )
-                conv_cost, _, s_cost = FXConversionService.convert_amount(
-                    raw_cost_basis, hr.currency, portfolio.base_currency, resolved_end
-                )
-                conv_realized, _, s_realized = FXConversionService.convert_amount(
-                    raw_realized, hr.currency, portfolio.base_currency, resolved_end
-                )
-                conv_unrealized, _, s_unrealized = FXConversionService.convert_amount(
-                    raw_unrealized, hr.currency, portfolio.base_currency, resolved_end
-                )
-                conv_total_pnl, _, s_total = FXConversionService.convert_amount(
-                    raw_total_pnl, hr.currency, portfolio.base_currency, resolved_end
-                )
-                conv_inv_capital, _, s_inv = FXConversionService.convert_amount(
-                    raw_inv_capital, hr.currency, portfolio.base_currency, resolved_end
-                )
+                conv_val, s_val = _conv_holding_amount(raw_curr_val, hr.currency, resolved_end)
+                conv_cost, s_cost = _conv_holding_amount(raw_cost_basis, hr.currency, resolved_end)
+                conv_realized, s_realized = _conv_holding_amount(raw_realized, hr.currency, resolved_end)
+                conv_unrealized, s_unrealized = _conv_holding_amount(raw_unrealized, hr.currency, resolved_end)
+                conv_total_pnl, s_total = _conv_holding_amount(raw_total_pnl, hr.currency, resolved_end)
+                conv_inv_capital, s_inv = _conv_holding_amount(raw_inv_capital, hr.currency, resolved_end)
 
                 if any(s == 'MISSING' or v is None for s, v in [
                     (s_val, conv_val), (s_cost, conv_cost), (s_realized, conv_realized),
@@ -343,9 +368,7 @@ class PortfolioPerformanceService:
                         earliest_start = flow_d
                     net_cf = Decimal(entry['net_cash_flow'])
                     if hr.currency != portfolio.base_currency:
-                        conv_cf, _, _ = FXConversionService.convert_amount(
-                            net_cf, hr.currency, portfolio.base_currency, flow_d
-                        )
+                        conv_cf, _ = _conv_holding_amount(net_cf, hr.currency, flow_d)
                         if conv_cf is not None:
                             net_cf = conv_cf
                         else:
@@ -443,41 +466,31 @@ class PortfolioPerformanceService:
 
                     if is_foreign:
                         if val is not None:
-                            val, _, s_pt_val = FXConversionService.convert_amount(
-                                val, hr.currency, portfolio.base_currency, pt_d
-                            )
+                            val, s_pt_val = _conv_holding_amount(val, hr.currency, pt_d)
                             if s_pt_val == 'MISSING' or val is None:
                                 pt_fx_missing = True
                                 val = None
-                        cost_conv, _, s_cost = FXConversionService.convert_amount(
-                            cost, hr.currency, portfolio.base_currency, pt_d
-                        )
+                        cost_conv, s_cost = _conv_holding_amount(cost, hr.currency, pt_d)
                         if s_cost == 'MISSING' or cost_conv is None:
                             pt_fx_missing = True
                             cost = Decimal('0.00')
                         else:
                             cost = cost_conv
-                        realized_conv, _, s_real = FXConversionService.convert_amount(
-                            realized, hr.currency, portfolio.base_currency, pt_d
-                        )
+                        realized_conv, s_real = _conv_holding_amount(realized, hr.currency, pt_d)
                         if s_real == 'MISSING' or realized_conv is None:
                             pt_fx_missing = True
                             realized = Decimal('0.00')
                         else:
                             realized = realized_conv
                         if pt.unrealized_pnl is not None:
-                            unrealized_conv, _, s_unr = FXConversionService.convert_amount(
-                                unrealized, hr.currency, portfolio.base_currency, pt_d
-                            )
+                            unrealized_conv, s_unr = _conv_holding_amount(unrealized, hr.currency, pt_d)
                             if s_unr == 'MISSING' or unrealized_conv is None:
                                 pt_fx_missing = True
                                 unrealized = Decimal('0.00')
                             else:
                                 unrealized = unrealized_conv
                         if pt.total_pnl is not None:
-                            tot_conv, _, s_tot = FXConversionService.convert_amount(
-                                tot, hr.currency, portfolio.base_currency, pt_d
-                            )
+                            tot_conv, s_tot = _conv_holding_amount(tot, hr.currency, pt_d)
                             if s_tot == 'MISSING' or tot_conv is None:
                                 pt_fx_missing = True
                                 tot = Decimal('0.00')
@@ -640,23 +653,39 @@ class PortfolioPerformanceService:
         portfolio_rows: List[Dict[str, Any]] = []
         combined_full_map: Dict[str, Dict[str, Any]] = {}
 
+        four_places = Decimal('0.0001')
+        bundles = [
+            cls._compute_portfolio_bundle(portfolio=p, start_date=start_date, end_date=resolved_end)
+            for p in portfolios
+        ]
+        overview_currencies = {
+            p_res.currency
+            for p_res, _, _ in bundles
+            if p_res.currency and p_res.currency != reporting_currency
+        }
+        min_date_candidates = [resolved_end - timedelta(days=365)]
+        for p_res, p_cfs, p_full_pts in bundles:
+            for cf in p_cfs:
+                min_date_candidates.append(cf.flow_date)
+            if p_full_pts:
+                min_date_candidates.append(date.fromisoformat(p_full_pts[0].date))
+        overview_rate_lookup = FXConversionService.build_rate_lookup(
+            currencies=overview_currencies,
+            to_currency=reporting_currency,
+            start_date=min(min_date_candidates),
+            end_date=resolved_end,
+        )
+
         def _conv(amount: Decimal, src_curr: str, ref_d: date) -> Decimal:
             if src_curr == reporting_currency:
                 return amount
-            converted, _, status_str = FXConversionService.convert_amount(
-                amount, src_curr, reporting_currency, ref_d
-            )
-            if status_str == 'MISSING' or converted is None:
+            rate, status_str = overview_rate_lookup(src_curr, ref_d)
+            if status_str == 'MISSING' or rate is None:
                 fx_warnings.append(f"Missing FX rate for {src_curr} -> {reporting_currency} on {ref_d}")
                 return Decimal('0.00')
-            return converted
+            return (amount * rate).quantize(four_places, rounding=ROUND_HALF_UP)
 
-        for p in portfolios:
-            p_res, p_cfs, p_full_pts = cls._compute_portfolio_bundle(
-                portfolio=p,
-                start_date=start_date,
-                end_date=resolved_end,
-            )
+        for p_res, p_cfs, p_full_pts in bundles:
             c_val = _conv(p_res.current_value, p_res.currency, resolved_end)
             c_inv = _conv(p_res.total_invested_capital, p_res.currency, resolved_end)
             c_cost = _conv(p_res.current_cost_basis, p_res.currency, resolved_end)

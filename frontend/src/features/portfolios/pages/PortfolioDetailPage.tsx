@@ -11,6 +11,7 @@ import {
 import { usePortfolio } from '../hooks/usePortfolios';
 import { useInvestments } from '@/features/investments/hooks/useInvestments';
 import { HoldingsList } from '@/features/investments/components';
+import { formatShortDate } from '@/shared/utils/formatters';
 import { Button } from '@/shared/ui/Button';
 
 export const PortfolioDetailPage: React.FC = () => {
@@ -22,18 +23,7 @@ export const PortfolioDetailPage: React.FC = () => {
   const { data: portfolio, isLoading, isError } = usePortfolio(id || '');
   const { data: investments, isLoading: isLoadingInvestments } = useInvestments(id || '');
 
-  const formatDate = (dateStr?: string) => {
-    if (!dateStr) return '';
-    try {
-      return new Date(dateStr).toLocaleDateString('en-US', {
-        month: 'short',
-        day: 'numeric',
-        year: 'numeric',
-      });
-    } catch {
-      return dateStr;
-    }
-  };
+  const formatDate = (dateStr?: string) => formatShortDate(dateStr, { includeYear: true });
 
   const clearHoldingParam = () => {
     if (!searchParams.has('holding')) return;
@@ -85,9 +75,9 @@ export const PortfolioDetailPage: React.FC = () => {
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="space-y-1 min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-xl font-bold tracking-tight text-[var(--color-text-primary)] m-0">
+              <h2 className="text-xl font-bold tracking-tight text-[var(--color-text-primary)] m-0">
                 {portfolio.name}
-              </h1>
+              </h2>
               <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold bg-[var(--color-brand-primary-subtle)] text-[var(--color-brand-primary)] font-mono">
                 {portfolio.base_currency}
               </span>

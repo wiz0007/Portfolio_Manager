@@ -14,21 +14,12 @@ import { HistoricalPerformanceChart } from '../components/HistoricalPerformanceC
 import { BenchmarkComparisonChart } from '../components/BenchmarkComparisonChart';
 import { AllocationBreakdownCard } from '../components/AllocationBreakdownCard';
 import { PeriodGrowthMetric } from '../types';
+import { formatCodeCurrency } from '@/shared/utils/formatters';
 import sectionStyles from '@/features/dashboard/components/DashboardSection.module.css';
 import styles from './AnalyticsPage.module.css';
 
-const formatCurrencyVal = (val: string | number | null | undefined, currency = 'INR', withSign = false): string => {
-  if (val === null || val === undefined || val === '') return '—';
-  const num = typeof val === 'number' ? val : parseFloat(val);
-  if (!Number.isFinite(num)) return '—';
-  const abs = Math.abs(num);
-  const formatted = abs.toLocaleString('en-IN', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  });
-  const prefix = num < 0 ? '-' : withSign && num > 0 ? '+' : '';
-  return `${prefix}${currency} ${formatted}`;
-};
+const formatCurrencyVal = (val: string | number | null | undefined, currency = 'INR', withSign = false): string =>
+  formatCodeCurrency(val, currency, { withSign });
 
 const formatCompactAmount = (val: string | null | undefined, currency = 'INR'): string => {
   if (!val) return '—';
@@ -85,6 +76,9 @@ const getGrowthToneClass = (val: string | null | undefined): string => {
   return num > 0 ? styles.textPositive : styles.textNegative;
 };
 
+const toIstDateIso = (d: Date): string =>
+  d.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+
 export const AnalyticsPage: React.FC = () => {
   const { data: portfolios, isLoading: isPortfoliosLoading } = usePortfolios();
   const [selectedPortfolioId, setSelectedPortfolioId] = useState<string>('');
@@ -120,15 +114,15 @@ export const AnalyticsPage: React.FC = () => {
         return { startDate: undefined, endDate: undefined };
     }
     return {
-      startDate: start.toISOString().split('T')[0],
-      endDate: end.toISOString().split('T')[0],
+      startDate: toIstDateIso(start),
+      endDate: toIstDateIso(end),
     };
   }, [selectedRange]);
 
   const { data: userOverview, isLoading: isOverviewLoading } = useUserAnalyticsOverview(
     startDate,
     endDate,
-    Boolean(portfolios && portfolios.length > 0)
+    isAllPortfolios && Boolean(portfolios && portfolios.length > 0)
   );
   const { data: singlePerf, isLoading: isSinglePerfLoading } = usePortfolioPerformance(
     selectedPortfolioId,
@@ -258,13 +252,15 @@ export const AnalyticsPage: React.FC = () => {
         </button>
       </div>
 
-      <AiAssistantModal
-        isOpen={isAiModalOpen}
-        onClose={() => setIsAiModalOpen(false)}
-        portfolioId={benchmarkPortfolioId}
-        portfolioName={benchmarkPortfolioName}
-        as_of_date={endDate}
-      />
+      {isAiModalOpen && (
+        <AiAssistantModal
+          isOpen={isAiModalOpen}
+          onClose={() => setIsAiModalOpen(false)}
+          portfolioId={benchmarkPortfolioId}
+          portfolioName={benchmarkPortfolioName}
+          as_of_date={endDate}
+        />
+      )}
 
       {/* Primary Focus: Content-Fitted KPI Strip (Overall Growth, Start Date, Weekly / Monthly / Annual Growth) */}
       {activeSummary && (

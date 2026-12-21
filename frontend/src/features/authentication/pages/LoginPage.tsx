@@ -41,8 +41,9 @@ export const LoginPage: React.FC = () => {
       onSuccess: () => {
         navigate(from, { replace: true });
       },
-      onError: (err: any) => {
-        setServerError(err.message || 'Unable to log in. Please verify your credentials.');
+      onError: (err: unknown) => {
+        const message = err instanceof Error ? err.message : undefined;
+        setServerError(message || 'Unable to log in. Please verify your credentials.');
       },
     });
   };
@@ -129,7 +130,6 @@ export const LoginPage: React.FC = () => {
                 <Lock className="absolute left-3 top-2.5 h-5 w-5 text-theme-text-muted pointer-events-none" />
                 <button
                   type="button"
-                  tabIndex={-1}
                   onClick={() => setShowPassword(!showPassword)}
                   className="absolute right-3 top-2.5 text-theme-text-muted hover:text-theme-text transition-colors"
                   aria-label={showPassword ? 'Hide password' : 'Show password'}

@@ -5,6 +5,7 @@ from rest_framework.views import APIView
 
 from apps.notifications.api.v1.serializers import NotificationSerializer
 from apps.notifications.models import Notification
+from core.pagination import StandardResultsPagination
 from core.permissions import IsAuthenticatedAndEmailVerified
 
 
@@ -13,6 +14,7 @@ class NotificationListView(generics.ListAPIView):
 
     permission_classes = [IsAuthenticatedAndEmailVerified]
     serializer_class = NotificationSerializer
+    pagination_class = StandardResultsPagination
 
     def get_queryset(self):
         return Notification.objects.filter(user=self.request.user).order_by('-created_at')

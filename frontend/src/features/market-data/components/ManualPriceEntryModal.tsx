@@ -1,8 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { X, CheckCircle2, AlertCircle, Loader2 } from 'lucide-react';
 import { getApiErrorData } from '@/services/api/client';
 import { marketDataApi } from '../api/marketDataApi';
 import { Instrument } from '../types';
+import { useDialogA11y } from '@/shared/hooks/useDialogA11y';
 
 interface ManualPriceEntryModalProps {
   isOpen: boolean;
@@ -32,6 +33,10 @@ export const ManualPriceEntryModal: React.FC<ManualPriceEntryModalProps> = ({
   const [shouldPublish, setShouldPublish] = useState(true);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const formId = useId();
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+
+  useDialogA11y({ isOpen, onClose, containerRef: dialogRef });
 
   useEffect(() => {
     if (!isOpen || !instrument) return;
@@ -127,9 +132,9 @@ export const ManualPriceEntryModal: React.FC<ManualPriceEntryModalProps> = ({
         notes: notes.trim(),
       });
 
-      if (shouldPublish && res && (res as any).id) {
-        await marketDataApi.submitPriceObservationForReview((res as any).id);
-        await marketDataApi.publishPriceObservation((res as any).id);
+      if (shouldPublish && res && res.id) {
+        await marketDataApi.submitPriceObservationForReview(res.id);
+        await marketDataApi.publishPriceObservation(res.id);
       }
 
       if (onSuccess) onSuccess();
@@ -144,11 +149,24 @@ export const ManualPriceEntryModal: React.FC<ManualPriceEntryModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in">
-      <div className="relative w-full max-w-lg p-6 rounded-2xl border border-theme-border bg-theme-surface shadow-2xl">
+    <div
+      role="presentation"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !isLoading) onClose();
+      }}
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in"
+    >
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={`${formId}-title`}
+        className="relative w-full max-w-lg max-h-[90dvh] overflow-y-auto p-6 rounded-2xl border border-theme-border bg-theme-surface shadow-2xl focus:outline-none"
+      >
         <div className="flex items-center justify-between pb-4 border-b border-theme-border">
           <div>
-            <h3 className="text-lg font-bold text-theme-text">Record Price Observation</h3>
+            <h3 id={`${formId}-title`} className="text-lg font-bold text-theme-text">Record Price Observation</h3>
             <p className="text-xs text-theme-text-muted mt-0.5">
               {instrument.symbol} — {instrument.name} ({instrument.exchange || instrument.asset_class})
             </p>
@@ -170,12 +188,13 @@ export const ManualPriceEntryModal: React.FC<ManualPriceEntryModalProps> = ({
             </div>
           )}
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-semibold text-theme-text mb-1">
+              <label htmlFor={`${formId}-price`} className="block text-xs font-semibold text-theme-text mb-1">
                 Observed Price ({seriesCurrency}) <span className="text-rose-400">*</span>
               </label>
               <input
+                id={`${formId}-price`}
                 type="number"
                 step="0.0001"
                 min="0.0001"
@@ -189,8 +208,9 @@ export const ManualPriceEntryModal: React.FC<ManualPriceEntryModalProps> = ({
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-theme-text mb-1">Exact Market-Data Series</label>
+              <label htmlFor={`${formId}-series`} className="block text-xs font-semibold text-theme-text mb-1">Exact Market-Data Series</label>
               <select
+                id={`${formId}-series`}
                 value={seriesId}
                 disabled={isLoadingSeries || seriesList.length === 0}
                 onChange={(e) => {
@@ -222,8 +242,9 @@ export const ManualPriceEntryModal: React.FC<ManualPriceEntryModalProps> = ({
               )}
             </div>
             <div>
-              <label className="block text-xs font-semibold text-theme-text mb-1">Price Basis</label>
+              <label htmlFor={`${formId}-basis`} className="block text-xs font-semibold text-theme-text mb-1">Price Basis</label>
               <select
+                id={`${formId}-basis`}
                 value={priceType}
                 disabled={Boolean(seriesId)}
                 onChange={(e) => setPriceType(e.target.value)}
@@ -238,10 +259,11 @@ export const ManualPriceEntryModal: React.FC<ManualPriceEntryModalProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-semibold text-theme-text mb-1">Effective Date</label>
+              <label htmlFor={`${formId}-date`} className="block text-xs font-semibold text-theme-text mb-1">Effective Date</label>
               <input
+                id={`${formId}-date`}
                 type="date"
                 value={effectiveDate}
                 onChange={(e) => setEffectiveDate(e.target.value)}
@@ -251,8 +273,9 @@ export const ManualPriceEntryModal: React.FC<ManualPriceEntryModalProps> = ({
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-theme-text mb-1">Source Guidance</label>
+              <label htmlFor={`${formId}-source`} className="block text-xs font-semibold text-theme-text mb-1">Source Guidance</label>
               <input
+                id={`${formId}-source`}
                 type="text"
                 value={source}
                 readOnly
@@ -263,8 +286,9 @@ export const ManualPriceEntryModal: React.FC<ManualPriceEntryModalProps> = ({
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-theme-text mb-1">Source Reference / Evidence</label>
+            <label htmlFor={`${formId}-ref`} className="block text-xs font-semibold text-theme-text mb-1">Source Reference / Evidence</label>
             <input
+              id={`${formId}-ref`}
               type="text"
               value={sourceRef}
               onChange={(e) => setSourceRef(e.target.value)}
@@ -274,8 +298,9 @@ export const ManualPriceEntryModal: React.FC<ManualPriceEntryModalProps> = ({
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-theme-text mb-1">Notes / Verification Details</label>
+            <label htmlFor={`${formId}-notes`} className="block text-xs font-semibold text-theme-text mb-1">Notes / Verification Details</label>
             <textarea
+              id={`${formId}-notes`}
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               placeholder="Optional audit remarks..."

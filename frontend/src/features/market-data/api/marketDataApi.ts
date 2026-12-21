@@ -5,7 +5,6 @@ import {
   MarketDirectoryResponse,
   MarketOverviewData,
   MarketQuote,
-  ProviderHealthReport,
 } from '../types';
 
 export const marketDataApi = {
@@ -39,12 +38,6 @@ export const marketDataApi = {
   getQuote: (id: string, forceRefresh: boolean = false): Promise<MarketQuote> => {
     const query = forceRefresh ? '?refresh=true' : '';
     return apiClient.get<MarketQuote>(`/market-data/quotes/${id}/${query}`);
-  },
-
-  getBulkQuotes: (symbols: string[]): Promise<Record<string, MarketQuote>> => {
-    return apiClient.get<Record<string, MarketQuote>>(
-      `/market-data/quotes/?symbols=${encodeURIComponent(symbols.join(','))}`
-    );
   },
 
   getHistory: (
@@ -115,10 +108,6 @@ export const marketDataApi = {
     return apiClient.get<Array<{ name: string; capabilities: Record<string, unknown> }>>('/market-data/providers/');
   },
 
-  getHealth: (): Promise<ProviderHealthReport[]> => {
-    return apiClient.get<ProviderHealthReport[]>('/market-data/health/');
-  },
-
   refreshQuote: (id: string): Promise<MarketQuote> => {
     return apiClient.post<MarketQuote>(`/market-data/refresh/${id}/`);
   },
@@ -174,7 +163,7 @@ export const marketDataApi = {
     source_reference?: string;
     notes?: string;
   }) => {
-    return apiClient.post('/market-data/observations/', data);
+    return apiClient.post<{ id: string }>('/market-data/observations/', data);
   },
 
   getObservations: (params?: { instrument?: string; status?: string }) => {
@@ -193,14 +182,6 @@ export const marketDataApi = {
     return apiClient.post(`/market-data/observations/${id}/publish/`);
   },
 
-  rejectPriceObservation: (id: string, reason: string) => {
-    return apiClient.post(`/market-data/observations/${id}/reject/`, { reason });
-  },
-
-  correctPriceObservation: (id: string, data: { value: string; correction_reason: string; notes?: string }) => {
-    return apiClient.post(`/market-data/observations/${id}/correct/`, data);
-  },
-
   previewCsvImport: (csvContent: string, filename?: string) => {
     return apiClient.post('/market-data/import/preview/', { csv_content: csvContent, filename });
   },
@@ -208,10 +189,5 @@ export const marketDataApi = {
   commitCsvImport: (previewResult: Record<string, unknown>) => {
     const batchId = (previewResult as { batch_id?: string }).batch_id;
     return apiClient.post('/market-data/import/commit/', { batch_id: batchId });
-  },
-
-  resolvePrice: (instrumentId: string, asOf?: string) => {
-    const qs = asOf ? `?as_of=${encodeURIComponent(asOf)}` : '';
-    return apiClient.get(`/market-data/resolve/${instrumentId}/${qs}`);
   },
 };

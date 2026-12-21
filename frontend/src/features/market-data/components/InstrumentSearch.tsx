@@ -27,30 +27,36 @@ export const InstrumentSearch: React.FC<InstrumentSearchProps> = ({
   const containerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  // Debounced search effect
+  // Debounced search effect with stale response cancellation
   useEffect(() => {
-    if (!query.trim()) {
+    const trimmed = query.trim();
+    if (!trimmed) {
       setResults([]);
       setIsLoading(false);
       setIsOpen(false);
       return;
     }
 
+    let cancelled = false;
     setIsLoading(true);
     const handler = setTimeout(async () => {
       try {
-        const data = await marketDataApi.searchInstruments(query.trim());
+        const data = await marketDataApi.searchInstruments(trimmed);
+        if (cancelled) return;
         setResults(data);
         setIsOpen(true);
         setSelectedIndex(-1);
       } catch {
-        setResults([]);
+        if (!cancelled) setResults([]);
       } finally {
-        setIsLoading(false);
+        if (!cancelled) setIsLoading(false);
       }
     }, 250);
 
-    return () => clearTimeout(handler);
+    return () => {
+      cancelled = true;
+      clearTimeout(handler);
+    };
   }, [query]);
 
   // Click outside listener
@@ -96,6 +102,8 @@ export const InstrumentSearch: React.FC<InstrumentSearchProps> = ({
         <input
           ref={inputRef}
           type="text"
+          maxLength={100}
+          aria-label={placeholder || 'Search financial instruments'}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={handleKeyDown}
@@ -205,11 +213,13 @@ export const InstrumentSearch: React.FC<InstrumentSearchProps> = ({
         </div>
       )}
 
-      <InstrumentRequestModal
-        isOpen={isRequestModalOpen}
-        onClose={() => setIsRequestModalOpen(false)}
-        initialQuery={query}
-      />
+      {isRequestModalOpen && (
+        <InstrumentRequestModal
+          isOpen={isRequestModalOpen}
+          onClose={() => setIsRequestModalOpen(false)}
+          initialQuery={query}
+        />
+      )}
     </div>
   );
 };

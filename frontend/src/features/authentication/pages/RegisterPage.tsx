@@ -8,6 +8,7 @@ import { registerSchema, RegisterFormData } from '../schemas/authSchemas';
 import { useRegister } from '../hooks/useAuth';
 import { PasswordStrengthIndicator } from '../components/PasswordStrengthIndicator';
 import { Button } from '@/shared/ui/Button';
+import { getApiErrorData } from '@/services/api/client';
 import { Input } from '@/shared/ui/Input';
 import { Label } from '@/shared/ui/Label';
 import { Card, CardHeader, CardTitle, CardDescription } from '@/shared/ui/Card';
@@ -47,32 +48,39 @@ export const RegisterPage: React.FC = () => {
       onSuccess: () => {
         navigate('/dashboard', { replace: true });
       },
-      onError: (err: any) => {
-        if (err.data && typeof err.data === 'object') {
-          if (err.data.email) {
+      onError: (err: unknown) => {
+        const data = getApiErrorData<{
+          email?: string | string[];
+          password?: string | string[];
+          password_confirmation?: string | string[];
+          full_name?: string | string[];
+        }>(err);
+        if (data && typeof data === 'object') {
+          if (data.email) {
             setError('email', {
               type: 'server',
-              message: Array.isArray(err.data.email) ? err.data.email.join(' ') : String(err.data.email),
+              message: Array.isArray(data.email) ? data.email.join(' ') : String(data.email),
             });
             return;
           }
-          if (err.data.password) {
-            const msg = Array.isArray(err.data.password) ? err.data.password.join(' ') : String(err.data.password);
+          if (data.password) {
+            const msg = Array.isArray(data.password) ? data.password.join(' ') : String(data.password);
             setError('password', { type: 'server', message: msg });
             setServerError(msg);
             return;
           }
-          if (err.data.password_confirmation) {
+          if (data.password_confirmation) {
             setError('password_confirmation', {
               type: 'server',
-              message: Array.isArray(err.data.password_confirmation)
-                ? err.data.password_confirmation.join(' ')
-                : String(err.data.password_confirmation),
+              message: Array.isArray(data.password_confirmation)
+                ? data.password_confirmation.join(' ')
+                : String(data.password_confirmation),
             });
             return;
           }
         }
-        setServerError(err.message || 'Registration failed. Please check your details and try again.');
+        const message = err instanceof Error ? err.message : undefined;
+        setServerError(message || 'Registration failed. Please check your details and try again.');
       },
     });
   };
@@ -169,7 +177,6 @@ export const RegisterPage: React.FC = () => {
                 <Lock className="absolute left-3 top-2.5 h-5 w-5 text-theme-text-muted pointer-events-none" />
                 <button
                   type="button"
-                  tabIndex={-1}
                   onClick={() => setShowPassword(!showPassword)}
                   className="absolute right-3 top-2.5 text-theme-text-muted hover:text-theme-text transition-colors"
                   aria-label={showPassword ? 'Hide password' : 'Show password'}
@@ -197,7 +204,6 @@ export const RegisterPage: React.FC = () => {
                 <Lock className="absolute left-3 top-2.5 h-5 w-5 text-theme-text-muted pointer-events-none" />
                 <button
                   type="button"
-                  tabIndex={-1}
                   onClick={() => setShowConfirmPassword(!showConfirmPassword)}
                   className="absolute right-3 top-2.5 text-theme-text-muted hover:text-theme-text transition-colors"
                   aria-label={showConfirmPassword ? 'Hide password' : 'Show password'}

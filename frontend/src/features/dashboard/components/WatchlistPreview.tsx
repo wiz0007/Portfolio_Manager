@@ -4,6 +4,7 @@ import { Bookmark, ArrowRight } from 'lucide-react';
 import { useDashboardWatchlistPreview } from '../hooks/useDashboard';
 import { PriceFreshnessBadge } from '@/features/watchlists/components/PriceFreshnessBadge';
 import { PriceMovement } from '@/features/watchlists/components/PriceMovement';
+import { formatDecimalAmount } from '@/shared/utils/formatters';
 import styles from './DashboardSection.module.css';
 
 interface WatchlistPreviewProps {
@@ -27,13 +28,8 @@ export const WatchlistPreview: React.FC<WatchlistPreviewProps> = ({
     return null;
   }
 
-  const formatPrice = (val?: string | number | null) => {
-    if (val === undefined || val === null) return '—';
-    const num = typeof val === 'string' ? parseFloat(val) : val;
-    return isNaN(num)
-      ? '—'
-      : num.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  };
+  const formatPrice = (val?: string | number | null) =>
+    formatDecimalAmount(val, { locale: 'en-US', fallback: '—' });
 
   return (
     <section className={`${styles.panel} ${className}`.trim()}>

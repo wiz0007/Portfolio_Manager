@@ -131,16 +131,19 @@ class WatchlistService:
         }
 
     @classmethod
-    def list_items(cls, user: Any) -> List[Dict[str, Any]]:
-        items = list(
+    def list_items(cls, user: Any, limit: Optional[int] = None) -> List[Dict[str, Any]]:
+        qs = (
             WatchlistItem.objects.filter(user=user)
             .select_related('instrument', 'instrument__reference_data')
             .order_by('-created_at')
         )
+        if limit is not None:
+            qs = qs[: max(1, int(limit))]
+        items = list(qs)
         if not items:
             return []
 
-        # Bulk resolve market prices for all watched instruments
+        # Bulk resolve market prices for watched instruments
         instruments = [item.instrument for item in items]
         price_map = PriceResolver.resolve_prices_bulk(instruments)
         movement_map = PriceMovementService.calculate_movements_bulk(price_map)

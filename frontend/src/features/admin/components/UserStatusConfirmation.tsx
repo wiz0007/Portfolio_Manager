@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useId, useRef, useState } from 'react';
 import { AlertTriangle, X } from 'lucide-react';
 import { Button } from '@/shared/ui/Button';
+import { useDialogA11y } from '@/shared/hooks/useDialogA11y';
 
 interface UserStatusConfirmationProps {
   userEmail: string;
@@ -21,8 +22,12 @@ export const UserStatusConfirmation: React.FC<UserStatusConfirmationProps> = ({
 }) => {
   const [reason, setReason] = useState('');
   const [localError, setLocalError] = useState<string | null>(null);
+  const titleId = useId();
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const nextIsActive = !currentIsActive;
   const actionLabel = nextIsActive ? 'Activate Account' : 'Deactivate Account';
+
+  useDialogA11y({ isOpen: true, onClose: onCancel, containerRef: dialogRef });
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -41,12 +46,20 @@ export const UserStatusConfirmation: React.FC<UserStatusConfirmationProps> = ({
 
   return (
     <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="status-confirm-title"
+      role="presentation"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !isSubmitting) onCancel();
+      }}
       className="fixed inset-0 z-50 flex items-center justify-center bg-theme-bg/80 backdrop-blur-sm p-4"
     >
-      <div className="max-w-md w-full rounded-2xl border border-theme-border bg-theme-card p-6 shadow-xl">
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        className="max-w-md w-full max-h-[90dvh] overflow-y-auto rounded-2xl border border-theme-border bg-theme-card p-6 shadow-xl focus:outline-none"
+      >
         <div className="flex items-start justify-between gap-4">
           <div className="flex items-center gap-3">
             <div
@@ -57,7 +70,7 @@ export const UserStatusConfirmation: React.FC<UserStatusConfirmationProps> = ({
               <AlertTriangle className="h-5 w-5" />
             </div>
             <div>
-              <h2 id="status-confirm-title" className="text-lg font-bold text-theme-text">
+              <h2 id={titleId} className="text-lg font-bold text-theme-text">
                 {actionLabel}
               </h2>
               <p className="text-xs text-theme-text-muted">{userEmail}</p>

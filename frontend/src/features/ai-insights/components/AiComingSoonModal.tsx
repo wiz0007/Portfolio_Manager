@@ -1,6 +1,7 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useRef } from 'react';
 import { Sparkles, X, Lightbulb, Clock, CheckCircle2 } from 'lucide-react';
 import { Button } from '@/shared/ui/Button';
+import { useDialogA11y } from '@/shared/hooks/useDialogA11y';
 
 export interface AiComingSoonModalProps {
   isOpen: boolean;
@@ -18,24 +19,7 @@ export const AiComingSoonModal: React.FC<AiComingSoonModalProps> = ({
   const modalRef = useRef<HTMLDivElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
 
-  // Close on Escape key press
-  useEffect(() => {
-    if (!isOpen) return;
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation();
-        onClose();
-      }
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    closeButtonRef.current?.focus();
-
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [isOpen, onClose]);
+  useDialogA11y({ isOpen, onClose, containerRef: modalRef });
 
   if (!isOpen) return null;
 
@@ -47,11 +31,12 @@ export const AiComingSoonModal: React.FC<AiComingSoonModalProps> = ({
     >
       <div
         ref={modalRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-labelledby="ai-coming-soon-title"
         aria-describedby="ai-coming-soon-desc"
-        className="relative w-full max-w-lg bg-theme-surface border border-theme-border rounded-2xl shadow-2xl flex flex-col overflow-hidden animate-in zoom-in-95 duration-200"
+        className="relative w-full max-w-lg max-h-[90dvh] overflow-y-auto bg-theme-surface border border-theme-border rounded-2xl shadow-2xl flex flex-col animate-in zoom-in-95 duration-200 focus:outline-none"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}

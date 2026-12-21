@@ -103,7 +103,7 @@ class AdminAuditLog(models.Model):
         ordering = ['-created_at']
         indexes = [
             models.Index(fields=['actor', '-created_at'], name='audit_actor_created_idx'),
-            models.Index(fields=['target_type', 'target_id'], name='audit_target_idx'),
+            models.Index(fields=['target_type', 'target_id', '-created_at'], name='audit_target_idx'),
             models.Index(fields=['action', '-created_at'], name='audit_action_created_idx'),
         ]
 

@@ -339,8 +339,15 @@ export const AdminPortfolioDetailPage: React.FC = () => {
                   {investments.map((inv) => (
                     <tr
                       key={inv.id}
+                      tabIndex={0}
                       onClick={() => navigate(`/admin-panel/investments/${inv.id}`)}
-                      className="hover:bg-theme-surface/40 cursor-pointer"
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          navigate(`/admin-panel/investments/${inv.id}`);
+                        }
+                      }}
+                      className="hover:bg-theme-surface/40 cursor-pointer focus:outline-none focus:bg-theme-surface/60"
                     >
                       <td className="px-4 py-3 font-medium text-theme-text">{inv.display_name}</td>
                       <td className="px-4 py-3 text-xs text-theme-text-secondary">

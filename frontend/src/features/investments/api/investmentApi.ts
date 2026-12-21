@@ -45,12 +45,8 @@ export const investmentApi = {
     return apiClient.delete<void>(`/portfolios/${portfolioId}/investments/${id}/${query}`);
   },
 
-  async archiveInvestment(portfolioId: string, id: string): Promise<any> {
-    return apiClient.delete<any>(`/portfolios/${portfolioId}/investments/${id}/?archive=true`);
-  },
-
-  async getTransactions(investmentId: string): Promise<any[]> {
-    return apiClient.get<any[]>(`/investments/${investmentId}/transactions/`);
+  async archiveInvestment(portfolioId: string, id: string): Promise<Record<string, unknown>> {
+    return apiClient.delete<Record<string, unknown>>(`/portfolios/${portfolioId}/investments/${id}/?archive=true`);
   },
 
   async recordTransaction(
@@ -67,9 +63,9 @@ export const investmentApi = {
       notes?: string;
     },
     idempotencyKey?: string
-  ): Promise<any> {
+  ): Promise<Record<string, unknown>> {
     const headers = idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined;
-    return apiClient.post<any>(`/investments/${investmentId}/transactions/`, payload, { headers });
+    return apiClient.post<Record<string, unknown>>(`/investments/${investmentId}/transactions/`, payload, { headers });
   },
 
   async reverseTransaction(
@@ -77,9 +73,9 @@ export const investmentApi = {
     transactionId: string,
     reason: string,
     idempotencyKey?: string
-  ): Promise<any> {
+  ): Promise<Record<string, unknown>> {
     const headers = idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined;
-    return apiClient.post<any>(
+    return apiClient.post<Record<string, unknown>>(
       `/investments/${investmentId}/transactions/${transactionId}/reverse/`,
       { reason },
       { headers }

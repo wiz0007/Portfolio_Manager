@@ -8,7 +8,7 @@ def _fallback_getaddrinfo(host, port, *args, **kwargs):
     try:
         return _orig_getaddrinfo(host, port, *args, **kwargs)
     except socket.gaierror:
-        # Only fall back outside production deployments when explicitly enabled in dev.
+        # Only fall back outside production deployments for local dev DNS failures.
         if (
             os.getenv('DJANGO_SETTINGS_MODULE') != 'config.settings.production'
             and isinstance(host, str)

@@ -40,6 +40,7 @@ from apps.market_data.permissions import (
 from apps.market_data.services.import_service import PriceImportService
 from apps.market_data.services.price_resolver import PriceResolver
 from apps.market_data.services.worklist_service import MarketDataWorklistService
+from core.pagination import StandardResultsPagination
 from core.permissions import IsAuthenticatedAndEmailVerified
 
 
@@ -51,6 +52,7 @@ class InstrumentRequestViewSet(viewsets.ModelViewSet):
     queryset = InstrumentRequest.objects.all().select_related('user', 'matched_instrument')
     serializer_class = InstrumentRequestSerializer
     permission_classes = [IsAuthenticatedAndEmailVerified, IsRequestOwnerOrStaff]
+    pagination_class = StandardResultsPagination
 
     def get_queryset(self):
         qs = super().get_queryset()
@@ -161,9 +163,24 @@ class InstrumentCoverageViewSet(viewsets.ModelViewSet):
     CRUD management of instrument price-coverage policies.
     """
 
-    queryset = InstrumentCoverage.objects.all().select_related('instrument')
+    queryset = InstrumentCoverage.objects.all()
     serializer_class = InstrumentCoverageSerializer
     permission_classes = [IsAuthenticatedAndEmailVerified, IsStaffOrReadOnly]
+    pagination_class = StandardResultsPagination
+
+    def list(self, request, *args, **kwargs):
+        queryset = self.filter_queryset(self.get_queryset())
+        page = self.paginate_queryset(queryset)
+        items = list(page if page is not None else queryset)
+        inst_ids = [c.instrument_id for c in items if c.instrument_id]
+        inst_map = Instrument.objects.using('default').in_bulk(inst_ids) if inst_ids else {}
+        for cov in items:
+            if cov.instrument_id in inst_map:
+                cov._cached_instrument = inst_map[cov.instrument_id]
+        serializer = self.get_serializer(items, many=True)
+        if page is not None:
+            return self.get_paginated_response(serializer.data)
+        return Response(serializer.data)
 
     def get_queryset(self):
         qs = super().get_queryset()
@@ -184,6 +201,7 @@ class MarketDataWorklistViewSet(viewsets.ReadOnlyModelViewSet):
     queryset = MarketDataWorklist.objects.all().prefetch_related('items')
     serializer_class = MarketDataWorklistSerializer
     permission_classes = [IsAuthenticatedAndEmailVerified, IsMarketDataOperator]
+    pagination_class = StandardResultsPagination
     lookup_field = 'worklist_date'
 
     @action(detail=False, methods=['post'])
@@ -227,6 +245,51 @@ class PriceObservationViewSet(viewsets.ModelViewSet):
     queryset = PriceObservation.objects.all()
     serializer_class = PriceObservationSerializer
     permission_classes = [IsAuthenticatedAndEmailVerified]
+    pagination_class = StandardResultsPagination
+
+    def list(self, request, *args, **kwargs):
+        queryset = self.filter_queryset(self.get_queryset())
+        page = self.paginate_queryset(queryset)
+        items = list(page if page is not None else queryset)
+
+        inst_ids = {obs.instrument_id for obs in items if obs.instrument_id}
+        inst_map = Instrument.objects.using('default').in_bulk(inst_ids) if inst_ids else {}
+
+        user = request.user
+        is_privileged = bool(
+            user
+            and user.is_authenticated
+            and (
+                user.is_staff
+                or user.is_superuser
+                or user.groups.filter(name__in=['MarketDataOperator', 'MarketDataPublisher']).exists()
+            )
+        )
+        user_map = {}
+        if is_privileged:
+            from apps.users.models import User
+            user_ids = {
+                uid
+                for obs in items
+                for uid in (obs.recorded_by_id, obs.published_by_id)
+                if uid
+            }
+            if user_ids:
+                user_map = User.objects.using('default').in_bulk(user_ids)
+
+        for obs in items:
+            if obs.instrument_id in inst_map:
+                obs._cached_instrument = inst_map[obs.instrument_id]
+            if is_privileged:
+                if obs.recorded_by_id in user_map:
+                    obs._cached_recorded_by = user_map[obs.recorded_by_id]
+                if obs.published_by_id in user_map:
+                    obs._cached_published_by = user_map[obs.published_by_id]
+
+        serializer = self.get_serializer(items, many=True)
+        if page is not None:
+            return self.get_paginated_response(serializer.data)
+        return Response(serializer.data)
 
     def get_queryset(self):
         qs = super().get_queryset()
@@ -470,6 +533,9 @@ class PriceImportPreviewView(APIView):
 
         if not isinstance(csv_content, str) or not csv_content.strip():
             return Response({'detail': 'No valid CSV content provided.'}, status=status.HTTP_400_BAD_REQUEST)
+        if len(csv_content.encode('utf-8')) > PriceImportService.MAX_CONTENT_BYTES:
+            return Response({'detail': 'CSV exceeds the 5 MB upload limit.'}, status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE)
+        filename = (filename.replace('\\', '/').split('/')[-1].strip()[:255]) or 'upload.csv'
 
         try:
             preview = PriceImportService.preview_csv(request.user, csv_content, filename)

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useId, useRef } from 'react';
 import { 
   Check, 
   X, 
@@ -10,6 +10,7 @@ import {
 import { getApiErrorData } from '@/services/api/client';
 import { marketDataApi } from '../api/marketDataApi';
 import { InstrumentRequest } from '../types';
+import { useDialogA11y } from '@/shared/hooks/useDialogA11y';
 
 export const InstrumentRequestsQueue: React.FC = () => {
   const [requests, setRequests] = useState<InstrumentRequest[]>([]);
@@ -28,6 +29,20 @@ export const InstrumentRequestsQueue: React.FC = () => {
   // Reject modal state
   const [rejectingReq, setRejectingReq] = useState<InstrumentRequest | null>(null);
   const [rejectionReason, setRejectionReason] = useState('');
+  const formId = useId();
+  const approveDialogRef = useRef<HTMLDivElement | null>(null);
+  const rejectDialogRef = useRef<HTMLDivElement | null>(null);
+
+  useDialogA11y({
+    isOpen: Boolean(approvingReq),
+    onClose: () => { if (!isSubmitting) setApprovingReq(null); },
+    containerRef: approveDialogRef,
+  });
+  useDialogA11y({
+    isOpen: Boolean(rejectingReq),
+    onClose: () => { if (!isSubmitting) setRejectingReq(null); },
+    containerRef: rejectDialogRef,
+  });
 
   const loadRequests = async (filter?: string) => {
     setIsLoading(true);
@@ -232,17 +247,31 @@ export const InstrumentRequestsQueue: React.FC = () => {
 
       {/* Approval Modal */}
       {approvingReq && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in">
-          <div className="relative w-full max-w-md p-6 rounded-2xl border border-theme-border bg-theme-surface shadow-2xl">
-            <h3 className="text-base font-bold text-theme-text mb-1">Approve Canonical Instrument</h3>
+        <div
+          role="presentation"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !isSubmitting) setApprovingReq(null);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in"
+        >
+          <div
+            ref={approveDialogRef}
+            tabIndex={-1}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby={`${formId}-approve-title`}
+            className="relative w-full max-w-md max-h-[90dvh] overflow-y-auto p-6 rounded-2xl border border-theme-border bg-theme-surface shadow-2xl focus:outline-none"
+          >
+            <h3 id={`${formId}-approve-title`} className="text-base font-bold text-theme-text mb-1">Approve Canonical Instrument</h3>
             <p className="text-xs text-theme-text-muted mb-4">
               Creates the canonical instrument and activates an active daily price coverage policy atomically.
             </p>
 
             <form onSubmit={handleConfirmApprove} className="space-y-3 text-xs">
               <div>
-                <label className="block font-semibold text-theme-text mb-1">Canonical Symbol</label>
+                <label htmlFor={`${formId}-symbol`} className="block font-semibold text-theme-text mb-1">Canonical Symbol</label>
                 <input
+                  id={`${formId}-symbol`}
                   type="text"
                   value={approvedSymbol}
                   onChange={(e) => setApprovedSymbol(e.target.value)}
@@ -252,8 +281,9 @@ export const InstrumentRequestsQueue: React.FC = () => {
               </div>
 
               <div>
-                <label className="block font-semibold text-theme-text mb-1">Canonical Name</label>
+                <label htmlFor={`${formId}-name`} className="block font-semibold text-theme-text mb-1">Canonical Name</label>
                 <input
+                  id={`${formId}-name`}
                   type="text"
                   value={approvedName}
                   onChange={(e) => setApprovedName(e.target.value)}
@@ -262,10 +292,11 @@ export const InstrumentRequestsQueue: React.FC = () => {
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-semibold text-theme-text mb-1">Exchange</label>
+                  <label htmlFor={`${formId}-exchange`} className="block font-semibold text-theme-text mb-1">Exchange</label>
                   <input
+                    id={`${formId}-exchange`}
                     type="text"
                     value={approvedExchange}
                     onChange={(e) => setApprovedExchange(e.target.value)}
@@ -273,8 +304,9 @@ export const InstrumentRequestsQueue: React.FC = () => {
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold text-theme-text mb-1">Collection Cadence</label>
+                  <label htmlFor={`${formId}-cadence`} className="block font-semibold text-theme-text mb-1">Collection Cadence</label>
                   <select
+                    id={`${formId}-cadence`}
                     value={cadence}
                     onChange={(e) => setCadence(e.target.value)}
                     className="w-full px-3 py-2 rounded-xl border border-theme-border bg-theme-bg text-theme-text"
@@ -312,17 +344,31 @@ export const InstrumentRequestsQueue: React.FC = () => {
 
       {/* Reject Modal */}
       {rejectingReq && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in">
-          <div className="relative w-full max-w-md p-6 rounded-2xl border border-theme-border bg-theme-surface shadow-2xl">
-            <h3 className="text-base font-bold text-theme-text mb-1">Reject Instrument Request</h3>
+        <div
+          role="presentation"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !isSubmitting) setRejectingReq(null);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in"
+        >
+          <div
+            ref={rejectDialogRef}
+            tabIndex={-1}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby={`${formId}-reject-title`}
+            className="relative w-full max-w-md max-h-[90dvh] overflow-y-auto p-6 rounded-2xl border border-theme-border bg-theme-surface shadow-2xl focus:outline-none"
+          >
+            <h3 id={`${formId}-reject-title`} className="text-base font-bold text-theme-text mb-1">Reject Instrument Request</h3>
             <p className="text-xs text-theme-text-muted mb-4">
               Provide an actionable explanation for why this instrument cannot be cataloged.
             </p>
 
             <form onSubmit={handleConfirmReject} className="space-y-3 text-xs">
               <div>
-                <label className="block font-semibold text-theme-text mb-1">Rejection Reason</label>
+                <label htmlFor={`${formId}-reject-reason`} className="block font-semibold text-theme-text mb-1">Rejection Reason</label>
                 <textarea
+                  id={`${formId}-reject-reason`}
                   value={rejectionReason}
                   onChange={(e) => setRejectionReason(e.target.value)}
                   placeholder="e.g. Unverified private token, invalid exchange ticker..."

@@ -1,8 +1,11 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { X, AlertTriangle, RotateCcw } from 'lucide-react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { investmentApi } from '../../api/investmentApi';
+import { invalidateDashboardQueries } from '@/features/dashboard/hooks/useDashboard';
+import { getApiErrorData } from '@/services/api/client';
 import { Button } from '@/shared/ui/Button';
+import { useDialogA11y } from '@/shared/hooks/useDialogA11y';
 
 export interface ReverseTransactionModalProps {
   portfolioId: string;
@@ -27,6 +30,8 @@ export const ReverseTransactionModal: React.FC<ReverseTransactionModalProps> = (
   onSuccess,
 }) => {
   const queryClient = useQueryClient();
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  useDialogA11y({ isOpen: true, onClose, containerRef: dialogRef });
   const [reason, setReason] = useState<string>('User initiated compensating reversal');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [idempotencyKey, setIdempotencyKey] = useState<string>(() => crypto.randomUUID());
@@ -41,18 +46,16 @@ export const ReverseTransactionModal: React.FC<ReverseTransactionModalProps> = (
     onSuccess: () => {
       setIdempotencyKey(crypto.randomUUID());
       queryClient.invalidateQueries({ queryKey: ['investment', portfolioId, investmentId] });
-      queryClient.invalidateQueries({ queryKey: ['investment-performance'] });
-      queryClient.invalidateQueries({ queryKey: ['portfolio-performance'] });
-      queryClient.invalidateQueries({ queryKey: ['portfolio-allocation'] });
-      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      invalidateDashboardQueries(queryClient);
       queryClient.invalidateQueries({ queryKey: ['investments'] });
       queryClient.invalidateQueries({ queryKey: ['analytics'] });
       onSuccess();
     },
-    onError: (err: any) => {
+    onError: (err: unknown) => {
+      const data = getApiErrorData<{ detail?: string }>(err);
       const msg =
-        err?.data?.detail ||
-        err?.message ||
+        data?.detail ||
+        (err instanceof Error ? err.message : undefined) ||
         'Failed to execute transaction reversal.';
       setErrorMsg(msg);
     },
@@ -60,12 +63,20 @@ export const ReverseTransactionModal: React.FC<ReverseTransactionModalProps> = (
 
   return (
     <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="reverse-tx-title"
+      role="presentation"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !mutation.isPending) onClose();
+      }}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 overflow-y-auto"
     >
-      <div className="relative w-full max-w-md bg-theme-surface border border-theme-border rounded-2xl shadow-2xl overflow-hidden my-8">
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="reverse-tx-title"
+        className="relative w-full max-w-md max-h-[90dvh] overflow-y-auto bg-theme-surface border border-theme-border rounded-2xl shadow-2xl my-8 focus:outline-none"
+      >
         {/* Header */}
         <div className="flex items-center justify-between p-6 border-b border-theme-border bg-theme-card/40">
           <div className="flex items-center gap-2">

@@ -1,6 +1,7 @@
 import React from 'react';
 import { AlertCircle, HelpCircle } from 'lucide-react';
 import { DashboardOverview } from '../types/dashboard';
+import { formatDecimalAmount } from '@/shared/utils/formatters';
 import styles from './DashboardSection.module.css';
 
 interface PortfolioOverviewProps {
@@ -25,13 +26,8 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
   const summary = overview.summary;
   const currency = summary?.currency || 'INR';
 
-  const formatCurrency = (val?: string | number) => {
-    if (val === undefined || val === null) return '0.00';
-    const num = typeof val === 'string' ? parseFloat(val) : val;
-    return isNaN(num)
-      ? '0.00'
-      : num.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  };
+  const formatCurrency = (val?: string | number) =>
+    formatDecimalAmount(val, { locale: 'en-US', fallback: '0.00' });
 
   const totalCurrent = summary?.total_current_value || '0.00';
   const totalInvested = summary?.total_invested_capital || '0.00';

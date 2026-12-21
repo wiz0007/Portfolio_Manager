@@ -72,6 +72,8 @@ class UserActivityTrackingMiddleware:
             for prefix in cls.POLLING_GET_PREFIXES:
                 if path.startswith(prefix):
                     return False
+            if path.startswith('/api/v1/market-data/series/') and path.endswith('/version/'):
+                return False
 
         return True
 

@@ -121,6 +121,26 @@ if importlib.util.find_spec('whitenoise') is not None:
     _sec_idx = MIDDLEWARE.index('django.middleware.security.SecurityMiddleware') + 1 if 'django.middleware.security.SecurityMiddleware' in MIDDLEWARE else 0
     MIDDLEWARE.insert(_sec_idx, 'whitenoise.middleware.WhiteNoiseMiddleware')
 
+# Reverse-proxy IP extraction for DRF rate throttling (defaults to 1 edge proxy on Render/hosted infra)
+REST_FRAMEWORK = {
+    **REST_FRAMEWORK,
+    'NUM_PROXIES': int(os.getenv('DRF_NUM_PROXIES', '1')),
+}
+
+# Validate shared cache configuration in multi-worker production
+_redis_url = os.getenv('REDIS_URL', '').strip()
+if _redis_url and not _redis_url.startswith(('redis://', 'rediss://', 'unix://')):
+    raise ImproperlyConfigured('REDIS_URL must use a valid redis://, rediss://, or unix:// scheme.')
+try:
+    _web_concurrency = int(os.getenv('WEB_CONCURRENCY', '1') or '1')
+except ValueError:
+    _web_concurrency = 1
+_require_redis = os.getenv('REQUIRE_REDIS', 'False').lower() in ('true', '1', 't')
+if not _redis_url and (_require_redis or _web_concurrency > 1):
+    raise ImproperlyConfigured(
+        'REDIS_URL is required in production when running multiple workers (WEB_CONCURRENCY > 1) or REQUIRE_REDIS=True.'
+    )
+
 _raw_admin_emails = (ADMIN_ALLOWED_EMAILS or '').strip() if isinstance(ADMIN_ALLOWED_EMAILS, str) else ''
 _admin_entries = [entry.strip() for entry in _raw_admin_emails.split(',') if entry.strip()]
 if not _admin_entries:

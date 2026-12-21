@@ -39,23 +39,118 @@ from .details import (
     RealEstateDetailSerializer,
 )
 
+ASSET_TYPE_DETAIL_ATTR = {
+    # Cash
+    'CASH': 'cash_detail',
+    'SAVINGS_ACCOUNT': 'cash_detail',
+    'CURRENT_ACCOUNT': 'cash_detail',
+    'SALARY_ACCOUNT': 'cash_detail',
+    'CASH_BALANCE': 'cash_detail',
+    'SAVINGS': 'cash_detail',
+    'CURRENT': 'cash_detail',
+    'WALLET': 'cash_detail',
+    'PHYSICAL_CASH': 'cash_detail',
+    'OVERDRAFT': 'cash_detail',
+    'CASH_ACCOUNT': 'cash_detail',
+    # Fixed income: deposits vs bonds
+    'DEPOSIT': 'deposit_detail',
+    'FIXED_DEPOSIT': 'deposit_detail',
+    'RECURRING_DEPOSIT': 'deposit_detail',
+    'PUBLIC_PROVIDENT_FUND': 'deposit_detail',
+    'PPF': 'deposit_detail',
+    'BOND': 'bond_detail',
+    'CORPORATE_BOND': 'bond_detail',
+    'GOVERNMENT_BOND': 'bond_detail',
+    'SOVEREIGN_BOND': 'bond_detail',
+    'BOND_HOLDING': 'bond_detail',
+    # Equities
+    'EQUITY': 'equity_detail',
+    'LISTED_STOCK': 'equity_detail',
+    'STOCK': 'equity_detail',
+    'LARGE_CAP_EQUITY': 'equity_detail',
+    'MID_CAP_EQUITY': 'equity_detail',
+    'SMALL_CAP_EQUITY': 'equity_detail',
+    'EQUITY_SHARE': 'equity_detail',
+    'US_EQUITY': 'equity_detail',
+    # Mutual funds
+    'MUTUAL_FUND': 'mutual_fund_detail',
+    'EQUITY_MUTUAL_FUND': 'mutual_fund_detail',
+    'DEBT_MUTUAL_FUND': 'mutual_fund_detail',
+    'HYBRID_MUTUAL_FUND': 'mutual_fund_detail',
+    'INDEX_FUND': 'mutual_fund_detail',
+    'ELSS': 'mutual_fund_detail',
+    # Gold & commodities
+    'GOLD': 'gold_detail',
+    'COMMODITY': 'gold_detail',
+    'PHYSICAL_GOLD': 'gold_detail',
+    'SOVEREIGN_GOLD_BOND': 'gold_detail',
+    'DIGITAL_GOLD': 'gold_detail',
+    'GOLD_ETF': 'gold_detail',
+    'SGB': 'gold_detail',
+    'SILVER': 'gold_detail',
+    # Real estate
+    'REAL_ESTATE': 'real_estate_detail',
+    'AGRICULTURAL_LAND': 'real_estate_detail',
+    'RESIDENTIAL_PROPERTY': 'real_estate_detail',
+    'COMMERCIAL_PROPERTY': 'real_estate_detail',
+    'REIT': 'real_estate_detail',
+    'LAND': 'real_estate_detail',
+    'LAND_PLOT': 'real_estate_detail',
+    'COMMERCIAL': 'real_estate_detail',
+    'RESIDENTIAL': 'real_estate_detail',
+    # Crypto
+    'CRYPTO': 'crypto_detail',
+    'CRYPTOCURRENCY': 'crypto_detail',
+    'BITCOIN': 'crypto_detail',
+    'ETHEREUM': 'crypto_detail',
+    'ALTCOIN': 'crypto_detail',
+    'CRYPTO_TOKEN': 'crypto_detail',
+}
+
+CATEGORY_DETAIL_ATTR = {
+    'CASH': 'cash_detail',
+    'EQUITY': 'equity_detail',
+    'MUTUAL_FUNDS': 'mutual_fund_detail',
+    'GOLD': 'gold_detail',
+    'COMMODITIES': 'gold_detail',
+    'REAL_ESTATE': 'real_estate_detail',
+    'CRYPTO': 'crypto_detail',
+}
+
+ALL_DETAIL_ATTRS = (
+    'cash_detail',
+    'deposit_detail',
+    'bond_detail',
+    'equity_detail',
+    'mutual_fund_detail',
+    'gold_detail',
+    'real_estate_detail',
+    'crypto_detail',
+)
+
+
+def _resolve_detail_attr_and_instance(investment: Investment):
+    mapped_attr = ASSET_TYPE_DETAIL_ATTR.get(
+        str(investment.asset_type or '').upper()
+    ) or CATEGORY_DETAIL_ATTR.get(str(investment.category or '').upper())
+    if mapped_attr:
+        try:
+            detail_obj = getattr(investment, mapped_attr, None)
+            if detail_obj is not None:
+                return mapped_attr, detail_obj
+        except Exception:
+            pass
+    for attr_name in ALL_DETAIL_ATTRS:
+        if attr_name == mapped_attr:
+            continue
+        if hasattr(investment, attr_name):
+            return attr_name, getattr(investment, attr_name)
+    return None, None
+
 
 def _get_detail_instance(investment: Investment):
-    for attr_name in (
-        'cash_detail',
-        'deposit_detail',
-        'bond_detail',
-        'equity_detail',
-        'mutual_fund_detail',
-        'gold_detail',
-        'real_estate_detail',
-        'crypto_detail',
-    ):
-        if hasattr(investment, attr_name):
-            return getattr(investment, attr_name)
-    return None
-
-
+    _, detail_obj = _resolve_detail_attr_and_instance(investment)
+    return detail_obj
 class InvestmentListSerializer(serializers.ModelSerializer):
     instrument = serializers.PrimaryKeyRelatedField(read_only=True)
 
@@ -107,24 +202,23 @@ class InvestmentDetailSerializer(serializers.ModelSerializer):
             'updated_at',
         ]
 
+    DETAIL_SERIALIZER_MAP = {
+        'cash_detail': CashAccountDetailSerializer,
+        'deposit_detail': DepositDetailSerializer,
+        'bond_detail': BondDetailSerializer,
+        'equity_detail': EquityDetailSerializer,
+        'mutual_fund_detail': MutualFundDetailSerializer,
+        'gold_detail': GoldDetailSerializer,
+        'real_estate_detail': RealEstateDetailSerializer,
+        'crypto_detail': CryptoDetailSerializer,
+    }
+
     def get_details(self, obj: Investment):
-        if hasattr(obj, 'cash_detail'):
-            return CashAccountDetailSerializer(obj.cash_detail).data
-        if hasattr(obj, 'deposit_detail'):
-            return DepositDetailSerializer(obj.deposit_detail).data
-        if hasattr(obj, 'bond_detail'):
-            return BondDetailSerializer(obj.bond_detail).data
-        if hasattr(obj, 'equity_detail'):
-            return EquityDetailSerializer(obj.equity_detail).data
-        if hasattr(obj, 'mutual_fund_detail'):
-            return MutualFundDetailSerializer(obj.mutual_fund_detail).data
-        if hasattr(obj, 'gold_detail'):
-            return GoldDetailSerializer(obj.gold_detail).data
-        if hasattr(obj, 'real_estate_detail'):
-            return RealEstateDetailSerializer(obj.real_estate_detail).data
-        if hasattr(obj, 'crypto_detail'):
-            return CryptoDetailSerializer(obj.crypto_detail).data
-        return None
+        attr_name, detail_obj = _resolve_detail_attr_and_instance(obj)
+        if detail_obj is None or attr_name is None:
+            return None
+        ser_cls = self.DETAIL_SERIALIZER_MAP.get(attr_name)
+        return ser_cls(detail_obj).data if ser_cls else None
 
 
 class InvestmentCreateSerializer(serializers.ModelSerializer):
@@ -651,7 +745,7 @@ class InvestmentUpdateSerializer(serializers.ModelSerializer):
                     val = validator_cls(instance=detail_obj, data=details, partial=True)
                     if not val.is_valid():
                         raise serializers.ValidationError({'details': val.errors})
-                    self._validated_details = dict(val.validated_data)
+                    self._validated_details = {**details, **val.validated_data}
         return attrs
 
     def update(self, instance: Investment, validated_data):

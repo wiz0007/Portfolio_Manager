@@ -136,10 +136,22 @@ class PriceObservation(models.Model):
         ordering = ['-effective_at', '-created_at']
         indexes = [
             models.Index(fields=['instrument_id', 'status', '-effective_at'], name='obs_inst_status_eff_idx'),
+            models.Index(fields=['series', 'status', '-effective_at', '-published_at'], name='obs_ser_st_eff_pub_idx'),
+            models.Index(fields=['published_at'], name='obs_published_idx'),
             models.Index(fields=['status', '-created_at'], name='obs_status_created_idx'),
             models.Index(fields=['effective_at'], name='obs_effective_idx'),
             models.Index(fields=['instrument_id', 'effective_at', 'price_type'], name='obs_inst_eff_type_idx'),
             models.Index(fields=['trust_class'], name='obs_trust_class_idx'),
+            models.Index(
+                fields=['correction_of'],
+                condition=models.Q(status=ObservationStatus.PUBLISHED),
+                name='obs_corr_pub_part_idx',
+            ),
+            models.Index(
+                fields=['instrument_id', '-effective_at', '-id'],
+                condition=models.Q(status=ObservationStatus.PUBLISHED, is_synthetic=False),
+                name='obs_inst_pub_live_idx',
+            ),
         ]
         constraints = [
             models.UniqueConstraint(

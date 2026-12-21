@@ -1,6 +1,7 @@
 import React from 'react';
 import { History, ArrowDownLeft, ArrowUpRight, DollarSign, Clock, AlertCircle } from 'lucide-react';
 import { useDashboardRecentActivity } from '../hooks/useDashboard';
+import { formatDecimalAmount, formatShortDate } from '@/shared/utils/formatters';
 import styles from './DashboardSection.module.css';
 
 interface RecentActivityProps {
@@ -12,7 +13,7 @@ export const RecentActivity: React.FC<RecentActivityProps> = ({
   portfolioId,
   className = '',
 }) => {
-  const { data: transactions, isLoading, isError } = useDashboardRecentActivity(portfolioId, 10);
+  const { data: transactions, isLoading, isError, refetch } = useDashboardRecentActivity(portfolioId, 10);
 
   if (isLoading) {
     return (
@@ -24,21 +25,23 @@ export const RecentActivity: React.FC<RecentActivityProps> = ({
 
   if (isError || !transactions) {
     return (
-      <div className={`${styles.panel} ${styles.stateCompact} ${className}`.trim()}>
+      <div className={`${styles.panel} ${styles.stateCompact} ${className}`.trim()} role="alert">
         <AlertCircle className="h-5 w-5 text-[var(--color-warning-text)]" aria-hidden="true" />
         <span className={styles.stateTitle}>Recent Activity Unavailable</span>
         <span className={styles.stateDesc}>Unable to load transactions.</span>
+        <button
+          type="button"
+          onClick={() => refetch()}
+          className="mt-2 px-3 py-1 rounded-lg border border-[var(--color-border-base)] text-xs font-semibold hover:bg-[var(--color-surface-hover)]"
+        >
+          Retry
+        </button>
       </div>
     );
   }
 
-  const formatAmount = (val?: string | number) => {
-    if (val === undefined || val === null) return '0.00';
-    const num = typeof val === 'string' ? parseFloat(val) : val;
-    return isNaN(num)
-      ? '0.00'
-      : num.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  };
+  const formatAmount = (val?: string | number) =>
+    formatDecimalAmount(val, { locale: 'en-US', fallback: '0.00' });
 
   const getTxTypeBadge = (type: string) => {
     const upper = type.toUpperCase();
@@ -99,11 +102,7 @@ export const RecentActivity: React.FC<RecentActivityProps> = ({
       ) : (
         <div className={styles.rowScroll}>
           {transactions.map((tx) => {
-            const dateStr = new Date(tx.transaction_date).toLocaleDateString('en-US', {
-              month: 'short',
-              day: 'numeric',
-              year: 'numeric',
-            });
+            const dateStr = formatShortDate(tx.transaction_date, { includeYear: true });
 
             const feesNum = parseFloat(tx.fees || '0') + parseFloat(tx.taxes || '0');
 

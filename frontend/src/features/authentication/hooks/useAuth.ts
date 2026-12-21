@@ -9,7 +9,7 @@ import {
   UpdateProfilePayload,
   User,
 } from '../types/auth';
-import { ApiClientError } from '@/services/api/client';
+import { ApiClientError, resetCsrfCache } from '@/services/api/client';
 
 export const AUTH_USER_QUERY_KEY = ['currentUser'];
 
@@ -19,7 +19,7 @@ export function useCurrentUser() {
     queryFn: async () => {
       try {
         return await authService.getCurrentUser();
-      } catch (err: any) {
+      } catch (err: unknown) {
         if (err instanceof ApiClientError && (err.status === 401 || err.status === 403)) {
           return null;
         }
@@ -37,6 +37,7 @@ export function useLogin() {
   return useMutation({
     mutationFn: (credentials: LoginRequest) => authService.login(credentials),
     onSuccess: (data) => {
+      resetCsrfCache();
       queryClient.setQueryData(AUTH_USER_QUERY_KEY, data.user);
       queryClient.removeQueries({ queryKey: ['adminSession'] });
     },
@@ -49,6 +50,7 @@ export function useRegister() {
   return useMutation({
     mutationFn: (payload: RegisterRequest) => authService.register(payload),
     onSuccess: (data) => {
+      resetCsrfCache();
       queryClient.setQueryData(AUTH_USER_QUERY_KEY, data.user);
       queryClient.removeQueries({ queryKey: ['adminSession'] });
     },
@@ -61,6 +63,7 @@ export function useLogout() {
   return useMutation({
     mutationFn: () => authService.logout(),
     onSuccess: () => {
+      resetCsrfCache();
       queryClient.clear();
       queryClient.setQueryData(AUTH_USER_QUERY_KEY, null);
     },
@@ -107,12 +110,18 @@ export function useCancelAccountDeletion() {
 export function useChangePassword() {
   return useMutation({
     mutationFn: (payload: ChangePasswordPayload) => authService.changePassword(payload),
+    onSuccess: () => {
+      resetCsrfCache();
+    },
   });
 }
 
 export function useRevokeOtherSessions() {
   return useMutation({
     mutationFn: () => authService.revokeOtherSessions(),
+    onSuccess: () => {
+      resetCsrfCache();
+    },
   });
 }
 
@@ -145,6 +154,7 @@ export function useConfirmPasswordReset() {
   return useMutation({
     mutationFn: (payload: PasswordResetConfirmPayload) => authService.confirmPasswordReset(payload),
     onSuccess: () => {
+      resetCsrfCache();
       queryClient.clear();
       queryClient.setQueryData(AUTH_USER_QUERY_KEY, null);
     },

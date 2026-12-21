@@ -64,7 +64,7 @@ const getUserInitial = (user?: { full_name?: string; email?: string } | null): s
   return 'U';
 };
 
-const SidebarContent: React.FC<SidebarContentProps> = ({
+const SidebarContent: React.FC<SidebarContentProps> = React.memo(({
   collapsed = false,
   onCloseMobile,
   onNavigate,
@@ -204,7 +204,7 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
       </div>
     </div>
   );
-};
+});
 
 export const AuthenticatedLayout: React.FC = () => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -226,7 +226,14 @@ export const AuthenticatedLayout: React.FC = () => {
   const [isResizing, setIsResizing] = useState(false);
 
   const sidebarRef = useRef<HTMLElement | null>(null);
+  const mobileDrawerRef = useRef<HTMLElement | null>(null);
   const cleanupDragRef = useRef<(() => void) | null>(null);
+  const dragRafRef = useRef<number | null>(null);
+  const liveCollapsedRef = useRef(sidebarCollapsed);
+  const liveWidthRef = useRef(sidebarWidth);
+
+  liveCollapsedRef.current = sidebarCollapsed;
+  liveWidthRef.current = sidebarWidth;
 
   const { data: user } = useCurrentUser();
   const { mutate: logout, isPending: isLoggingOut } = useLogout();
@@ -269,19 +276,39 @@ export const AuthenticatedLayout: React.FC = () => {
       const rawWidth = moveEvent.clientX - sidebarLeft;
       if (!Number.isFinite(rawWidth)) return;
       if (rawWidth < COLLAPSE_SNAP_THRESHOLD) {
-        setSidebarCollapsed(true);
-        persistCollapsed(true);
-        return;
+        liveCollapsedRef.current = true;
+      } else {
+        liveCollapsedRef.current = false;
+        liveWidthRef.current = clampSidebarWidth(rawWidth);
       }
-      const nextWidth = clampSidebarWidth(rawWidth);
-      setSidebarCollapsed(false);
-      setSidebarWidth(nextWidth);
-      persistCollapsed(false);
-      persistWidth(nextWidth);
+      if (dragRafRef.current !== null) cancelAnimationFrame(dragRafRef.current);
+      dragRafRef.current = requestAnimationFrame(() => {
+        dragRafRef.current = null;
+        if (liveCollapsedRef.current) {
+          setSidebarCollapsed(true);
+        } else {
+          setSidebarCollapsed(false);
+          setSidebarWidth(liveWidthRef.current);
+        }
+      });
     };
 
     const stopResize = () => {
+      if (dragRafRef.current !== null) {
+        cancelAnimationFrame(dragRafRef.current);
+        dragRafRef.current = null;
+      }
+      if (liveCollapsedRef.current) {
+        setSidebarCollapsed(true);
+      } else {
+        setSidebarCollapsed(false);
+        setSidebarWidth(liveWidthRef.current);
+      }
       setIsResizing(false);
+      persistCollapsed(liveCollapsedRef.current);
+      if (!liveCollapsedRef.current) {
+        persistWidth(liveWidthRef.current);
+      }
       window.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('pointerup', stopResize);
       window.removeEventListener('pointercancel', stopResize);
@@ -331,7 +358,32 @@ export const AuthenticatedLayout: React.FC = () => {
   };
 
   useEffect(() => {
+    const el = mobileDrawerRef.current as (HTMLElement & { inert: boolean }) | null;
+    if (el) {
+      el.inert = !mobileMenuOpen;
+    }
+    if (!mobileMenuOpen) return;
+
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    const handleViewportResize = () => {
+      if (window.innerWidth >= 768) {
+        setMobileMenuOpen(false);
+      }
+    };
+    window.addEventListener('resize', handleViewportResize);
     return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('resize', handleViewportResize);
+    };
+  }, [mobileMenuOpen]);
+
+  useEffect(() => {
+    return () => {
+      if (dragRafRef.current !== null) {
+        cancelAnimationFrame(dragRafRef.current);
+      }
       cleanupDragRef.current?.();
     };
   }, []);
@@ -430,6 +482,7 @@ export const AuthenticatedLayout: React.FC = () => {
 
       {/* Mobile Sidebar Drawer */}
       <aside
+        ref={mobileDrawerRef}
         data-testid="mobile-sidebar"
         data-open={mobileMenuOpen ? 'true' : 'false'}
         aria-hidden={!mobileMenuOpen}

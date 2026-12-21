@@ -79,6 +79,11 @@ class User(AbstractBaseUser, PermissionsMixin):
         verbose_name = 'user'
         verbose_name_plural = 'users'
         ordering = ['-date_joined']
+        indexes = [
+            models.Index(fields=['is_active', 'is_staff'], name='usr_act_staff_idx'),
+            models.Index(fields=['email_verified_at'], name='usr_verified_at_idx'),
+            models.Index(fields=['-date_joined'], name='usr_joined_desc_idx'),
+        ]
 
     def __str__(self):
         return self.email

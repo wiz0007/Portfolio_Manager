@@ -5,6 +5,9 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Dict, Optional, Sequence
 
+from django.db import connections
+from django.db.models import F, Window
+from django.db.models.functions import RowNumber
 from django.utils import timezone as dj_timezone
 
 from apps.market_data.models.coverage import InstrumentCoverage
@@ -213,7 +216,7 @@ class PriceResolver:
         series_ids = [row.id for row in selected.values()]
         latest_by_series = {}
         if series_ids:
-            observations = (PriceObservation.objects.using('market_data').filter(
+            base_obs_qs = PriceObservation.objects.using('market_data').filter(
                 series_id__in=series_ids,
                 status=ObservationStatus.PUBLISHED,
                 effective_at__lte=obs_dt,
@@ -224,7 +227,26 @@ class PriceResolver:
                 corrections__published_at__isnull=False,
                 corrections__published_at__lte=obs_dt,
                 corrections__effective_at__lte=obs_dt,
-            ).order_by('series_id', '-effective_at', '-published_at', '-created_at'))
+            )
+            if connections['market_data'].vendor == 'postgresql':
+                observations = base_obs_qs.order_by(
+                    'series_id', '-effective_at', '-published_at', '-created_at'
+                ).distinct('series_id')
+            else:
+                observations = (
+                    base_obs_qs.annotate(
+                        row_number=Window(
+                            expression=RowNumber(),
+                            partition_by=[F('series_id')],
+                            order_by=[
+                                F('effective_at').desc(),
+                                F('published_at').desc(),
+                                F('created_at').desc(),
+                            ],
+                        )
+                    )
+                    .filter(row_number=1)
+                )
             for obs in observations:
                 latest_by_series.setdefault(obs.series_id, obs)
         missing_series_ids = [sid for sid in series_ids if sid not in latest_by_series]

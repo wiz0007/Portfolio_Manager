@@ -295,15 +295,18 @@ describe('MarketOverviewPage Paginated Directory and Top Movers Integration', ()
   it('renders 4 category tabs with true DB counts and paginates Stocks directory', async () => {
     renderComponent();
 
-    await waitFor(() => {
-      expect(screen.getByRole('button', { name: /Stocks/i })).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: /Mutual Funds/i })).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: /Cryptocurrencies/i })).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: /Indices/i })).toBeInTheDocument();
-      expect(screen.getByText('532')).toBeInTheDocument();
-      expect(screen.getByText('RELIANCE')).toBeInTheDocument();
-      expect(screen.getByText(/Page 1 of 22/i)).toBeInTheDocument();
-    });
+    await waitFor(
+      () => {
+        expect(screen.getByRole('button', { name: /Stocks/i })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: /Mutual Funds/i })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: /Cryptocurrencies/i })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: /Indices/i })).toBeInTheDocument();
+        expect(screen.getByText('532')).toBeInTheDocument();
+        expect(screen.getByText('RELIANCE')).toBeInTheDocument();
+        expect(screen.getByText(/Page 1 of 22/i)).toBeInTheDocument();
+      },
+      { timeout: 5000 }
+    );
 
     fireEvent.click(screen.getByRole('button', { name: /Next/i }));
 

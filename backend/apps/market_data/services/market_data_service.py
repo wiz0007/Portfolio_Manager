@@ -44,6 +44,12 @@ class MarketDataService:
     """Compatibility facade over the authoritative PriceObservation resolver."""
 
     @classmethod
+    def is_fresh(cls, point) -> bool:
+        if not point or not point.timestamp:
+            return False
+        return point.timestamp <= datetime.now(timezone.utc)
+
+    @classmethod
     def get_latest_quote(cls, instrument: Instrument, force_refresh: bool = False) -> ResolvedQuote:
         # Provider responses are not silently promoted to published observations.
         resolved = PriceResolver.resolve_price(instrument)
@@ -101,6 +107,111 @@ class MarketDataService:
             interval='1D', timestamp=None, currency=instrument.currency,
             status=resolved.status, notes=resolved.notes,
         )
+
+    @classmethod
+    def persist_quote(cls, instrument: Instrument, quote_data):
+        raise ValidationError(
+            'Direct MarketDataPoint quote persistence is deprecated. '
+            'Create a PriceObservation through the review and publication workflow.'
+        )
+
+    @classmethod
+    def get_latest_quotes_bulk(cls, instruments: Sequence[Instrument]) -> Dict[Any, ResolvedQuote]:
+        """Resolve latest quotes and daily movements across instruments in bounded batch queries."""
+        unique = list({inst.id: inst for inst in instruments}.values())
+        if not unique:
+            return {}
+
+        resolved_map = PriceResolver.resolve_prices_bulk(unique)
+        movement_map = PriceMovementService.calculate_movements_bulk(resolved_map)
+
+        missing_ids = [
+            inst.id
+            for inst in unique
+            if not (resolved_map.get(inst.id) and resolved_map[inst.id].price is not None)
+        ]
+        legacy_by_inst: Dict[Any, Any] = {}
+        if missing_ids:
+            from apps.market_data.models.market_data_point import MarketDataPoint
+            for row in (
+                MarketDataPoint.objects.using('market_data')
+                .filter(instrument_id__in=missing_ids)
+                .order_by('instrument_id', '-timestamp')
+            ):
+                legacy_by_inst.setdefault(row.instrument_id, row)
+
+        quotes: Dict[Any, ResolvedQuote] = {}
+        for inst in unique:
+            resolved = resolved_map.get(inst.id)
+            if resolved and resolved.price is not None:
+                movement = movement_map.get(inst.id)
+                quotes[inst.id] = ResolvedQuote(
+                    id=resolved.observation_id,
+                    instrument_id=str(inst.id),
+                    instrument=inst,
+                    price=resolved.price,
+                    open_price=None,
+                    high_price=None,
+                    low_price=None,
+                    close_price=resolved.price,
+                    volume=None,
+                    change_amount=movement.change_amount if movement else None,
+                    change_percent=movement.change_percent if movement else None,
+                    provider=resolved.source,
+                    is_synthetic=resolved.is_synthetic,
+                    interval='1D',
+                    timestamp=resolved.effective_at,
+                    currency=resolved.currency,
+                    status=resolved.status,
+                    notes=resolved.notes,
+                )
+                continue
+
+            legacy = legacy_by_inst.get(inst.id)
+            if legacy and legacy.price is not None:
+                quotes[inst.id] = ResolvedQuote(
+                    id=str(legacy.id),
+                    instrument_id=str(inst.id),
+                    instrument=inst,
+                    price=legacy.price,
+                    open_price=legacy.open_price,
+                    high_price=legacy.high_price,
+                    low_price=legacy.low_price,
+                    close_price=legacy.close_price or legacy.price,
+                    volume=legacy.volume,
+                    change_amount=legacy.change_amount,
+                    change_percent=legacy.change_percent,
+                    provider=legacy.provider,
+                    is_synthetic=legacy.is_synthetic,
+                    interval=legacy.interval or '1D',
+                    timestamp=legacy.timestamp,
+                    currency=inst.currency,
+                    status='AVAILABLE',
+                    notes='Legacy market data point.',
+                )
+                continue
+
+            quotes[inst.id] = ResolvedQuote(
+                id=None,
+                instrument_id=str(inst.id),
+                instrument=inst,
+                price=None,
+                open_price=None,
+                high_price=None,
+                low_price=None,
+                close_price=None,
+                volume=None,
+                change_amount=None,
+                change_percent=None,
+                provider='NONE',
+                is_synthetic=False,
+                interval='1D',
+                timestamp=None,
+                currency=inst.currency,
+                status=resolved.status if resolved else 'UNAVAILABLE',
+                notes=resolved.notes if resolved else '',
+            )
+        return quotes
 
     @classmethod
     def get_history(cls, instrument: Instrument, start_date: date, end_date: date, interval: str = '1D') -> List[Any]:

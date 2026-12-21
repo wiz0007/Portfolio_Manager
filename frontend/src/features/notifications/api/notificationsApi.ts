@@ -8,17 +8,18 @@ export const notificationKeys = {
   unreadCount: () => [...notificationKeys.all, 'unreadCount'] as const,
 };
 
-export const useNotifications = () => {
+export const useNotifications = (enabled = true) => {
   return useQuery<AppNotification[]>({
     queryKey: notificationKeys.list(),
     queryFn: async () => {
-      const response = await apiClient.get<any>('/notifications/');
+      const response = await apiClient.get<AppNotification[] | { results?: AppNotification[] }>('/notifications/');
       if (Array.isArray(response)) {
         return response;
       }
       return response.results || [];
     },
-    refetchInterval: 30000,
+    enabled,
+    refetchInterval: enabled ? 30000 : false,
   });
 };
 

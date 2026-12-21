@@ -28,11 +28,11 @@ logger = logging.getLogger(__name__)
 
 
 def sanitize_csv_cell(value: str) -> str:
-    """Neutralizes spreadsheet formula injection (=, +, -, @, \\t, \\r)."""
+    """Neutralizes spreadsheet formula injection (=, +, -, @, \\t, \\r), including after leading whitespace."""
     if not value:
         return ''
     s = str(value)
-    if s.startswith(('=', '+', '-', '@', '\t', '\r')):
+    if s.lstrip().startswith(('=', '+', '-', '@', '\t', '\r')):
         return f"'{s}"
     return s
 
@@ -272,12 +272,12 @@ class MarketDataWorklistService:
                 str(item.instrument_id),
                 str(exact_series.id) if exact_series else '',
                 sanitize_csv_cell(item.symbol),
-                item.expected_price_type,
+                sanitize_csv_cell(item.expected_price_type),
                 '',  # Operator must enter a newly collected value.
                 str(item.last_published_price) if item.last_published_price is not None else '',
                 worklist.worklist_date.isoformat(),
-                item.currency,
-                item.unit,
+                sanitize_csv_cell(item.currency),
+                sanitize_csv_cell(item.unit),
                 '',  # Actual source timestamp must be supplied; never fabricate one.
                 sanitize_csv_cell(exact_series.source if exact_series else ''),
                 '',

@@ -79,8 +79,15 @@ export const UserTable: React.FC<UserTableProps> = ({
           {users.map((u) => (
             <tr
               key={u.id}
+              tabIndex={0}
               onClick={() => onSelectUser(u.id)}
-              className="hover:bg-theme-hover/60 cursor-pointer transition-colors"
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  onSelectUser(u.id);
+                }
+              }}
+              className="hover:bg-theme-hover/60 focus-visible:bg-theme-hover/60 cursor-pointer transition-colors"
             >
               <td className="px-4 py-3 font-medium text-theme-text whitespace-nowrap">
                 <div className="flex items-center gap-2">

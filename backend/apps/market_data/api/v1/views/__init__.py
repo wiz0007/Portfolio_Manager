@@ -1,3 +1,5 @@
+import hashlib
+import json
 import uuid
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -23,7 +25,27 @@ from apps.market_data.services.market_data_service import MarketDataService
 from apps.market_data.services.movement_service import PriceMovementService
 from apps.market_data.services.price_resolver import PriceResolver
 from apps.market_data.services.search_service import InstrumentSearchService
+from core.pagination import StandardResultsPagination
 from core.permissions import IsAuthenticatedAndEmailVerified
+
+
+def _conditional_etag_response(request, payload, etag_token: str | None = None) -> Response:
+    """Attach deterministic ETag and Cache-Control headers and honor If-None-Match (304)."""
+    if etag_token is None:
+        encoded = json.dumps(payload, sort_keys=True, default=str).encode('utf-8')
+        digest = hashlib.sha256(encoded).hexdigest()[:24]
+    else:
+        digest = hashlib.sha256(etag_token.encode('utf-8')).hexdigest()[:24]
+    etag = f'"{digest}"'
+    cache_headers = {
+        'ETag': etag,
+        'Cache-Control': 'private, must-revalidate',
+        'Vary': 'Cookie',
+    }
+    if_none_match = (request.META.get('HTTP_IF_NONE_MATCH') or '').strip()
+    if if_none_match and (if_none_match == etag or if_none_match == f'W/{etag}'):
+        return Response(status=status.HTTP_304_NOT_MODIFIED, headers=cache_headers)
+    return Response(payload, headers=cache_headers)
 
 
 class InstrumentViewSet(viewsets.ReadOnlyModelViewSet):
@@ -35,6 +57,7 @@ class InstrumentViewSet(viewsets.ReadOnlyModelViewSet):
     queryset = Instrument.objects.select_related('reference_data')
     serializer_class = InstrumentSerializer
     permission_classes = [IsAuthenticatedAndEmailVerified]
+    pagination_class = StandardResultsPagination
 
     def get_queryset(self):
         qs = super().get_queryset()
@@ -81,16 +104,15 @@ class InstrumentViewSet(viewsets.ReadOnlyModelViewSet):
     def search(self, request):
         """Fuzzy search endpoint for instrument selectors and autocompletes."""
         query = request.query_params.get('q', request.query_params.get('search', '')).strip()
+        if len(query) > 100:
+            return Response({'detail': 'Search query exceeds 100 characters.'}, status=status.HTTP_400_BAD_REQUEST)
         asset_class = request.query_params.get('asset_class')
         exchange = request.query_params.get('exchange')
         product_type = request.query_params.get('product_type')
         try:
-            limit = int(request.query_params.get('limit', 20))
+            limit = max(1, min(int(request.query_params.get('limit', 20)), 100))
         except (TypeError, ValueError):
-            return Response({'detail': 'limit must be a positive integer.'}, status=status.HTTP_400_BAD_REQUEST)
-        if limit < 1:
-            return Response({'detail': 'limit must be at least 1.'}, status=status.HTTP_400_BAD_REQUEST)
-        limit = min(limit, 100)
+            limit = 20
 
         if not query and not asset_class and not exchange and not product_type:
             return Response([])
@@ -102,25 +124,28 @@ class InstrumentViewSet(viewsets.ReadOnlyModelViewSet):
             product_type=product_type,
             limit=limit,
         )
-
-        serializer = self.get_serializer(instruments, many=True)
+        resolved_prices = PriceResolver.resolve_prices_bulk(instruments)
+        serializer = self.get_serializer(
+            instruments,
+            many=True,
+            context={**self.get_serializer_context(), 'resolved_prices': resolved_prices},
+        )
         return Response(serializer.data)
 
     @action(detail=False, methods=['get'], url_path='mutual-funds/search')
     def mutual_funds_search(self, request):
         """Search Indian mutual fund schemes with classification filters."""
         query = request.query_params.get('q', request.query_params.get('search', '')).strip()
+        if len(query) > 100:
+            return Response({'detail': 'Search query exceeds 100 characters.'}, status=status.HTTP_400_BAD_REQUEST)
         plan_type = request.query_params.get('plan_type')
         option_type = request.query_params.get('option_type')
         try:
-            limit = int(request.query_params.get('limit', 50))
+            limit = max(1, min(int(request.query_params.get('limit', 50)), 100))
         except (TypeError, ValueError):
-            return Response({'detail': 'limit must be a positive integer.'}, status=status.HTTP_400_BAD_REQUEST)
-        if limit < 1:
-            return Response({'detail': 'limit must be at least 1.'}, status=status.HTTP_400_BAD_REQUEST)
-        limit = min(limit, 100)
+            limit = 50
 
-        qs = Instrument.objects.filter(
+        qs = Instrument.objects.select_related('reference_data').filter(
             asset_class='MUTUAL_FUND',
             is_active=True,
         )
@@ -314,11 +339,10 @@ class MarketDataQuoteView(APIView):
         if pk:
             try:
                 instrument = Instrument.objects.get(pk=pk)
-            except (Instrument.DoesNotExist, ValueError, ValidationError):
+            except (Instrument.DoesNotExist, ValueError):
                 return Response({'detail': 'Instrument not found.'}, status=status.HTTP_404_NOT_FOUND)
 
-            wants_refresh = request.query_params.get('refresh', '').lower() in ['true', '1']
-            force_refresh = wants_refresh and IsMarketDataOperator().has_permission(request, self)
+            force_refresh = request.query_params.get('refresh', '').lower() in ['true', '1']
             quote = MarketDataService.get_latest_quote(instrument, force_refresh=force_refresh)
             return Response(QuoteSerializer(quote).data)
 
@@ -332,23 +356,26 @@ class MarketDataQuoteView(APIView):
         if ids_str:
             raw_ids = [i.strip() for i in ids_str.split(',') if i.strip()]
             if len(raw_ids) > 100:
-                return Response({'detail': 'Cannot query more than 100 instruments at once.'}, status=status.HTTP_400_BAD_REQUEST)
-            valid_ids = []
+                return Response({'detail': 'Cannot query more than 100 instrument IDs at once.'}, status=status.HTTP_400_BAD_REQUEST)
+            ids = []
             for raw_id in raw_ids:
                 try:
-                    valid_ids.append(str(uuid.UUID(raw_id)))
+                    ids.append(str(uuid.UUID(raw_id)))
                 except (ValueError, TypeError):
-                    return Response({'detail': 'Invalid instrument UUID in ids parameter.'}, status=status.HTTP_400_BAD_REQUEST)
-            instruments = list(qs.filter(id__in=valid_ids))
+                    return Response({'detail': f'Invalid instrument UUID: {raw_id}'}, status=status.HTTP_400_BAD_REQUEST)
+            instruments = list(qs.filter(id__in=ids))
         else:
             symbols = [s.strip().upper() for s in symbols_str.split(',') if s.strip()]
             if len(symbols) > 100:
                 return Response({'detail': 'Cannot query more than 100 symbols at once.'}, status=status.HTTP_400_BAD_REQUEST)
+            if any(len(sym) > 64 for sym in symbols):
+                return Response({'detail': 'Instrument symbol length exceeds 64 characters.'}, status=status.HTTP_400_BAD_REQUEST)
             instruments = list(qs.filter(symbol__in=symbols))
 
+        quotes_by_inst = MarketDataService.get_latest_quotes_bulk(instruments)
         results = {}
         for inst in instruments:
-            q = MarketDataService.get_latest_quote(inst)
+            q = quotes_by_inst.get(inst.id)
             serialized = QuoteSerializer(q).data
             results[str(inst.id)] = serialized
             if inst.symbol not in results:
@@ -365,7 +392,7 @@ class MarketDataHistoryView(APIView):
     def get(self, request, pk):
         try:
             instrument = Instrument.objects.get(pk=pk)
-        except (Instrument.DoesNotExist, ValueError, ValidationError):
+        except (Instrument.DoesNotExist, ValueError):
             return Response({'detail': 'Instrument not found.'}, status=status.HTTP_404_NOT_FOUND)
 
         interval = request.query_params.get('interval', '1D').upper()
@@ -415,7 +442,7 @@ class MarketDataHistoryView(APIView):
         ]
 
         if request.query_params.get('period') or request.query_params.get('series_id'):
-            return Response({
+            payload = {
                 'instrument_id': str(instrument.id),
                 'series_id': history_res.series_id,
                 'data_version': history_res.data_version,
@@ -429,7 +456,14 @@ class MarketDataHistoryView(APIView):
                 'trust_class': history_res.trust_class,
                 'message': history_res.message,
                 'points': points_payload,
-            })
+            }
+            etag_seed = (
+                f"hist:{instrument.id}:{history_res.series_id}:{history_res.data_version}"
+                f":{request.query_params.get('price_type') or ''}:{history_res.start_date}:{history_res.end_date}:{len(points_payload)}"
+                if history_res.series_id
+                else None
+            )
+            return _conditional_etag_response(request, payload, etag_seed)
         return Response(points_payload)
 
 
@@ -521,15 +555,20 @@ class MarketDataSeriesVersionView(APIView):
 
         try:
             series = MarketDataSeries.objects.using('market_data').get(pk=pk)
-        except (MarketDataSeries.DoesNotExist, ValueError, ValidationError):
+        except (MarketDataSeries.DoesNotExist, ValueError):
             return Response({'detail': 'Series not found.'}, status=status.HTTP_404_NOT_FOUND)
 
-        return Response({
+        payload = {
             'series_id': str(series.id),
             'instrument_id': str(series.instrument_id),
             'data_version': series.data_version,
             'last_published_at': series.last_published_at.isoformat() if series.last_published_at else None,
-        })
+        }
+        return _conditional_etag_response(
+            request,
+            payload,
+            f"series:{series.id}:{series.data_version}",
+        )
 
 
 class MarketDataOverviewView(APIView):
@@ -539,7 +578,7 @@ class MarketDataOverviewView(APIView):
 
     def get(self, request):
         overview = MarketDataService.get_market_overview()
-        return Response(overview)
+        return _conditional_etag_response(request, overview)
 
 
 class MarketDataDirectoryView(APIView):
@@ -559,7 +598,7 @@ class MarketDataDirectoryView(APIView):
                 page_size=page_size,
                 search=search,
             )
-            return Response(data)
+            return _conditional_etag_response(request, data)
         except (ValueError, ValidationError) as exc:
             return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -604,7 +643,7 @@ class MarketDataRefreshView(APIView):
     def post(self, request, pk):
         try:
             instrument = Instrument.objects.get(pk=pk)
-        except (Instrument.DoesNotExist, ValueError, ValidationError):
+        except (Instrument.DoesNotExist, ValueError):
             return Response({'detail': 'Instrument not found.'}, status=status.HTTP_404_NOT_FOUND)
 
         quote = MarketDataService.get_latest_quote(instrument, force_refresh=True)

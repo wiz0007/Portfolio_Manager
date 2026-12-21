@@ -216,7 +216,18 @@ class InvestmentDetailView(generics.RetrieveUpdateDestroyAPIView):
             get_object_or_404(Portfolio, id=portfolio_id, user=user)
             qs = qs.filter(portfolio_id=portfolio_id)
 
-        return qs.select_related('portfolio')
+        return qs.select_related(
+            'portfolio',
+            'instrument',
+            'cash_detail',
+            'deposit_detail',
+            'bond_detail',
+            'equity_detail',
+            'mutual_fund_detail',
+            'gold_detail',
+            'real_estate_detail',
+            'crypto_detail',
+        ).prefetch_related('transactions', 'valuations')
 
     @extend_schema(
         summary="Retrieve Investment Detail",

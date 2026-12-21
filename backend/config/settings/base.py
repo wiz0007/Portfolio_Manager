@@ -3,6 +3,7 @@ from pathlib import Path
 from urllib.parse import unquote
 
 import dj_database_url
+from corsheaders.defaults import default_headers
 from django.core.exceptions import ImproperlyConfigured
 from dotenv import load_dotenv
 
@@ -53,6 +54,8 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     'corsheaders.middleware.CorsMiddleware',
+    'django.middleware.gzip.GZipMiddleware',
+    'core.middleware.RequestContextMiddleware',
     'django.middleware.security.SecurityMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
@@ -110,6 +113,9 @@ def _clean_database_url(url: str | None) -> str:
     return cleaned
 
 
+DB_CONN_MAX_AGE = int(os.getenv('DB_CONN_MAX_AGE', '60'))
+
+
 def _parse_database_url(url: str):
     cleaned = _clean_database_url(url)
     if not cleaned:
@@ -121,7 +127,12 @@ def _parse_database_url(url: str):
         )
     ssl_require = 'neon.tech' in cleaned or 'sslmode=require' in cleaned
     try:
-        parsed = dj_database_url.parse(cleaned, conn_max_age=0, ssl_require=ssl_require)
+        parsed = dj_database_url.parse(
+            cleaned,
+            conn_max_age=DB_CONN_MAX_AGE,
+            conn_health_checks=True,
+            ssl_require=ssl_require,
+        )
     except Exception as exc:
         raise ImproperlyConfigured(
             "Invalid database URL scheme or format; expected a valid 'postgresql://' connection string."
@@ -210,6 +221,8 @@ REST_FRAMEWORK = {
         'user': '120/minute',
         'auth': '15/minute',
     },
+    'NUM_PROXIES': int(os.getenv('DRF_NUM_PROXIES', '0')),
+    'EXCEPTION_HANDLER': 'core.exceptions.custom_exception_handler',
     'DEFAULT_SCHEMA_CLASS': 'drf_spectacular.openapi.AutoSchema',
 }
 
@@ -225,7 +238,35 @@ SESSION_COOKIE_AGE = 60 * 60 * 24 * 7  # 7 days
 SESSION_COOKIE_HTTPONLY = True
 SESSION_COOKIE_SAMESITE = _parse_samesite('SESSION_COOKIE_SAMESITE', 'Lax')
 SESSION_COOKIE_SECURE = os.getenv('SESSION_COOKIE_SECURE', 'False').lower() in ('true', '1', 't')
-SESSION_SAVE_EVERY_REQUEST = True
+SESSION_SAVE_EVERY_REQUEST = False
+
+# Structured request-correlated logging
+LOG_LEVEL = os.getenv('DJANGO_LOG_LEVEL', 'INFO').upper()
+LOGGING = {
+    'version': 1,
+    'disable_existing_loggers': False,
+    'filters': {
+        'request_id': {
+            '()': 'core.middleware.RequestIDLogFilter',
+        },
+    },
+    'formatters': {
+        'standard': {
+            'format': '%(asctime)s %(levelname)s [req=%(request_id)s] %(name)s: %(message)s',
+        },
+    },
+    'handlers': {
+        'console': {
+            'class': 'logging.StreamHandler',
+            'filters': ['request_id'],
+            'formatter': 'standard',
+        },
+    },
+    'root': {
+        'handlers': ['console'],
+        'level': LOG_LEVEL,
+    },
+}
 
 CSRF_COOKIE_HTTPONLY = False
 CSRF_COOKIE_SAMESITE = _parse_samesite('CSRF_COOKIE_SAMESITE', 'Lax')
@@ -239,6 +280,14 @@ CORS_ALLOWED_ORIGINS = [
     if origin.strip()
 ]
 CORS_ALLOW_CREDENTIALS = True
+CORS_ALLOW_HEADERS = [
+    *default_headers,
+    'if-none-match',
+    'idempotency-key',
+    'x-request-id',
+    'x-background-poll',
+]
+CORS_EXPOSE_HEADERS = ['ETag', 'X-Request-ID']
 
 CSRF_TRUSTED_ORIGINS = [
     origin.strip().rstrip('/')
@@ -310,17 +359,12 @@ MF_NAV_SYNC_ENABLED = os.getenv('MF_NAV_SYNC_ENABLED', 'True').lower() in ('true
 MF_NAV_SYNC_INTERVAL_HOURS = int(os.getenv('MF_NAV_SYNC_INTERVAL_HOURS', '24'))
 MF_NAV_DEFAULT_CURRENCY = os.getenv('MF_NAV_DEFAULT_CURRENCY', 'INR').upper()
 
-# Market Data Equity Sync Configuration
-EQUITY_FEED_ENABLED = os.getenv('EQUITY_FEED_ENABLED', 'True').lower() in ('true', '1', 't')
-EQUITY_PRICE_SYNC_INTERVAL_MINUTES = int(os.getenv('EQUITY_PRICE_SYNC_INTERVAL_MINUTES', '15'))
-
 # OpenAI & AI Insights Configuration (Sprint 9 & 10 Suspension)
 AI_INSIGHTS_ENABLED = os.getenv('AI_INSIGHTS_ENABLED', 'False').lower() in ('true', '1', 't')
 OPENAI_API_KEY = os.getenv('OPENAI_API_KEY', '')
 OPENAI_MODEL = os.getenv('OPENAI_MODEL', 'gpt-4o-mini')
 OPENAI_REQUEST_TIMEOUT = int(os.getenv('OPENAI_REQUEST_TIMEOUT', '30'))
 OPENAI_MAX_OUTPUT_TOKENS = int(os.getenv('OPENAI_MAX_OUTPUT_TOKENS', '1000'))
-AI_DAILY_QUOTA_PER_USER = int(os.getenv('AI_DAILY_QUOTA_PER_USER', '20'))
 
 # Controlled Demo Portfolio Dataset Seeding (Section 10 Safety Guard)
 DEMO_SEED_ENABLED = os.getenv('DEMO_SEED_ENABLED', 'False').lower() in ('true', '1', 't')
@@ -338,11 +382,6 @@ ADMIN_TRUSTED_PROXIES = [
 ADMIN_LOGIN_RATE_LIMIT_RETENTION_DAYS = int(
     os.getenv('ADMIN_LOGIN_RATE_LIMIT_RETENTION_DAYS', '7')
 )
-ADMIN_LOGIN_RATE_LIMIT_WINDOW_SECONDS = int(
-    os.getenv('ADMIN_LOGIN_RATE_LIMIT_WINDOW_SECONDS', '900')
-)
-ADMIN_LOGIN_IP_MAX_ATTEMPTS = int(os.getenv('ADMIN_LOGIN_IP_MAX_ATTEMPTS', '10'))
-ADMIN_LOGIN_EMAIL_MAX_ATTEMPTS = int(os.getenv('ADMIN_LOGIN_EMAIL_MAX_ATTEMPTS', '5'))
 
 
 

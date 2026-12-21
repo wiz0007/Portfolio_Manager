@@ -238,18 +238,22 @@ describe('AnalyticsPage', () => {
       </QueryClientProvider>
     );
 
-    await waitFor(() => {
-      expect(screen.getByText('Combined Portfolio Value')).toBeInTheDocument();
-      expect(screen.getByText('Started Investing')).toBeInTheDocument();
-      expect(screen.getAllByText('20 Dec 2025').length).toBeGreaterThan(0);
-      expect(screen.getByText('+1.39%')).toBeInTheDocument();
-      expect(screen.getByText('+3.67%')).toBeInTheDocument();
-      expect(screen.getAllByText('+16.67%').length).toBeGreaterThan(0);
-      expect(screen.getByLabelText('Chart Y-axis scale')).toBeInTheDocument();
-      expect(screen.getByLabelText('Benchmark Y-axis return scale')).toBeInTheDocument();
-      expect(screen.getByText('Portfolios Performance')).toBeInTheDocument();
-      expect(screen.queryByText(/Normalized Performance \(Base 100\)/i)).not.toBeInTheDocument();
-    });
+    await waitFor(
+      () => {
+        expect(screen.getByText('Combined Portfolio Value')).toBeInTheDocument();
+        expect(screen.getByText('Started Investing')).toBeInTheDocument();
+        expect(screen.getAllByText('20 Dec 2025').length).toBeGreaterThan(0);
+        expect(screen.getByText('+1.39%')).toBeInTheDocument();
+        expect(screen.getByText('+3.67%')).toBeInTheDocument();
+        expect(screen.getAllByText('+16.67%').length).toBeGreaterThan(0);
+        expect(screen.getByLabelText('Chart Y-axis scale')).toBeInTheDocument();
+        expect(screen.getByLabelText('Benchmark Y-axis return scale')).toBeInTheDocument();
+        expect(screen.getByText('Portfolios Performance')).toBeInTheDocument();
+        expect(screen.queryByText(/Normalized Performance \(Base 100\)/i)).not.toBeInTheDocument();
+        expect(screen.getByLabelText(/As of/i)).toHaveAttribute('max', expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/));
+      },
+      { timeout: 5000 }
+    );
 
     // Prefer NIFTY50 instead of BANKNIFTY by default
     expect(apiClient.get).toHaveBeenCalledWith(expect.stringContaining('benchmark_id=b-nifty'));

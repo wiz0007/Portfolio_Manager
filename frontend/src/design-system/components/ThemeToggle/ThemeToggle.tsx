@@ -26,6 +26,7 @@ export const ThemeToggle: React.FC<ThemeToggleProps> = ({
   const isDraggingRef = useRef(false);
   const didDragToggleRef = useRef(false);
   const pullTimerRef = useRef<number | null>(null);
+  const dragRafRef = useRef<number | null>(null);
   const buttonRef = useRef<HTMLButtonElement | null>(null);
   const bulbRef = useRef<SVGCircleElement | null>(null);
 
@@ -43,6 +44,9 @@ export const ThemeToggle: React.FC<ThemeToggleProps> = ({
     return () => {
       if (pullTimerRef.current !== null) {
         window.clearTimeout(pullTimerRef.current);
+      }
+      if (dragRafRef.current !== null) {
+        cancelAnimationFrame(dragRafRef.current);
       }
     };
   }, []);
@@ -65,6 +69,10 @@ export const ThemeToggle: React.FC<ThemeToggleProps> = ({
     isDraggingRef.current = false;
     dragOffsetRef.current = 0;
     dragStartYRef.current = null;
+    if (dragRafRef.current !== null) {
+      cancelAnimationFrame(dragRafRef.current);
+      dragRafRef.current = null;
+    }
     setIsDragging(false);
     setDragOffset(0);
 
@@ -87,7 +95,13 @@ export const ThemeToggle: React.FC<ThemeToggleProps> = ({
     if (!isDraggingRef.current || dragStartYRef.current === null) return;
     const deltaY = Math.max(0, Math.min(MAX_PULL_DISTANCE_PX, e.clientY - dragStartYRef.current));
     dragOffsetRef.current = deltaY;
-    setDragOffset(deltaY);
+    if (dragRafRef.current !== null) cancelAnimationFrame(dragRafRef.current);
+    dragRafRef.current = requestAnimationFrame(() => {
+      dragRafRef.current = null;
+      if (isDraggingRef.current) {
+        setDragOffset(dragOffsetRef.current);
+      }
+    });
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLButtonElement>) => {

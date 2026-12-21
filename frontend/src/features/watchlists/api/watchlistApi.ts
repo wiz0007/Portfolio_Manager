@@ -12,10 +12,6 @@ export const watchlistApi = {
     return apiClient.get<WatchlistItem[]>('/watchlist/');
   },
 
-  getWatchlistItem: (id: string): Promise<WatchlistItem> => {
-    return apiClient.get<WatchlistItem>(`/watchlist/${id}/`);
-  },
-
   addToWatchlist: (data: AddWatchlistPayload): Promise<WatchlistItem> => {
     return apiClient.post<WatchlistItem>('/watchlist/', data);
   },

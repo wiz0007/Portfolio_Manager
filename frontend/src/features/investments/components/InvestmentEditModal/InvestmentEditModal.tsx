@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { X, Save, AlertCircle } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { investmentValuationApi } from '../../api/investmentValuationApi';
@@ -6,6 +6,7 @@ import { INVESTMENTS_QUERY_KEY, useInvestment, useUpdateInvestment } from '../..
 import { useInvalidateDashboard } from '@/features/dashboard/hooks/useDashboard';
 import { Button } from '@/shared/ui/Button';
 import { getApiErrorData } from '@/services/api/client';
+import { useDialogA11y } from '@/shared/hooks/useDialogA11y';
 
 export interface InvestmentEditModalProps {
   portfolioId: string;
@@ -22,7 +23,14 @@ export const InvestmentEditModal: React.FC<InvestmentEditModalProps> = ({
 }) => {
   const queryClient = useQueryClient();
   const invalidateDashboard = useInvalidateDashboard();
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const { data: investment, isLoading } = useInvestment(portfolioId, investmentId);
+  useDialogA11y({
+    isOpen: true,
+    onClose,
+    containerRef: dialogRef,
+    ready: !isLoading && Boolean(investment),
+  });
   const updateMutation = useUpdateInvestment(portfolioId);
 
   const [displayName, setDisplayName] = useState(investment?.display_name || '');
@@ -102,12 +110,20 @@ export const InvestmentEditModal: React.FC<InvestmentEditModalProps> = ({
 
   return (
     <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="edit-holding-title"
+      role="presentation"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
     >
-      <div className="relative w-full max-w-lg bg-theme-surface border border-theme-border rounded-2xl shadow-2xl overflow-hidden flex flex-col">
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="edit-holding-title"
+        className="relative w-full max-w-lg max-h-[90dvh] overflow-y-auto bg-theme-surface border border-theme-border rounded-2xl shadow-2xl flex flex-col focus:outline-none"
+      >
         {/* Header */}
         <div className="flex items-center justify-between p-6 border-b border-theme-border bg-theme-card/40">
           <div>

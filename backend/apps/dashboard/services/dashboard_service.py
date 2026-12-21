@@ -6,11 +6,12 @@ from typing import Any, Dict, List, Optional
 from zoneinfo import ZoneInfo
 
 from django.core.exceptions import ObjectDoesNotExist
-from django.db.models import DecimalField, ExpressionWrapper, F
+from django.db.models import DecimalField, ExpressionWrapper, F, Prefetch
 
 from apps.analytics.services.financial_math import LotMatchingEngine, TaxLot
 from apps.assets.models.investment import AssetCategory, Investment
 from apps.assets.models.transactions import InvestmentTransaction
+from apps.assets.models.valuations import InvestmentValuation
 from apps.market_data.services.price_resolver import PriceResolver
 from apps.portfolios.models import Portfolio
 from apps.users.models import User
@@ -222,11 +223,36 @@ class DashboardService:
         ]
 
         # Scope investments (exclude admin-hidden investments cleanly at query level)
+        tx_prefetch = Prefetch(
+            'transactions',
+            queryset=InvestmentTransaction.objects.only(
+                'id',
+                'investment_id',
+                'transaction_type',
+                'transaction_date',
+                'created_at',
+                'reversal_of_id',
+                'gross_amount',
+                'amount',
+                'fees',
+                'taxes',
+                'units',
+                'price_per_unit',
+            ),
+        )
+        val_prefetch = Prefetch(
+            'valuations',
+            queryset=InvestmentValuation.objects.only(
+                'id',
+                'investment_id',
+                'valuation_date',
+                'created_at',
+            ),
+        )
         inv_qs = Investment.objects.filter(user=user, is_active=True, is_visible=True).select_related(
-            'portfolio', 'instrument', 'instrument__reference_data',
-            'equity_detail', 'mutual_fund_detail', 'bond_detail', 'deposit_detail',
-            'real_estate_detail', 'gold_detail', 'crypto_detail', 'cash_detail',
-        ).prefetch_related('valuations', 'transactions')
+            'portfolio',
+            'instrument',
+        ).prefetch_related(val_prefetch, tx_prefetch)
 
         if selected_portfolio:
             inv_qs = inv_qs.filter(portfolio=selected_portfolio)
@@ -394,7 +420,7 @@ class DashboardService:
         and reports completeness metrics explicitly.
         """
         selected_portfolio = cls.resolve_portfolio_scope(user, portfolio_id)
-        inv_qs = Investment.objects.filter(user=user, is_active=True, is_visible=True).select_related('portfolio')
+        inv_qs = Investment.objects.filter(user=user, is_active=True, is_visible=True)
 
         if selected_portfolio:
             inv_qs = inv_qs.filter(portfolio=selected_portfolio)
@@ -404,10 +430,20 @@ class DashboardService:
         if currency:
             inv_qs = inv_qs.filter(currency=currency.upper())
 
-        investments = list(inv_qs)
+        investments = list(
+            inv_qs.values(
+                'id',
+                'category',
+                'currency',
+                'current_value',
+                'display_name',
+                'portfolio_id',
+                'portfolio__name',
+            )
+        )
 
         # Group by currency first to avoid invalid cross-currency additions
-        currencies = sorted(list({inv.currency or 'INR' for inv in investments}))
+        currencies = sorted(list({row['currency'] or 'INR' for row in investments}))
         if not currencies:
             target_curr = currency.upper() if currency else (selected_portfolio.base_currency if selected_portfolio else 'INR')
             return {
@@ -425,18 +461,18 @@ class DashboardService:
         allocations_by_currency: Dict[str, Any] = {}
 
         for curr in currencies:
-            curr_invs = [inv for inv in investments if (inv.currency or 'INR') == curr]
-            valued_invs = [inv for inv in curr_invs if to_decimal(inv.current_value) > Decimal('0')]
+            curr_invs = [row for row in investments if (row['currency'] or 'INR') == curr]
+            valued_invs = [row for row in curr_invs if to_decimal(row['current_value']) > Decimal('0')]
             unvalued_count = len(curr_invs) - len(valued_invs)
 
-            denominator = sum((to_decimal(inv.current_value) for inv in valued_invs), Decimal('0'))
+            denominator = sum((to_decimal(row['current_value']) for row in valued_invs), Decimal('0'))
             denominator_quant = quantize_currency(denominator)
 
             # 1. By Asset Class
             cat_groups: Dict[str, Dict[str, Any]] = {}
-            for inv in valued_invs:
-                cat = inv.category
-                val = to_decimal(inv.current_value)
+            for row in valued_invs:
+                cat = row['category']
+                val = to_decimal(row['current_value'])
                 if cat not in cat_groups:
                     label = dict(AssetCategory.choices).get(cat, cat.replace('_', ' ').title())
                     cat_groups[cat] = {
@@ -461,13 +497,13 @@ class DashboardService:
 
             # 2. By Portfolio
             port_groups: Dict[str, Dict[str, Any]] = {}
-            for inv in valued_invs:
-                p_id = str(inv.portfolio.id)
-                val = to_decimal(inv.current_value)
+            for row in valued_invs:
+                p_id = str(row['portfolio_id'])
+                val = to_decimal(row['current_value'])
                 if p_id not in port_groups:
                     port_groups[p_id] = {
                         'portfolio_id': p_id,
-                        'portfolio_name': inv.portfolio.name,
+                        'portfolio_name': row['portfolio__name'],
                         'total_value': Decimal('0'),
                         'count': 0,
                     }
@@ -486,15 +522,15 @@ class DashboardService:
                 })
 
             # 3. Top Holdings (up to 5)
-            sorted_by_val = sorted(valued_invs, key=lambda x: to_decimal(x.current_value), reverse=True)
+            sorted_by_val = sorted(valued_invs, key=lambda x: to_decimal(x['current_value']), reverse=True)
             top_holdings = []
-            for inv in sorted_by_val[:5]:
-                val = to_decimal(inv.current_value)
+            for row in sorted_by_val[:5]:
+                val = to_decimal(row['current_value'])
                 pct = ((val / denominator) * Decimal('100')) if denominator > Decimal('0') else Decimal('0')
                 top_holdings.append({
-                    'id': str(inv.id),
-                    'display_name': inv.display_name,
-                    'category': inv.category,
+                    'id': str(row['id']),
+                    'display_name': row['display_name'],
+                    'category': row['category'],
                     'total_value': str(quantize_currency(val)),
                     'percentage': str(quantize_currency(pct)),
                 })
@@ -819,5 +855,4 @@ class DashboardService:
         Directly reuses WatchlistService without duplicating price resolution.
         """
         bounded_limit = min(max(1, limit), 10)
-        items = WatchlistService.list_items(user)
-        return items[:bounded_limit]
+        return WatchlistService.list_items(user, limit=bounded_limit)

@@ -21,6 +21,7 @@ import {
 } from '../hooks/useAdminDashboard';
 import { AdminDemoMode, AdminGrowthSeriesPoint } from '../types/adminDashboard';
 import { formatExactTimestamp } from '../utils/formatActivity';
+import { formatIntlCurrency } from '@/shared/utils/formatters';
 
 const SUPPORTED_CURRENCIES = ['INR', 'USD', 'EUR', 'GBP'] as const;
 
@@ -30,27 +31,14 @@ const DEMO_MODE_LABELS: Record<AdminDemoMode, string> = {
   COMBINED: 'Combined (Genuine + Demo)',
 };
 
-function formatCurrencyDisplay(amountStr: string | undefined, currency: string): string {
-  if (!amountStr) return '—';
-  const num = Number(amountStr);
-  if (Number.isNaN(num)) return `${currency} ${amountStr}`;
-  try {
-    return new Intl.NumberFormat('en-IN', {
-      style: 'currency',
-      currency,
-      maximumFractionDigits: 2,
-    }).format(num);
-  } catch {
-    return `${currency} ${num.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
-  }
-}
+const formatCurrencyDisplay = formatIntlCurrency;
 
 interface GrowthChartProps {
   series: AdminGrowthSeriesPoint[];
   currency: string;
 }
 
-const ValuationGrowthChart: React.FC<GrowthChartProps> = ({ series, currency }) => {
+const ValuationGrowthChart: React.FC<GrowthChartProps> = React.memo(({ series, currency }) => {
   const chartModel = useMemo(() => {
     if (series.length === 0) return null;
     const width = 640;
@@ -126,7 +114,7 @@ const ValuationGrowthChart: React.FC<GrowthChartProps> = ({ series, currency }) 
             points={chartModel.polyline}
           />
         ) : null}
-        {chartModel.coords.map((c) => (
+        {chartModel.coords.length <= 60 && chartModel.coords.map((c) => (
           <circle
             key={c.point.date}
             cx={c.x}
@@ -145,7 +133,7 @@ const ValuationGrowthChart: React.FC<GrowthChartProps> = ({ series, currency }) 
       </div>
     </div>
   );
-};
+});
 
 export const AdminDashboardPage: React.FC = () => {
   const [demoMode, setDemoMode] = useState<AdminDemoMode>('GENUINE_ONLY');

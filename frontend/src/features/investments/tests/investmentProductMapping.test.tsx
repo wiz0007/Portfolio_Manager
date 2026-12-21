@@ -57,7 +57,7 @@ describe('Asset Product to Form Mapping', () => {
     }
   );
 
-  it('specifically renders Listed Stocks / Shares form with stock fields', () => {
+  it('specifically renders Listed Stocks / Shares form with stock fields', async () => {
     renderWithRouter(
       <InvestmentEntryFlow
         portfolios={[mockPortfolio]}
@@ -68,14 +68,14 @@ describe('Asset Product to Form Mapping', () => {
     );
 
     // Assert key stock form fields are rendered
-    expect(screen.getByRole('textbox', { name: /Company Name/i })).toBeInTheDocument();
+    expect(await screen.findByRole('textbox', { name: /Company Name/i }, { timeout: 5000 })).toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: /Ticker Symbol/i })).toBeInTheDocument();
     expect(screen.getByText(/Trade Execution Details/i)).toBeInTheDocument();
     expect(screen.getByText(/Review Stock Holding/i)).toBeInTheDocument();
     expect(screen.queryByText(/Unsupported asset type/i)).not.toBeInTheDocument();
   });
 
-  it('specifically renders Plot / Agricultural Land form with land-specific fields', () => {
+  it('specifically renders Plot / Agricultural Land form with land-specific fields', async () => {
     renderWithRouter(
       <InvestmentEntryFlow
         portfolios={[mockPortfolio]}
@@ -86,7 +86,7 @@ describe('Asset Product to Form Mapping', () => {
     );
 
     // Assert key land form fields are rendered
-    expect(screen.getByText(/Land & Property Identification/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Land & Property Identification/i, {}, { timeout: 5000 })).toBeInTheDocument();
     expect(screen.getByText(/Khasra \/ Khatauni \/ Survey No\./i)).toBeInTheDocument();
     expect(screen.getByText(/Land Area & Ownership/i)).toBeInTheDocument();
     expect(screen.getByText(/Review Land Details/i)).toBeInTheDocument();

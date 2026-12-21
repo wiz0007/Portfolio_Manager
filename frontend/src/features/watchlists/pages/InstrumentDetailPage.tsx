@@ -152,9 +152,9 @@ export const InstrumentDetailPage: React.FC = () => {
               )}
             </div>
 
-            <h1 className="text-base sm:text-lg text-theme-text-muted font-medium">
+            <h2 className="text-base sm:text-lg text-theme-text-muted font-medium">
               {instrument.name}
-            </h1>
+            </h2>
 
             {/* Identifiers pills */}
             <div className="flex flex-wrap items-center gap-3 text-xs text-theme-text-muted pt-1">
