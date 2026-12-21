@@ -153,7 +153,7 @@ class MarketDataWorklistService:
 
             existing_item = MarketDataWorklistItem.objects.using('market_data').filter(
                 worklist=worklist,
-                instrument_id=inst.id if inst else cov.instrument_id,
+                instrument_id=inst.id,
             ).first()
 
             if existing_item and existing_item.status in (
@@ -170,12 +170,12 @@ class MarketDataWorklistService:
                 instrument_id=cov.instrument_id,
                 defaults={
                     'coverage': cov,
-                    'canonical_name': inst.name if inst else cov.symbol,
-                    'symbol': inst.symbol if inst else cov.symbol,
-                    'exchange': (inst.exchange or '') if inst else '',
-                    'isin': inst.isin if inst else None,
-                    'asset_class': inst.asset_class if inst else 'EQUITY',
-                    'product_type': inst.product_type if inst else '',
+                    'canonical_name': inst.name,
+                    'symbol': inst.symbol,
+                    'exchange': inst.exchange or '',
+                    'isin': inst.isin,
+                    'asset_class': inst.asset_class,
+                    'product_type': inst.product_type,
                     'expected_price_type': cov.price_type,
                     'currency': cov.currency,
                     'unit': cov.unit,

@@ -1,12 +1,12 @@
 export interface AppNotification {
   id: string;
-  notification_type: 'PRICE_ALERT' | 'SYSTEM' | 'SYSTEM_UPDATE';
+  notification_type: 'PRICE_ALERT' | 'TRANSACTION' | 'MARKET_UPDATE' | 'SYSTEM' | 'SYSTEM_UPDATE';
   title: string;
   message: string;
   data?: Record<string, unknown>;
   metadata?: Record<string, unknown>;
   is_read: boolean;
-  read_at: string | null;
+  read_at?: string | null;
   created_at: string;
 }
 

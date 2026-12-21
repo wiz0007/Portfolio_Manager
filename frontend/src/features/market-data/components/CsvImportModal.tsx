@@ -1,5 +1,6 @@
 import React, { useId, useRef, useState } from 'react';
 import { X, Upload, CheckCircle2, AlertCircle, Loader2, ChevronRight } from 'lucide-react';
+import { getApiErrorData } from '@/services/api/client';
 import { marketDataApi } from '../api/marketDataApi';
 import { ImportPreviewResult } from '../types';
 import { useDialogA11y } from '@/shared/hooks/useDialogA11y';
@@ -50,8 +51,8 @@ export const CsvImportModal: React.FC<CsvImportModalProps> = ({
     try {
       const res: any = await marketDataApi.previewCsvImport(csvText.trim(), fileName);
       setPreview(res);
-    } catch (err: any) {
-      const msg = err.response?.data?.detail || 'Failed to parse CSV.';
+    } catch (err: unknown) {
+      const msg = getApiErrorData<{ detail?: unknown }>(err)?.detail || 'Failed to parse CSV.';
       setError(typeof msg === 'string' ? msg : JSON.stringify(msg));
     } finally {
       setIsLoading(false);
@@ -73,8 +74,8 @@ export const CsvImportModal: React.FC<CsvImportModalProps> = ({
         setCsvText('');
         onClose();
       }, 1500);
-    } catch (err: any) {
-      const msg = err.response?.data?.detail || 'Failed to commit CSV draft observations.';
+    } catch (err: unknown) {
+      const msg = getApiErrorData<{ detail?: unknown }>(err)?.detail || 'Failed to commit CSV draft observations.';
       setError(typeof msg === 'string' ? msg : JSON.stringify(msg));
     } finally {
       setIsLoading(false);

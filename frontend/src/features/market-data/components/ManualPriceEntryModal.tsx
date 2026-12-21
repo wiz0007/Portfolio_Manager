@@ -1,5 +1,6 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { X, CheckCircle2, AlertCircle, Loader2 } from 'lucide-react';
+import { getApiErrorData } from '@/services/api/client';
 import { marketDataApi } from '../api/marketDataApi';
 import { Instrument } from '../types';
 import { useDialogA11y } from '@/shared/hooks/useDialogA11y';
@@ -95,8 +96,8 @@ export const ManualPriceEntryModal: React.FC<ManualPriceEntryModalProps> = ({
       setSource(created.source);
       setSeriesCurrency(created.currency);
       setSeriesUnit(created.unit);
-    } catch (err: any) {
-      const message = err.response?.data?.detail || 'Failed to create the manual price series.';
+    } catch (err: unknown) {
+      const message = getApiErrorData<{ detail?: unknown }>(err)?.detail || 'Failed to create the manual price series.';
       setError(typeof message === 'string' ? message : JSON.stringify(message));
     } finally {
       setIsCreatingSeries(false);
@@ -138,8 +139,9 @@ export const ManualPriceEntryModal: React.FC<ManualPriceEntryModalProps> = ({
 
       if (onSuccess) onSuccess();
       onClose();
-    } catch (err: any) {
-      const msg = err.response?.data?.detail || err.response?.data?.value?.[0] || 'Failed to record price observation.';
+    } catch (err: unknown) {
+      const data = getApiErrorData<{ detail?: unknown; value?: unknown[] }>(err);
+      const msg = data?.detail || data?.value?.[0] || 'Failed to record price observation.';
       setError(typeof msg === 'string' ? msg : JSON.stringify(msg));
     } finally {
       setIsLoading(false);

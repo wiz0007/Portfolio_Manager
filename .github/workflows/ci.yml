@@ -2,7 +2,7 @@ name: Full CI Suite
 
 on:
   push:
-    branches: [production, staging, sprint-*]
+    branches: [production, staging, deployments, sprint-*]
   pull_request:
     branches: [production, staging]
 

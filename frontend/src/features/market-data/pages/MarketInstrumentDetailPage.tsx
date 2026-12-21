@@ -76,22 +76,16 @@ export const MarketInstrumentDetailPage: React.FC = () => {
 
   const handleAddToPortfolio = () => {
     if (!instrument) return;
-    const category =
-      instrument.asset_class === 'MUTUAL_FUND'
-        ? 'mutual_funds'
-        : instrument.asset_class === 'COMMODITY'
-          ? 'gold'
-          : instrument.asset_class === 'CRYPTO'
-            ? 'crypto'
-            : 'equity';
-    const type =
-      instrument.asset_class === 'MUTUAL_FUND'
-        ? 'mutual_fund'
-        : instrument.asset_class === 'COMMODITY'
-          ? 'physical_gold'
-          : instrument.asset_class === 'CRYPTO'
-            ? 'crypto'
-            : 'listed_stock';
+    const mapping: Record<string, { category: string; type: string }> = {
+      MUTUAL_FUND: { category: 'mutual_funds', type: 'mutual_fund' },
+      COMMODITY: { category: 'gold', type: 'physical_gold' },
+      CRYPTO: { category: 'crypto', type: 'cryptocurrency' },
+      FIXED_INCOME: { category: 'fixed_income', type: 'bond_holding' },
+      REAL_ESTATE: { category: 'real_estate', type: 'residential_property' },
+      CASH_EQUIVALENT: { category: 'cash', type: 'savings_account' },
+      EQUITY: { category: 'equity', type: 'listed_stock' },
+    };
+    const { category, type } = mapping[instrument.asset_class] ?? mapping.EQUITY;
 
     const query = new URLSearchParams({
       category,
