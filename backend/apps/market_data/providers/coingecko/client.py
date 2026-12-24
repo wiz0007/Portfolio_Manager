@@ -34,7 +34,10 @@ class CoinGeckoClient:
         self.timeout = timeout or getattr(settings, 'COINGECKO_REQUEST_TIMEOUT', 20)
 
     def _build_request(self, path: str, params: Optional[Dict[str, Any]] = None) -> urllib.request.Request:
-        url = f"{self.base_url}/{path.lstrip('/')}"
+        clean_path = path.lstrip('/')
+        if '..' in clean_path.split('/') or '://' in clean_path or '@' in clean_path or '\\' in clean_path:
+            raise ValueError('Invalid CoinGecko request path.')
+        url = f"{self.base_url}/{clean_path}"
         if params:
             clean_params = {k: v for k, v in params.items() if v is not None}
             if clean_params:
@@ -50,16 +53,29 @@ class CoinGeckoClient:
         return urllib.request.Request(url, headers=headers)
 
     def _execute(self, request: urllib.request.Request, max_retries: int = 2) -> Any:
+        from apps.market_data.services.http_security import (
+            loads_strict_json,
+            read_bounded_bytes,
+            safe_urlopen,
+        )
+
+        base_host = urllib.parse.urlparse(self.base_url).hostname
+        allowed_hosts = (base_host,) if base_host else ('api.coingecko.com', 'pro-api.coingecko.com')
         attempts = 0
         last_exception = None
 
         while attempts <= max_retries:
             attempts += 1
             try:
-                with urllib.request.urlopen(request, timeout=self.timeout) as response:
+                with safe_urlopen(
+                    request,
+                    allowed_hosts=allowed_hosts,
+                    timeout=self.timeout,
+                    allow_http=bool(settings.DEBUG and self.base_url.startswith('http://')),
+                ) as response:
                     charset = response.headers.get_content_charset() or 'utf-8'
-                    body = response.read().decode(charset)
-                    return json.loads(body)
+                    body = read_bounded_bytes(response, max_bytes=5 * 1024 * 1024).decode(charset)
+                    return loads_strict_json(body)
             except urllib.error.HTTPError as e:
                 # Sanitize log: never log header values
                 logger.warning("CoinGecko HTTP request returned status %d for %s", e.code, request.get_full_url())

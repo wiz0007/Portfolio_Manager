@@ -1,13 +1,18 @@
-import json
 import logging
 import urllib.request
 from datetime import date
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import Any, Dict, List, Optional
 
 from django.utils import timezone
 
 from apps.analytics.models.fx import FXRate
+from apps.market_data.services.http_security import (
+    loads_strict_json,
+    read_bounded_bytes,
+    safe_quote_segment,
+    safe_urlopen,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -54,16 +59,20 @@ class FXIngestionService:
 
         # Attempt to fetch live rates from public Frankfurter API
         try:
-            symbols = ','.join(targets)
+            symbols = ','.join(safe_quote_segment(t) for t in targets)
             date_str = target_date.isoformat() if as_of_date else 'latest'
-            url = f"https://api.frankfurter.app/{date_str}?from={base}&to={symbols}"
+            base_q = safe_quote_segment(base)
+            url = f"https://api.frankfurter.app/{date_str}?from={base_q}&to={symbols}"
             req = urllib.request.Request(url, headers={'User-Agent': 'PortfolioManager-FX/1.0'})
-            with urllib.request.urlopen(req, timeout=3) as resp:
+            with safe_urlopen(req, allowed_hosts=('api.frankfurter.app',), timeout=3) as resp:
                 if resp.status == 200:
-                    data = json.loads(resp.read().decode('utf-8'))
+                    data = loads_strict_json(read_bounded_bytes(resp, max_bytes=256 * 1024).decode('utf-8'))
                     api_rates = data.get('rates', {})
                     for sym, r in api_rates.items():
-                        rates_data[sym] = Decimal(str(r))
+                        dec_rate = Decimal(str(r))
+                        if not dec_rate.is_finite() or dec_rate <= Decimal('0'):
+                            raise InvalidOperation('Non-positive or non-finite FX rate')
+                        rates_data[sym] = dec_rate
                     fetch_source = f"{source}_API"
         except Exception as e:
             logger.info("FX API fetch unavailable or timed out (%s), using reference rates.", str(e))

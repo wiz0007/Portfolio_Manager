@@ -3,6 +3,7 @@ import logging
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, time, timedelta
 from datetime import timezone as dt_timezone
+from decimal import Decimal
 from typing import Any, Dict, List, Optional
 from zoneinfo import ZoneInfo
 
@@ -308,4 +309,80 @@ class EquityMarketDataService:
             'skipped': skipped,
             'processed': synced + skipped,
             'errors': errors,
+        }
+
+    @classmethod
+    def sync_fundamentals(
+        cls,
+        symbols: Optional[List[str]] = None,
+        session=None,
+    ) -> Dict[str, Any]:
+        """Sync equity market caps (and SEBI cap-tier ranking) into InstrumentReferenceData."""
+        from apps.market_data.services.fundamentals import (
+            YahooFinanceSession,
+            bulk_upsert_instrument_reference_data,
+        )
+
+        qs = Instrument.objects.using('default').filter(
+            asset_class=AssetClass.EQUITY,
+            is_active=True,
+        ).order_by('symbol')
+        if symbols:
+            normalized = [str(s).upper().strip() for s in symbols if str(s).strip()]
+            qs = qs.filter(symbol__in=normalized)
+
+        instruments = list(qs)
+        if not instruments:
+            return {'total': 0, 'resolved': 0, 'created': 0, 'updated': 0}
+
+        yahoo = session or YahooFinanceSession()
+        ticker_to_inst: Dict[str, Instrument] = {}
+        for inst in instruments:
+            sym = inst.symbol.upper().strip()
+            suffix = '.BO' if (inst.exchange or '').upper() == 'BSE' else '.NS'
+            ticker_to_inst[f"{sym}{suffix}"] = inst
+
+        quotes = yahoo.fetch_batch_quotes(list(ticker_to_inst.keys()))
+
+        ranked_rows: List[tuple[Instrument, Decimal, str, str]] = []
+        for ticker, inst in ticker_to_inst.items():
+            q = quotes.get(ticker.upper())
+            if not q:
+                continue
+            raw_mcap = q.get('marketCap')
+            if raw_mcap is None:
+                continue
+            try:
+                mcap = Decimal(str(raw_mcap))
+            except Exception:
+                continue
+            if mcap <= 0:
+                continue
+            ranked_rows.append((
+                inst,
+                mcap,
+                str(q.get('sector') or '').strip(),
+                str(q.get('industry') or '').strip(),
+            ))
+
+        ranked_rows.sort(key=lambda row: row[1], reverse=True)
+        # Only assign rank-based SEBI tiers when syncing the full active equity universe;
+        # filtered subset runs use absolute INR thresholds so partial syncs stay accurate.
+        use_rank = not bool(symbols) and len(ranked_rows) >= 50
+        entries = [
+            {
+                'instrument_id': inst.id,
+                'asset_class': AssetClass.EQUITY,
+                'market_cap': mcap,
+                'rank': idx + 1 if use_rank else None,
+                'sector': sector,
+                'industry': industry,
+            }
+            for idx, (inst, mcap, sector, industry) in enumerate(ranked_rows)
+        ]
+        stats = bulk_upsert_instrument_reference_data(entries)
+        return {
+            'total': len(instruments),
+            'resolved': len(ranked_rows),
+            **stats,
         }

@@ -31,7 +31,7 @@ def sanitize_csv_cell(value: str) -> str:
     """Neutralizes spreadsheet formula injection (=, +, -, @, \\t, \\r), including after leading whitespace."""
     if not value:
         return ''
-    s = str(value)
+    s = str(value).replace('\r\n', ' ').replace('\n', ' ').replace('\r', ' ')
     if s.lstrip().startswith(('=', '+', '-', '@', '\t', '\r')):
         return f"'{s}"
     return s

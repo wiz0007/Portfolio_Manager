@@ -215,9 +215,28 @@
   color: var(--color-text-muted);
 }
 
-.inlineFilterInput:focus {
+.inlineFilterInput:focus,
+.filterSelect:focus {
   outline: 2px solid var(--color-focus-ring);
   border-color: var(--color-brand-primary);
+}
+
+.toolbarControls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.filterSelect {
+  padding: var(--space-1-5) var(--space-2-5);
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--color-border-subtle);
+  background-color: var(--color-surface-card);
+  color: var(--color-text-primary);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  cursor: pointer;
 }
 
 .countMeta {

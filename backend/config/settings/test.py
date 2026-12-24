@@ -51,8 +51,10 @@ CACHES = {
 REST_FRAMEWORK = {
     **REST_FRAMEWORK,
     'DEFAULT_THROTTLE_RATES': {
+        **REST_FRAMEWORK.get('DEFAULT_THROTTLE_RATES', {}),
         'anon': '1000/minute',
         'user': '1000/minute',
         'auth': '1000/minute',
+        'ai_explain': '1000/minute',
     },
 }

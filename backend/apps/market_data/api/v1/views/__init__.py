@@ -13,6 +13,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.market_data.api.v1.serializers import (
+    InstrumentDetailSerializer,
     InstrumentSerializer,
     QuoteSerializer,
 )
@@ -58,6 +59,11 @@ class InstrumentViewSet(viewsets.ReadOnlyModelViewSet):
     serializer_class = InstrumentSerializer
     permission_classes = [IsAuthenticatedAndEmailVerified]
     pagination_class = StandardResultsPagination
+
+    def get_serializer_class(self):
+        if self.action == 'retrieve':
+            return InstrumentDetailSerializer
+        return InstrumentSerializer
 
     def get_queryset(self):
         qs = super().get_queryset()
@@ -589,6 +595,8 @@ class MarketDataDirectoryView(APIView):
     def get(self, request):
         asset_class = request.query_params.get('asset_class', 'EQUITY')
         search = request.query_params.get('search', '')
+        sort = request.query_params.get('sort')
+        market_cap_category = request.query_params.get('market_cap_category')
         try:
             page = int(request.query_params.get('page', 1))
             page_size = int(request.query_params.get('page_size', 25))
@@ -597,6 +605,8 @@ class MarketDataDirectoryView(APIView):
                 page=page,
                 page_size=page_size,
                 search=search,
+                sort=sort,
+                market_cap_category=market_cap_category,
             )
             return _conditional_etag_response(request, data)
         except (ValueError, ValidationError) as exc:
@@ -619,20 +629,43 @@ class MarketDataHealthView(APIView):
     permission_classes = [IsAuthenticatedAndEmailVerified]
 
     def get(self, request):
-        health_reports = provider_registry.check_all_health()
-        data = [
-            {
-                'name': h.name,
-                'is_available': h.is_available,
-                'latency_ms': h.latency_ms,
-                'last_checked': h.last_checked.isoformat(),
-                'message': h.message,
-                'mode': h.mode,
-                'metadata': h.metadata,
-            }
-            for h in health_reports
+        from django.core.cache import cache
+
+        user = request.user
+        is_privileged = bool(
+            user
+            and user.is_authenticated
+            and (
+                user.is_staff
+                or user.is_superuser
+                or user.groups.filter(name__in=['MarketDataOperator', 'MarketDataPublisher']).exists()
+            )
+        )
+        cache_key = 'market_data:provider_health:reports_v1'
+        reports = cache.get(cache_key)
+        if reports is None:
+            health_reports = provider_registry.check_all_health()
+            reports = [
+                {
+                    'name': h.name,
+                    'is_available': h.is_available,
+                    'latency_ms': h.latency_ms,
+                    'last_checked': h.last_checked.isoformat(),
+                    'message': h.message,
+                    'mode': h.mode,
+                    'metadata': h.metadata,
+                }
+                for h in health_reports
+            ]
+            cache.set(cache_key, reports, timeout=60)
+
+        if is_privileged:
+            return Response(reports)
+        public_reports = [
+            {k: v for k, v in item.items() if k != 'metadata'}
+            for item in reports
         ]
-        return Response(data)
+        return Response(public_reports)
 
 
 class MarketDataRefreshView(APIView):

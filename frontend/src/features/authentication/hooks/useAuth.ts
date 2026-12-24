@@ -14,6 +14,8 @@ import { ApiClientError, resetCsrfCache } from '@/services/api/client';
 export const AUTH_USER_QUERY_KEY = ['currentUser'];
 
 export function useCurrentUser() {
+  const queryClient = useQueryClient();
+
   return useQuery<User | null, ApiClientError>({
     queryKey: AUTH_USER_QUERY_KEY,
     queryFn: async () => {
@@ -21,6 +23,15 @@ export function useCurrentUser() {
         return await authService.getCurrentUser();
       } catch (err: unknown) {
         if (err instanceof ApiClientError && (err.status === 401 || err.status === 403)) {
+          // If a previously authenticated session expired or was revoked, purge cached user data
+          // while preserving public market-data caches.
+          if (queryClient.getQueryData(AUTH_USER_QUERY_KEY)) {
+            resetCsrfCache();
+            queryClient.removeQueries({
+              predicate: (q) =>
+                q.queryKey[0] !== 'currentUser' && !String(q.queryKey[0]).startsWith('market'),
+            });
+          }
           return null;
         }
         throw err;
@@ -38,8 +49,8 @@ export function useLogin() {
     mutationFn: (credentials: LoginRequest) => authService.login(credentials),
     onSuccess: (data) => {
       resetCsrfCache();
+      queryClient.clear();
       queryClient.setQueryData(AUTH_USER_QUERY_KEY, data.user);
-      queryClient.removeQueries({ queryKey: ['adminSession'] });
     },
   });
 }
@@ -51,8 +62,8 @@ export function useRegister() {
     mutationFn: (payload: RegisterRequest) => authService.register(payload),
     onSuccess: (data) => {
       resetCsrfCache();
+      queryClient.clear();
       queryClient.setQueryData(AUTH_USER_QUERY_KEY, data.user);
-      queryClient.removeQueries({ queryKey: ['adminSession'] });
     },
   });
 }

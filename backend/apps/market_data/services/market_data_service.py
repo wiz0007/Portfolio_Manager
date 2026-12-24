@@ -7,7 +7,7 @@ from decimal import Decimal
 from typing import Any, Dict, List, Optional, Sequence
 
 from django.core.exceptions import ValidationError
-from django.db.models import Count, Q
+from django.db.models import Case, Count, F, IntegerField, Q, Value, When
 
 from apps.market_data.models.instrument import AssetClass, Instrument
 from apps.market_data.models.observation import ObservationStatus, PriceObservation, TrustClass
@@ -267,7 +267,7 @@ class MarketDataService:
             for row in (
                 PriceObservation.objects.using('market_data')
                 .filter(id__in=obs_ids)
-                .values('id', 'high_price', 'low_price', 'volume')
+                .values('id', 'high_price', 'low_price', 'volume', 'notes')
             ):
                 obs_details[str(row['id'])] = row
 
@@ -362,17 +362,24 @@ class MarketDataService:
                 movement = movement_map.get(inst.id)
                 available = bool(resolved and resolved.price is not None)
 
+                obs_row = obs_details.get(resolved.observation_id) if (resolved and resolved.observation_id) else None
                 extra_meta: Dict[str, Any] = {}
-                if resolved and resolved.notes:
+                raw_notes = (obs_row.get('notes') if obs_row else None) or (resolved.notes if resolved else None)
+                if raw_notes:
                     try:
-                        if isinstance(resolved.notes, str) and resolved.notes.strip().startswith('{'):
-                            extra_meta = json.loads(resolved.notes)
+                        if isinstance(raw_notes, str) and raw_notes.strip().startswith('{'):
+                            extra_meta = json.loads(raw_notes)
                     except Exception:
                         pass
 
-                obs_row = obs_details.get(resolved.observation_id) if (resolved and resolved.observation_id) else None
                 win_row = window_metrics.get(str(inst.id)) if available else None
                 ref = getattr(inst, 'reference_data', None)
+                ref_mcap = getattr(ref, 'market_cap', None) if ref else None
+                comp_meta = (
+                    ref.details.get('composition', {})
+                    if (ref and isinstance(ref.details, dict) and isinstance(ref.details.get('composition'), dict))
+                    else {}
+                )
 
                 raw_vol = obs_row.get('volume') if obs_row else None
                 if raw_vol is None and extra_meta.get('volume_24h'):
@@ -404,9 +411,9 @@ class MarketDataService:
                     'data_version': resolved.data_version if resolved else None,
                     'currency': resolved.currency if resolved else inst.currency,
                     'unit': resolved.unit if resolved else None,
-                    'market_cap': extra_meta.get('market_cap'),
+                    'market_cap': str(ref_mcap) if ref_mcap is not None else extra_meta.get('market_cap'),
                     'volume_24h': extra_meta.get('volume_24h'),
-                    'fund_house': extra_meta.get('fund_house'),
+                    'fund_house': extra_meta.get('fund_house') or comp_meta.get('fund_house'),
                     'scheme_code': getattr(inst, 'scheme_code', None),
                     'isin': getattr(inst, 'isin', None),
                     'plan_type': extra_meta.get('plan_type'),
@@ -510,6 +517,48 @@ class MarketDataService:
 
         return buckets
 
+    VALID_DIRECTORY_SORTS = ('market_cap_desc', 'market_cap_asc', 'symbol_asc')
+    VALID_MARKET_CAP_CATEGORIES = ('LARGE_CAP', 'MID_CAP', 'SMALL_CAP', 'MICRO_CAP')
+
+    @classmethod
+    def _apply_directory_ordering(cls, qs, asset_class: str, sort: str):
+        if sort == 'symbol_asc':
+            return qs.order_by('symbol', 'id')
+
+        if sort == 'market_cap_asc':
+            tier_asc = Case(
+                When(reference_data__market_cap_category='MICRO_CAP', then=Value(1)),
+                When(reference_data__market_cap_category='SMALL_CAP', then=Value(2)),
+                When(reference_data__market_cap_category='MID_CAP', then=Value(3)),
+                When(reference_data__market_cap_category='LARGE_CAP', then=Value(4)),
+                default=Value(5),
+                output_field=IntegerField(),
+            )
+            return qs.order_by(F('reference_data__market_cap').asc(nulls_last=True), tier_asc, 'symbol', 'id')
+
+        tier_desc = Case(
+            When(reference_data__market_cap_category='LARGE_CAP', then=Value(1)),
+            When(reference_data__market_cap_category='MID_CAP', then=Value(2)),
+            When(reference_data__market_cap_category='SMALL_CAP', then=Value(3)),
+            When(reference_data__market_cap_category='MICRO_CAP', then=Value(4)),
+            default=Value(5),
+            output_field=IntegerField(),
+        )
+        if asset_class == AssetClass.CRYPTO:
+            btc_first = Case(
+                When(symbol='BTC', then=Value(0)),
+                default=Value(1),
+                output_field=IntegerField(),
+            )
+            return qs.order_by(
+                F('reference_data__market_cap').desc(nulls_last=True),
+                btc_first,
+                tier_desc,
+                'symbol',
+                'id',
+            )
+        return qs.order_by(F('reference_data__market_cap').desc(nulls_last=True), tier_desc, 'symbol', 'id')
+
     @classmethod
     def get_market_directory(
         cls,
@@ -517,11 +566,25 @@ class MarketDataService:
         page: int = 1,
         page_size: int = 25,
         search: str = '',
+        sort: Optional[str] = None,
+        market_cap_category: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Return paginated, batch-resolved market directory items for an asset class."""
         ac_upper = (asset_class or 'EQUITY').upper().strip()
         if ac_upper not in cls.DIRECTORY_ASSET_CLASSES:
             raise ValidationError(f'Unsupported asset_class: {asset_class}')
+
+        default_sort = 'market_cap_desc' if ac_upper in (AssetClass.CRYPTO, AssetClass.EQUITY) else 'symbol_asc'
+        resolved_sort = (sort or default_sort).strip().lower()
+        if resolved_sort not in cls.VALID_DIRECTORY_SORTS:
+            raise ValidationError(f'Unsupported sort option: {sort}')
+
+        cap_filter: Optional[str] = None
+        if market_cap_category and str(market_cap_category).strip().upper() not in ('', 'ALL'):
+            cap_upper = str(market_cap_category).strip().upper()
+            if cap_upper not in cls.VALID_MARKET_CAP_CATEGORIES:
+                raise ValidationError(f'Unsupported market_cap_category: {market_cap_category}')
+            cap_filter = cap_upper
 
         safe_page = max(1, int(page))
         safe_page_size = max(1, min(int(page_size), 50))
@@ -531,6 +594,9 @@ class MarketDataService:
             .select_related('reference_data')
             .filter(is_active=True, asset_class=ac_upper)
         )
+        if cap_filter:
+            qs = qs.filter(reference_data__market_cap_category=cap_filter)
+
         cleaned_search = (search or '').strip()
         if cleaned_search:
             qs = qs.filter(
@@ -542,7 +608,7 @@ class MarketDataService:
                 | Q(reference_data__sector__icontains=cleaned_search)
                 | Q(reference_data__industry__icontains=cleaned_search)
             )
-        qs = qs.order_by('symbol', 'id')
+        qs = cls._apply_directory_ordering(qs, ac_upper, resolved_sort)
 
         total = qs.count()
         total_pages = max(1, math.ceil(total / safe_page_size)) if total > 0 else 1
@@ -561,6 +627,8 @@ class MarketDataService:
             'total_pages': total_pages,
             'has_next': safe_page < total_pages,
             'has_previous': safe_page > 1,
+            'sort': resolved_sort,
+            'market_cap_category': cap_filter,
             'counts': cls.get_active_counts(),
             'results': results,
         }
@@ -573,9 +641,11 @@ class MarketDataService:
             .order_by('symbol')[:5]
         )
         equities = list(
-            Instrument.objects.select_related('reference_data')
-            .filter(asset_class='EQUITY', is_active=True)
-            .order_by('symbol')[:8]
+            cls._apply_directory_ordering(
+                Instrument.objects.select_related('reference_data').filter(asset_class='EQUITY', is_active=True),
+                AssetClass.EQUITY,
+                'market_cap_desc',
+            )[:8]
         )
         mutual_funds = list(
             Instrument.objects.select_related('reference_data')
@@ -583,9 +653,11 @@ class MarketDataService:
             .order_by('symbol')[:8]
         )
         cryptos = list(
-            Instrument.objects.select_related('reference_data')
-            .filter(asset_class='CRYPTO', is_active=True)
-            .order_by('symbol')[:10]
+            cls._apply_directory_ordering(
+                Instrument.objects.select_related('reference_data').filter(asset_class='CRYPTO', is_active=True),
+                AssetClass.CRYPTO,
+                'market_cap_desc',
+            )[:10]
         )
         all_instruments = indices + equities + mutual_funds + cryptos
         formatted_by_id = {

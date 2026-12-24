@@ -96,3 +96,30 @@ export function formatSignedPercent(
     tone: num > 0 ? 'pos' : num < 0 ? 'neg' : 'neutral',
   };
 }
+
+export function formatCompactMetric(
+  raw: string | number | null | undefined,
+  withCurrency = true,
+  fallback = ''
+): string {
+  if (raw == null || raw === '') return fallback;
+  if (typeof raw === 'string' && /[^\d.,-]/.test(raw.trim())) return raw;
+  const num = typeof raw === 'number' ? raw : parseFloat(raw);
+  if (!Number.isFinite(num) || num <= 0) return fallback;
+  const prefix = withCurrency ? '₹' : '';
+  if (num >= 1e12) return `${prefix}${(num / 1e12).toFixed(1)}T`;
+  if (num >= 1e9) return `${prefix}${(num / 1e9).toFixed(1)}B`;
+  if (num >= 1e7) return `${prefix}${(num / 1e7).toFixed(1)}Cr`;
+  if (num >= 1e5) return `${prefix}${(num / 1e5).toFixed(1)}L`;
+  if (num >= 1e3) return `${prefix}${(num / 1e3).toFixed(1)}K`;
+  return `${prefix}${Math.round(num).toLocaleString('en-IN')}`;
+}
+
+export function formatMarketCapTier(tier: string | null | undefined): string {
+  if (!tier || tier === 'NOT_APPLICABLE') return '';
+  return tier
+    .toLowerCase()
+    .split('_')
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(' ');
+}

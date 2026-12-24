@@ -85,3 +85,40 @@ def check_atomic_rate_limit(
             continue
 
     return False
+
+
+def is_rate_limit_exceeded(
+    cache_key: str,
+    *,
+    max_requests: int = DEFAULT_MAX_REQUESTS,
+    window_seconds: int = DEFAULT_WINDOW_SECONDS,
+    force_db: bool = False,
+) -> bool:
+    """Read-only check indicating whether the bucket has already reached max_requests."""
+    is_locmem = cache.__class__.__name__ == 'LocMemCache'
+    use_db = force_db or (is_locmem and not getattr(settings, 'TESTING', False))
+    if use_db:
+        from apps.users.models.rate_limit import SharedRateLimit
+
+        now = timezone.now()
+        window = timedelta(seconds=max(window_seconds, 1))
+        clean_key = str(cache_key)[:255]
+        row = SharedRateLimit.objects.using('default').filter(bucket_key=clean_key).first()
+        if row is None or row.window_started_at + window <= now:
+            return False
+        return row.attempt_count >= max_requests
+
+    attempts = cache.get(cache_key)
+    return isinstance(attempts, int) and attempts >= max_requests
+
+
+def reset_atomic_rate_limit(cache_key: str, *, force_db: bool = False) -> None:
+    """Clear rate-limit bucket on successful authentication."""
+    is_locmem = cache.__class__.__name__ == 'LocMemCache'
+    use_db = force_db or (is_locmem and not getattr(settings, 'TESTING', False))
+    if use_db:
+        from apps.users.models.rate_limit import SharedRateLimit
+
+        SharedRateLimit.objects.using('default').filter(bucket_key=str(cache_key)[:255]).delete()
+        return
+    cache.delete(cache_key)

@@ -2,7 +2,9 @@ import { apiClient } from '@/services/api/client';
 import {
   HistoricalSeriesResponse,
   Instrument,
+  MarketCapFilter,
   MarketDirectoryResponse,
+  MarketDirectorySort,
   MarketOverviewData,
   MarketQuote,
 } from '../types';
@@ -96,11 +98,17 @@ export const marketDataApi = {
     page?: number;
     page_size?: number;
     search?: string;
+    sort?: MarketDirectorySort;
+    market_cap_category?: MarketCapFilter;
   }): Promise<MarketDirectoryResponse> => {
     const query = new URLSearchParams({ asset_class: params.asset_class });
     if (params.page) query.append('page', String(params.page));
     if (params.page_size) query.append('page_size', String(params.page_size));
     if (params.search?.trim()) query.append('search', params.search.trim());
+    if (params.sort) query.append('sort', params.sort);
+    if (params.market_cap_category && params.market_cap_category !== 'ALL') {
+      query.append('market_cap_category', params.market_cap_category);
+    }
     return apiClient.get<MarketDirectoryResponse>(`/market-data/directory/?${query.toString()}`);
   },
 

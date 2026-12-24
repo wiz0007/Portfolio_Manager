@@ -8,6 +8,7 @@ from django.contrib.auth.models import (
 )
 from django.core.exceptions import ValidationError
 from django.db import models
+from django.db.models.functions import Lower
 from django.utils import timezone
 from django.utils.crypto import salted_hmac
 
@@ -83,6 +84,9 @@ class User(AbstractBaseUser, PermissionsMixin):
             models.Index(fields=['is_active', 'is_staff'], name='usr_act_staff_idx'),
             models.Index(fields=['email_verified_at'], name='usr_verified_at_idx'),
             models.Index(fields=['-date_joined'], name='usr_joined_desc_idx'),
+        ]
+        constraints = [
+            models.UniqueConstraint(Lower('email'), name='uniq_user_email_lower'),
         ]
 
     def __str__(self):

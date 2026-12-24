@@ -1,14 +1,16 @@
+import hashlib
+
 from django.conf import settings
 from django.contrib.auth import update_session_auth_hash
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.middleware.csrf import get_token
 from django.utils.decorators import method_decorator
-from django.views.decorators.csrf import ensure_csrf_cookie
+from django.views.decorators.csrf import csrf_protect, ensure_csrf_cookie
 from drf_spectacular.utils import OpenApiResponse, extend_schema
+from rest_framework import exceptions as drf_exceptions
 from rest_framework import status
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
-from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
 from apps.users.api.v1.serializers import (
@@ -26,7 +28,16 @@ from apps.users.api.v1.serializers import (
 from apps.users.services.auth_service import AuthService
 from apps.users.services.email_verification import EmailVerificationService
 from apps.users.services.password_reset import PasswordResetService
+from apps.users.services.rate_limit import (
+    check_atomic_rate_limit,
+    is_rate_limit_exceeded,
+    reset_atomic_rate_limit,
+)
 from apps.users.services.user_service import UserService
+from core.throttling import TrustedProxyScopedRateThrottle
+
+LOGIN_FAILURE_MAX_ATTEMPTS = 10
+LOGIN_FAILURE_WINDOW_SECONDS = 900
 
 
 class CSRFTokenView(APIView):
@@ -51,13 +62,14 @@ class CSRFTokenView(APIView):
         )
 
 
+@method_decorator(csrf_protect, name='dispatch')
 class RegisterView(APIView):
     """
     Register a new user account with validated email, full name, and password.
     """
 
     permission_classes = [AllowAny]
-    throttle_classes = [ScopedRateThrottle]
+    throttle_classes = [TrustedProxyScopedRateThrottle]
     throttle_scope = 'auth'
 
     @extend_schema(
@@ -91,13 +103,14 @@ class RegisterView(APIView):
         )
 
 
+@method_decorator(csrf_protect, name='dispatch')
 class LoginView(APIView):
     """
     Authenticate user using email and password, establishing an HTTP-only session.
     """
 
     permission_classes = [AllowAny]
-    throttle_classes = [ScopedRateThrottle]
+    throttle_classes = [TrustedProxyScopedRateThrottle]
     throttle_scope = 'auth'
 
     @extend_schema(
@@ -111,9 +124,41 @@ class LoginView(APIView):
         tags=["Authentication"],
     )
     def post(self, request):
+        raw_email = request.data.get('email') if isinstance(request.data, dict) else None
+        acct_key = None
+        if isinstance(raw_email, str) and raw_email.strip():
+            norm_email = raw_email.strip().lower()
+            email_digest = hashlib.sha256(norm_email.encode('utf-8')).hexdigest()
+            acct_key = f"auth_login_fail:{email_digest}"
+            if is_rate_limit_exceeded(
+                acct_key,
+                max_requests=LOGIN_FAILURE_MAX_ATTEMPTS,
+                window_seconds=LOGIN_FAILURE_WINDOW_SECONDS,
+            ):
+                return Response(
+                    {
+                        'detail': 'Too many failed login attempts. Please try again later.',
+                        'code': 'account_rate_limited',
+                    },
+                    status=status.HTTP_429_TOO_MANY_REQUESTS,
+                )
+
         serializer = LoginSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
+        try:
+            serializer.is_valid(raise_exception=True)
+        except drf_exceptions.ValidationError:
+            if acct_key is not None:
+                check_atomic_rate_limit(
+                    acct_key,
+                    max_requests=LOGIN_FAILURE_MAX_ATTEMPTS,
+                    window_seconds=LOGIN_FAILURE_WINDOW_SECONDS,
+                )
+            raise
+
         user = serializer.validated_data['user']
+        if acct_key is not None:
+            reset_atomic_rate_limit(acct_key)
+
         if getattr(settings, 'REQUIRE_VERIFIED_EMAIL_FOR_API', False) and not user.is_email_verified:
             return Response(
                 {'detail': 'Verify your email address before logging in.', 'code': 'email_not_verified'},
@@ -153,13 +198,14 @@ class LogoutView(APIView):
         )
 
 
+@method_decorator(csrf_protect, name='dispatch')
 class VerifyEmailView(APIView):
     """
     Validates a cryptographic email verification token and marks the account's email as verified.
     """
 
     permission_classes = [AllowAny]
-    throttle_classes = [ScopedRateThrottle]
+    throttle_classes = [TrustedProxyScopedRateThrottle]
     throttle_scope = 'auth'
 
     @extend_schema(
@@ -201,13 +247,14 @@ class VerifyEmailView(APIView):
         )
 
 
+@method_decorator(csrf_protect, name='dispatch')
 class ResendVerificationView(APIView):
     """
     Requests a fresh verification email link for an unverified account.
     """
 
     permission_classes = [AllowAny]
-    throttle_classes = [ScopedRateThrottle]
+    throttle_classes = [TrustedProxyScopedRateThrottle]
     throttle_scope = 'auth'
 
     @extend_schema(
@@ -247,13 +294,14 @@ class ResendVerificationView(APIView):
         )
 
 
+@method_decorator(csrf_protect, name='dispatch')
 class PasswordResetRequestView(APIView):
     """
     Initiates a password reset flow for a registered email address without revealing account existence.
     """
 
     permission_classes = [AllowAny]
-    throttle_classes = [ScopedRateThrottle]
+    throttle_classes = [TrustedProxyScopedRateThrottle]
     throttle_scope = 'auth'
 
     @extend_schema(
@@ -284,6 +332,7 @@ class PasswordResetRequestView(APIView):
         )
 
 
+@method_decorator(csrf_protect, name='dispatch')
 class PasswordResetConfirmView(APIView):
     """
     Validates reset credentials, enforces the centralized password policy, updates the password,
@@ -291,7 +340,7 @@ class PasswordResetConfirmView(APIView):
     """
 
     permission_classes = [AllowAny]
-    throttle_classes = [ScopedRateThrottle]
+    throttle_classes = [TrustedProxyScopedRateThrottle]
     throttle_scope = 'auth'
 
     @extend_schema(
@@ -461,7 +510,7 @@ class ChangePasswordView(APIView):
     """Change authenticated user's password and invalidate prior sessions."""
 
     permission_classes = [IsAuthenticated]
-    throttle_classes = [ScopedRateThrottle]
+    throttle_classes = [TrustedProxyScopedRateThrottle]
     throttle_scope = 'auth'
 
     @extend_schema(

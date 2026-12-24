@@ -12,7 +12,7 @@ class DjangoAdminReadAuditMixin:
     audit_detail_action = 'DJANGO_ADMIN_RECORD_VIEWED'
 
     def changelist_view(self, request, extra_context=None):
-        if request.method == 'GET':
+        if request.method in ('GET', 'HEAD'):
             if not self.has_view_or_change_permission(request):
                 raise PermissionDenied
             AdminAuditService.log_read_access(
@@ -26,14 +26,14 @@ class DjangoAdminReadAuditMixin:
         return super().changelist_view(request, extra_context=extra_context)
 
     def change_view(self, request, object_id, form_url='', extra_context=None):
-        if request.method == 'GET':
+        if request.method in ('GET', 'HEAD'):
             if not self.has_view_or_change_permission(request):
                 raise PermissionDenied
             AdminAuditService.log_read_access(
                 actor=request.user,
                 action=self.audit_detail_action,
                 target_type=self.model._meta.label,
-                target_id=str(object_id),
+                target_id=str(object_id)[:128],
                 surface='DJANGO_ADMIN',
             )
         return super().change_view(request, object_id, form_url=form_url, extra_context=extra_context)

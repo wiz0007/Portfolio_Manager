@@ -8,7 +8,7 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-portfolio_user}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-portfolio_password}
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - postgres_primary_data:/var/lib/postgresql/data
     healthcheck:
@@ -26,7 +26,7 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-portfolio_user}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-portfolio_password}
     ports:
-      - "5433:5432"
+      - "127.0.0.1:5433:5432"
     volumes:
       - postgres_market_data:/var/lib/postgresql/data
     healthcheck:
@@ -39,12 +39,13 @@ services:
     image: redis:7-alpine
     container_name: portfolio_manager_redis
     restart: unless-stopped
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:-local_dev_redis_change_me}"]
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     volumes:
       - redis_data:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD-SHELL", "REDISCLI_AUTH=${REDIS_PASSWORD:-local_dev_redis_change_me} redis-cli ping"]
       interval: 5s
       timeout: 5s
       retries: 5
@@ -60,14 +61,14 @@ services:
              python manage.py migrate --database=market_data --no-input &&
              gunicorn config.wsgi:application --bind 0.0.0.0:8000 --workers 3 --timeout 60"
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     environment:
       - DJANGO_SETTINGS_MODULE=${DJANGO_SETTINGS_MODULE:-config.settings.production}
       - ENVIRONMENT=${ENVIRONMENT:-staging}
       - DEBUG=${DEBUG:-False}
       - DATABASE_URL=postgres://${POSTGRES_USER:-portfolio_user}:${POSTGRES_PASSWORD:-portfolio_password}@db_primary:5432/${POSTGRES_DB:-portfolio_db}
       - NEON_STORAGE_DATABASE_URL=postgres://${POSTGRES_USER:-portfolio_user}:${POSTGRES_PASSWORD:-portfolio_password}@db_market_data:5432/${MARKET_DATA_DB:-market_data_db}
-      - REDIS_URL=redis://redis:6379/0
+      - REDIS_URL=redis://:${REDIS_PASSWORD:-local_dev_redis_change_me}@redis:6379/0
       - SECRET_KEY=${DJANGO_SECRET_KEY:-}
       - ALLOWED_HOSTS=${ALLOWED_HOSTS:-}
       - CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:-}
@@ -104,7 +105,7 @@ services:
       - DEBUG=${DEBUG:-False}
       - DATABASE_URL=postgres://${POSTGRES_USER:-portfolio_user}:${POSTGRES_PASSWORD:-portfolio_password}@db_primary:5432/${POSTGRES_DB:-portfolio_db}
       - NEON_STORAGE_DATABASE_URL=postgres://${POSTGRES_USER:-portfolio_user}:${POSTGRES_PASSWORD:-portfolio_password}@db_market_data:5432/${MARKET_DATA_DB:-market_data_db}
-      - REDIS_URL=redis://redis:6379/0
+      - REDIS_URL=redis://:${REDIS_PASSWORD:-local_dev_redis_change_me}@redis:6379/0
       - SECRET_KEY=${DJANGO_SECRET_KEY:-}
       - ALLOWED_HOSTS=${ALLOWED_HOSTS:-}
       - CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:-}
@@ -127,8 +128,8 @@ services:
     container_name: portfolio_manager_frontend
     restart: unless-stopped
     ports:
-      - "5173:80"
-      - "80:80"
+      - "127.0.0.1:5173:8080"
+      - "127.0.0.1:80:8080"
     depends_on:
       - backend
 

@@ -220,6 +220,7 @@ REST_FRAMEWORK = {
         'anon': '60/minute',
         'user': '120/minute',
         'auth': '15/minute',
+        'ai_explain': '15/minute',
     },
     'NUM_PROXIES': int(os.getenv('DRF_NUM_PROXIES', '0')),
     'EXCEPTION_HANDLER': 'core.exceptions.custom_exception_handler',
@@ -301,6 +302,8 @@ SPECTACULAR_SETTINGS = {
     'DESCRIPTION': 'Financial intelligence and portfolio management platform API',
     'VERSION': '1.0.0',
     'SERVE_INCLUDE_SCHEMA': False,
+    'SERVE_PERMISSIONS': ['apps.admin_panel.permissions.IsAdminStaffUser'],
+    'SERVE_PUBLIC': False,
 }
 
 # Email & Verification Configuration (Sprint 3)

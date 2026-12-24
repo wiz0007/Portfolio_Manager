@@ -1,4 +1,3 @@
-import json
 import ssl
 import urllib.parse
 import urllib.request
@@ -122,9 +121,20 @@ class EquityIndexAdapter(BaseHistoricalAdapter):
         encoded_ticker = urllib.parse.quote(str(ticker).strip(), safe='')
         url = f"https://query1.finance.yahoo.com/v8/finance/chart/{encoded_ticker}?interval=1d&range={range_param}"
         try:
+            from apps.market_data.services.http_security import (
+                loads_strict_json,
+                read_bounded_bytes,
+                safe_urlopen,
+            )
+
             req = urllib.request.Request(url, headers=HEADERS)
-            with urllib.request.urlopen(req, context=SSL_CTX, timeout=12) as res:
-                payload = json.loads(res.read().decode('utf-8'))
+            with safe_urlopen(
+                req,
+                allowed_hosts=('query1.finance.yahoo.com', 'query2.finance.yahoo.com'),
+                context=SSL_CTX,
+                timeout=12,
+            ) as res:
+                payload = loads_strict_json(read_bounded_bytes(res, max_bytes=5 * 1024 * 1024).decode('utf-8'))
         except Exception:
             return []
 
@@ -228,9 +238,15 @@ class MutualFundAdapter(BaseHistoricalAdapter):
         encoded_code = urllib.parse.quote(str(scheme_code).strip(), safe='')
         url = f"https://api.mfapi.in/mf/{encoded_code}"
         try:
+            from apps.market_data.services.http_security import (
+                loads_strict_json,
+                read_bounded_bytes,
+                safe_urlopen,
+            )
+
             req = urllib.request.Request(url, headers=HEADERS)
-            with urllib.request.urlopen(req, context=SSL_CTX, timeout=12) as res:
-                payload = json.loads(res.read().decode('utf-8'))
+            with safe_urlopen(req, allowed_hosts=('api.mfapi.in',), context=SSL_CTX, timeout=12) as res:
+                payload = loads_strict_json(read_bounded_bytes(res, max_bytes=5 * 1024 * 1024).decode('utf-8'))
         except Exception:
             return []
 

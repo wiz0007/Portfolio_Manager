@@ -1,3 +1,4 @@
+import hashlib
 import logging
 
 from django.conf import settings
@@ -76,8 +77,10 @@ class EmailVerificationService:
         if user.email.lower() != email_str.lower():
             return False, "invalid", None
 
-        if getattr(user, "is_demo", False):
-            # Demo accounts cannot be verified through public flows; keep 3-tuple return contract.
+        from apps.users.services.user_service import UserService
+
+        if getattr(user, "is_demo", False) or not user.is_active or UserService.finalize_scheduled_deletion_if_due(user):
+            # Demo or inactive/expired accounts cannot be verified through public flows; keep 3-tuple return contract.
             return False, "invalid", None
 
         if user.email_verified_at is not None:
@@ -141,17 +144,26 @@ class EmailVerificationService:
     def resend_verification_email(cls, email: str) -> tuple[bool, str]:
         """
         Handles resending a verification email.
-        Applies rate limiting and returns a safe response without revealing whether the email exists.
+        Evaluates hashed email rate limiting BEFORE user lookup so responses never reveal
+        whether an account exists or leak another user's quota exhaustion.
         """
         normalized_email = email.strip().lower()
-        try:
-            user = User.objects.get(email__iexact=normalized_email)
-        except User.DoesNotExist:
-            # Safe generic response to prevent account enumeration
+        email_digest = hashlib.sha256(normalized_email.encode("utf-8")).hexdigest()
+        if not check_atomic_rate_limit(
+            f"email_verify_resend_email:{email_digest}",
+            max_requests=RATE_LIMIT_MAX_REQUESTS,
+            window_seconds=RATE_LIMIT_WINDOW_SECONDS,
+        ):
+            return False, "rate_limited"
+
+        user = User.objects.filter(email__iexact=normalized_email).first()
+        if user is None:
             return True, "sent"
 
-        if getattr(user, "is_demo", False):
-            # Safe generic response; never send email to demo accounts
+        from apps.users.services.user_service import UserService
+
+        if getattr(user, "is_demo", False) or not user.is_active or UserService.finalize_scheduled_deletion_if_due(user):
+            # Safe generic response; never send email to demo or inactive accounts
             return True, "sent"
 
         if user.email_verified_at is not None:

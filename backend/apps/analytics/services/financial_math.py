@@ -1,7 +1,7 @@
 import math
 from dataclasses import dataclass
 from datetime import date
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import List, Optional, Tuple, Union
 
 FOUR_PLACES = Decimal('0.0001')
@@ -13,10 +13,13 @@ def to_decimal(val: Union[Decimal, float, int, str, None], default: str = '0.00'
     if val is None or val == '':
         return Decimal(default)
     if isinstance(val, Decimal):
-        return val
+        return val if val.is_finite() else Decimal(default)
+    if isinstance(val, float) and not math.isfinite(val):
+        return Decimal(default)
     try:
-        return Decimal(str(val))
-    except Exception:
+        dec = Decimal(str(val))
+        return dec if dec.is_finite() else Decimal(default)
+    except (InvalidOperation, ValueError, TypeError):
         return Decimal(default)
 
 
@@ -177,6 +180,8 @@ class FinancialMathEngine:
         try:
             ratio = float(v_end / v_start)
             cagr_float = (ratio ** (1.0 / years)) - 1.0
+            if not math.isfinite(cagr_float):
+                return None
             return (Decimal(str(cagr_float)) * Decimal('100')).quantize(FOUR_PLACES, rounding=ROUND_HALF_UP)
         except Exception:
             return None
@@ -214,8 +219,11 @@ class FinancialMathEngine:
                 return float('inf')
             val = 0.0
             for t, amt in dates_and_amounts:
-                denom = (1.0 + rate) ** t
-                if denom == 0:
+                try:
+                    denom = (1.0 + rate) ** t
+                except OverflowError:
+                    return float('inf')
+                if denom == 0 or not math.isfinite(denom):
                     return float('inf')
                 val += amt / denom
             return val
@@ -225,8 +233,11 @@ class FinancialMathEngine:
                 return float('-inf')
             val = 0.0
             for t, amt in dates_and_amounts:
-                denom = (1.0 + rate) ** (t + 1.0)
-                if denom == 0:
+                try:
+                    denom = (1.0 + rate) ** (t + 1.0)
+                except OverflowError:
+                    continue
+                if denom == 0 or not math.isfinite(denom):
                     continue
                 val -= (t * amt) / denom
             return val

@@ -2,11 +2,14 @@ name: Security Audit
 
 on:
   push:
-    branches: [production, staging]
+    branches: [production, staging, system-design]
   pull_request:
-    branches: [production, staging]
+    branches: [production, staging, system-design]
   schedule:
     - cron: '0 0 * * 1'
+
+permissions:
+  contents: read
 
 jobs:
   security-scan:

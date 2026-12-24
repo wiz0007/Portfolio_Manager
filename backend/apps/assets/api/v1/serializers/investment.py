@@ -315,10 +315,10 @@ class InvestmentCreateSerializer(serializers.ModelSerializer):
             validator = validator_cls(data=clean_details, context={'asset_type': asset_type})
             if not validator.is_valid():
                 raise serializers.ValidationError({'details': validator.errors})
-            # Store validated details preserving original raw inputs
-            self._validated_details = {**clean_details, **validator.validated_data}
+            # Retain only schema-validated fields and canonical numeric/text details.
+            self._validated_details = dict(validator.validated_data)
         else:
-            self._validated_details = clean_details
+            self._validated_details = {}
 
         return attrs
 
@@ -745,7 +745,7 @@ class InvestmentUpdateSerializer(serializers.ModelSerializer):
                     val = validator_cls(instance=detail_obj, data=details, partial=True)
                     if not val.is_valid():
                         raise serializers.ValidationError({'details': val.errors})
-                    self._validated_details = {**details, **val.validated_data}
+                    self._validated_details = dict(val.validated_data)
         return attrs
 
     def update(self, instance: Investment, validated_data):

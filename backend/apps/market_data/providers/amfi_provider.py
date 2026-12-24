@@ -12,6 +12,7 @@ from apps.market_data.providers.base import (
     ProviderHealth,
     QuoteData,
 )
+from apps.market_data.services.http_security import read_bounded_bytes, safe_urlopen
 
 logger = logging.getLogger(__name__)
 
@@ -43,8 +44,12 @@ class AMFIMarketDataProvider(BaseMarketDataProvider):
                 self.AMFI_NAV_URL,
                 headers={'User-Agent': 'PortfolioManager/1.0'},
             )
-            with urllib.request.urlopen(req, timeout=4) as response:
-                lines = response.read().decode('utf-8', errors='ignore').splitlines()
+            with safe_urlopen(
+                req,
+                allowed_hosts=('www.amfiindia.com', 'portal.amfiindia.com'),
+                timeout=4,
+            ) as response:
+                lines = read_bounded_bytes(response, max_bytes=10 * 1024 * 1024).decode('utf-8', errors='ignore').splitlines()
                 for line in lines:
                     parts = line.split(';')
                     if len(parts) >= 6 and parts[0].strip() == scheme_code:
@@ -119,7 +124,11 @@ class AMFIMarketDataProvider(BaseMarketDataProvider):
         message = 'AMFI endpoint is unreachable.'
         try:
             req = urllib.request.Request(self.AMFI_NAV_URL, headers={'User-Agent': 'PortfolioManager/1.0'})
-            with urllib.request.urlopen(req, timeout=5) as response:
+            with safe_urlopen(
+                req,
+                allowed_hosts=('www.amfiindia.com', 'portal.amfiindia.com'),
+                timeout=5,
+            ) as response:
                 available = response.status == 200
                 message = 'AMFI NAV endpoint responded successfully.' if available else f'AMFI returned HTTP {response.status}.'
         except Exception as exc:

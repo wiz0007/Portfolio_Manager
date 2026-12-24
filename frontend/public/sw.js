@@ -1,11 +1,12 @@
 /* Zero-Risk Service Worker for Portfolio Manager static shell & hashed bundles */
 const CACHE_VERSION = 'pm-static-v1';
 const SHELL_FALLBACK = '/offline.html';
+const OFFLINE_ASSETS = [SHELL_FALLBACK, '/offline.js'];
 const MAX_IMMUTABLE_ENTRIES = 160;
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_VERSION).then((cache) => cache.addAll([SHELL_FALLBACK])).then(() => self.skipWaiting())
+    caches.open(CACHE_VERSION).then((cache) => cache.addAll(OFFLINE_ASSETS)).then(() => self.skipWaiting())
   );
 });
 

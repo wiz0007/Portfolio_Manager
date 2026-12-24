@@ -8,14 +8,51 @@ export type AssetClassType =
   | 'INDEX'
   | 'CASH_EQUIVALENT';
 
+export type MarketCapFilter = 'ALL' | 'LARGE_CAP' | 'MID_CAP' | 'SMALL_CAP' | 'MICRO_CAP';
+export type MarketDirectorySort = 'market_cap_desc' | 'market_cap_asc' | 'symbol_asc';
+
+export interface MutualFundHoldingItem {
+  name: string;
+  asset_type: string;
+  instrument_type: string;
+  sector?: string | null;
+  rating?: string | null;
+  percentage: number;
+  market_value_cr?: number | null;
+}
+
+export interface MutualFundAllocationItem {
+  name: string;
+  percentage: number;
+}
+
+export interface MutualFundComposition {
+  as_of_date?: string | null;
+  source?: string | null;
+  fund_house?: string | null;
+  category?: string | null;
+  sub_category?: string | null;
+  benchmark?: string | null;
+  aum_cr?: number | null;
+  expense_ratio_pct?: number | null;
+  fund_manager?: string | null;
+  risk_level?: string | null;
+  portfolio_turnover?: number | null;
+  total_holdings?: number;
+  asset_allocation: MutualFundAllocationItem[];
+  sector_allocation: MutualFundAllocationItem[];
+  holdings: MutualFundHoldingItem[];
+}
+
 export interface InstrumentReferenceData {
   sector: string;
   industry: string;
   market_cap_category: string;
+  market_cap?: string | null;
   lot_size: number;
   tick_size: string;
   website: string;
-  details?: Record<string, unknown>;
+  details?: { composition?: MutualFundComposition } & Record<string, unknown>;
 }
 
 export interface MarketQuote {
@@ -50,6 +87,7 @@ export interface Instrument {
   status?: string;
   is_active: boolean;
   reference_data?: InstrumentReferenceData | null;
+  composition?: MutualFundComposition | null;
   latest_quote?: MarketQuote | null;
   created_at: string;
   updated_at: string;
@@ -153,6 +191,8 @@ export interface MarketDirectoryResponse {
   total_pages: number;
   has_next: boolean;
   has_previous: boolean;
+  sort?: MarketDirectorySort;
+  market_cap_category?: string | null;
   counts: MarketCategoryCounts;
   results: MarketOverviewItem[];
 }

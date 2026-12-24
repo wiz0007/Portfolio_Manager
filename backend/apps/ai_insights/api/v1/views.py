@@ -28,6 +28,7 @@ from apps.ai_insights.services.insight_generator import AIInsightService
 from apps.assets.models.investment import Investment
 from apps.portfolios.models import Portfolio
 from core.permissions import IsAuthenticatedAndEmailVerified
+from core.throttling import TrustedProxyScopedRateThrottle
 
 logger = logging.getLogger(__name__)
 
@@ -42,6 +43,8 @@ class AIExplainView(APIView):
     transparent request deduplication, and safe structured error normalization.
     """
     permission_classes = [IsAuthenticatedAndEmailVerified]
+    throttle_classes = [TrustedProxyScopedRateThrottle]
+    throttle_scope = 'ai_explain'
 
     @extend_schema(
         summary="Explain Portfolio Performance with AI",
@@ -121,7 +124,11 @@ class AIExplainView(APIView):
         # 3. Atomically reserve one slot from the user's daily quota
         daily_cache_key = f"ai_quota:{user.id}:{date.today().isoformat()}"
         cache.add(daily_cache_key, 0, timeout=86400)
-        new_daily_usage = cache.incr(daily_cache_key)
+        try:
+            new_daily_usage = cache.incr(daily_cache_key)
+        except ValueError:
+            cache.set(daily_cache_key, 1, timeout=86400)
+            new_daily_usage = 1
         if new_daily_usage > max_daily_quota:
             try:
                 cache.decr(daily_cache_key)
@@ -277,6 +284,8 @@ class AIStatusView(APIView):
     Check if AI insights are configured and active on the server.
     """
     permission_classes = [IsAuthenticatedAndEmailVerified]
+    throttle_classes = [TrustedProxyScopedRateThrottle]
+    throttle_scope = 'ai_explain'
 
     @extend_schema(
         summary="Check AI Provider Status",

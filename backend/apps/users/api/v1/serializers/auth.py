@@ -1,10 +1,13 @@
 from django.contrib.auth import get_user_model
+from django.contrib.auth.hashers import check_password, make_password
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db import IntegrityError
 from rest_framework import serializers
 
 from apps.users.validators import validate_user_password
 
 User = get_user_model()
+_DUMMY_PASSWORD_HASH = make_password('__constant_time_dummy_secret__')
 
 class UserSerializer(serializers.ModelSerializer):
     """Serializer for public user profile representation."""
@@ -136,11 +139,16 @@ class RegisterSerializer(serializers.Serializer):
 
     def create(self, validated_data):
         validated_data.pop('password_confirmation')
-        user = User.objects.create_user(
-            email=validated_data['email'],
-            password=validated_data['password'],
-            full_name=validated_data['full_name'],
-        )
+        try:
+            user = User.objects.create_user(
+                email=validated_data['email'],
+                password=validated_data['password'],
+                full_name=validated_data['full_name'],
+            )
+        except IntegrityError as exc:
+            raise serializers.ValidationError(
+                {'email': 'A user with this email address already exists.'}
+            ) from exc
         return user
 
 
@@ -172,9 +180,10 @@ class LoginSerializer(serializers.Serializer):
         # Generic authentication failure message as per FR-02 security requirements
         auth_error_message = 'Invalid email or password.'
 
-        try:
-            user_obj = User.objects.get(email__iexact=email)
-        except User.DoesNotExist:
+        user_obj = User.objects.filter(email__iexact=email).first()
+        if user_obj is None:
+            # Execute constant-work hash check so nonexistent emails cannot be timed.
+            check_password(password, _DUMMY_PASSWORD_HASH)
             raise serializers.ValidationError({'detail': auth_error_message})
 
         if not user_obj.check_password(password):

@@ -11,11 +11,25 @@ class InstrumentReferenceDataSerializer(serializers.ModelSerializer):
             'sector',
             'industry',
             'market_cap_category',
+            'market_cap',
             'lot_size',
             'tick_size',
             'website',
             'details',
         ]
+
+
+class InstrumentCompactReferenceDataSerializer(InstrumentReferenceDataSerializer):
+    """Compact serializer omitting large mutual-fund composition arrays on list/search responses."""
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        details = data.get('details')
+        if isinstance(details, dict) and 'composition' in details:
+            trimmed = dict(details)
+            trimmed.pop('composition', None)
+            data['details'] = trimmed
+        return data
 
 
 class QuoteSerializer(serializers.Serializer):
@@ -41,7 +55,7 @@ class QuoteSerializer(serializers.Serializer):
 
 
 class InstrumentSerializer(serializers.ModelSerializer):
-    reference_data = InstrumentReferenceDataSerializer(read_only=True)
+    reference_data = InstrumentCompactReferenceDataSerializer(read_only=True)
     latest_quote = serializers.SerializerMethodField()
 
     class Meta:
@@ -89,3 +103,17 @@ class InstrumentSerializer(serializers.ModelSerializer):
             'notes': resolved.notes, 'series_id': resolved.series_id,
             'observation_id': resolved.observation_id, 'data_version': resolved.data_version,
         }
+
+
+class InstrumentDetailSerializer(InstrumentSerializer):
+    reference_data = InstrumentReferenceDataSerializer(read_only=True)
+    composition = serializers.SerializerMethodField()
+
+    class Meta(InstrumentSerializer.Meta):
+        fields = [*InstrumentSerializer.Meta.fields, 'composition']
+
+    def get_composition(self, obj: Instrument):
+        ref = getattr(obj, 'reference_data', None)
+        if not ref or not isinstance(ref.details, dict):
+            return None
+        return ref.details.get('composition')

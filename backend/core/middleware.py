@@ -18,6 +18,7 @@ PRIVATE_NO_STORE_PREFIXES = (
     '/api/v1/watchlist',
     '/api/v1/notifications/',
     '/api/v1/admin/',
+    '/api/v1/health/observability',
 )
 
 

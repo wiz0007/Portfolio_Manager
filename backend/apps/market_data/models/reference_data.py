@@ -32,6 +32,14 @@ class InstrumentReferenceData(models.Model):
         max_length=32,
         choices=MarketCapCategory.choices,
         default=MarketCapCategory.NOT_APPLICABLE,
+        db_index=True,
+    )
+    market_cap = models.DecimalField(
+        max_digits=24,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        db_index=True,
     )
     lot_size = models.PositiveIntegerField(default=1)
     tick_size = models.DecimalField(max_digits=8, decimal_places=4, default=Decimal('0.05'))
