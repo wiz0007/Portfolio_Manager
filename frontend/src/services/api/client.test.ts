@@ -105,4 +105,26 @@ describe('apiClient CSRF lifecycle & deduplication', () => {
       'csrf-token-2'
     );
   });
+
+  it('defaults production builds to relative /api/v1 without localhost fallback', async () => {
+    vi.resetModules();
+    vi.stubEnv('VITE_API_URL', '');
+    vi.stubEnv('PROD', true);
+
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL) => {
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { apiClient: prodClient } = await import('./client');
+    await prodClient.get('/health/');
+
+    const requestedUrl = String(fetchMock.mock.calls[0][0]);
+    expect(requestedUrl).toBe('/api/v1/health/');
+    expect(requestedUrl).not.toContain('localhost');
+    vi.unstubAllEnvs();
+  });
 });

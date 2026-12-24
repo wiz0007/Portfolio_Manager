@@ -2,15 +2,18 @@ name: Frontend CI
 
 on:
   push:
-    branches: [production, staging]
+    branches: [production, staging, system-design]
     paths:
       - 'frontend/**'
       - '.github/workflows/frontend-ci.yml'
   pull_request:
-    branches: [production, staging]
+    branches: [production, staging, system-design]
     paths:
       - 'frontend/**'
       - '.github/workflows/frontend-ci.yml'
+
+permissions:
+  contents: read
 
 jobs:
   frontend-check:

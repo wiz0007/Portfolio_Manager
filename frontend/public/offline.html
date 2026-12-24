@@ -47,10 +47,8 @@
     <main>
       <h1>Connection Unavailable</h1>
       <p>Portfolio Manager requires connectivity to sync live valuations and holdings securely.</p>
-      <button type="button" onclick="window.location.reload()">Reconnect</button>
+      <button type="button" id="retry-connection-btn">Reconnect</button>
     </main>
-    <script>
-      window.addEventListener('online', () => window.location.reload());
-    </script>
+    <script src="/offline.js" defer></script>
   </body>
 </html>

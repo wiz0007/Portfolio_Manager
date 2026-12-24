@@ -5,7 +5,7 @@ from datetime import timezone as dt_timezone
 from zoneinfo import ZoneInfo
 
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.http import HttpResponse
 from django.utils import timezone
 from rest_framework import permissions, status, viewsets
@@ -66,7 +66,11 @@ class InstrumentRequestViewSet(viewsets.ModelViewSet):
 
     @action(detail=True, methods=['post'], permission_classes=[IsAuthenticatedAndEmailVerified, IsMarketDataPublisher])
     def match(self, request, pk=None):
-        req_obj = self.get_object()
+        try:
+            uuid.UUID(str(pk))
+        except (ValueError, TypeError):
+            return Response({'detail': 'Instrument request not found.'}, status=status.HTTP_404_NOT_FOUND)
+
         serializer = InstrumentRequestMatchSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         instrument_id = serializer.validated_data['instrument_id']
@@ -76,36 +80,72 @@ class InstrumentRequestViewSet(viewsets.ModelViewSet):
         except Instrument.DoesNotExist:
             return Response({'detail': 'Instrument not found.'}, status=status.HTTP_404_NOT_FOUND)
 
-        req_obj.status = InstrumentRequestStatus.MATCHED
-        req_obj.matched_instrument = instrument
-        req_obj.reviewed_by = request.user
-        req_obj.reviewed_at = timezone.now()
-        req_obj.save()
+        with transaction.atomic(using='default'):
+            req_obj = InstrumentRequest.objects.select_for_update().filter(pk=pk).first()
+            if req_obj is None:
+                return Response({'detail': 'Instrument request not found.'}, status=status.HTTP_404_NOT_FOUND)
+            if req_obj.status != InstrumentRequestStatus.PENDING:
+                return Response(
+                    {'detail': f"Cannot match instrument request in status '{req_obj.status}'."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            req_obj.status = InstrumentRequestStatus.MATCHED
+            req_obj.matched_instrument = instrument
+            req_obj.reviewed_by = request.user
+            req_obj.reviewed_at = timezone.now()
+            req_obj.save()
 
         return Response(InstrumentRequestSerializer(req_obj).data)
 
     @action(detail=True, methods=['post'], permission_classes=[IsAuthenticatedAndEmailVerified, IsMarketDataPublisher])
-    @transaction.atomic
     def approve(self, request, pk=None):
-        req_obj = self.get_object()
+        try:
+            uuid.UUID(str(pk))
+        except (ValueError, TypeError):
+            return Response({'detail': 'Instrument request not found.'}, status=status.HTTP_404_NOT_FOUND)
+
         serializer = InstrumentRequestApproveSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
 
-        # 1. Create canonical Instrument
-        instrument = Instrument.objects.create(
-            symbol=data['symbol'].upper(),
-            name=data['name'],
-            asset_class=data['asset_class'],
-            exchange=data.get('exchange', '').upper(),
-            currency=data.get('currency', 'INR'),
-            isin=data.get('isin') or None,
-            scheme_code=data.get('scheme_code') or None,
-            product_type=data.get('product_type', ''),
-            status=InstrumentStatus.ACTIVE,
-        )
+        try:
+            with transaction.atomic(using='default'):
+                req_obj = InstrumentRequest.objects.select_for_update().filter(pk=pk).first()
+                if req_obj is None:
+                    return Response({'detail': 'Instrument request not found.'}, status=status.HTTP_404_NOT_FOUND)
+                if req_obj.status != InstrumentRequestStatus.PENDING:
+                    return Response(
+                        {'detail': f"Cannot approve instrument request in status '{req_obj.status}'."},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
 
-        # 2. Create coverage policy atomically
+                # 1. Create canonical Instrument inside default DB transaction
+                instrument = Instrument.objects.create(
+                    symbol=data['symbol'].upper(),
+                    name=data['name'],
+                    asset_class=data['asset_class'],
+                    exchange=data.get('exchange', '').upper(),
+                    currency=data.get('currency', 'INR'),
+                    isin=data.get('isin') or None,
+                    scheme_code=data.get('scheme_code') or None,
+                    product_type=data.get('product_type', ''),
+                    status=InstrumentStatus.ACTIVE,
+                )
+
+                # 2. Mark request as APPROVED atomically alongside Instrument creation
+                req_obj.status = InstrumentRequestStatus.APPROVED
+                req_obj.matched_instrument = instrument
+                req_obj.reviewed_by = request.user
+                req_obj.reviewed_at = timezone.now()
+                req_obj.save()
+        except IntegrityError:
+            return Response(
+                {'detail': 'An instrument with this symbol, ISIN, or scheme code already exists.'},
+                status=status.HTTP_409_CONFLICT,
+            )
+
+        # 3. Create coverage policy on market_data only after primary DB transaction committed
         coverage = InstrumentCoverage.objects.create(
             instrument=instrument,
             price_type=data.get('price_type', 'LTP'),
@@ -116,13 +156,6 @@ class InstrumentRequestViewSet(viewsets.ModelViewSet):
             preferred_source='MANUAL_VERIFIED',
             inclusion_reason=f"Approved from request {req_obj.id}",
         )
-
-        # 3. Mark request as APPROVED
-        req_obj.status = InstrumentRequestStatus.APPROVED
-        req_obj.matched_instrument = instrument
-        req_obj.reviewed_by = request.user
-        req_obj.reviewed_at = timezone.now()
-        req_obj.save()
 
         return Response(
             {
@@ -135,25 +168,53 @@ class InstrumentRequestViewSet(viewsets.ModelViewSet):
 
     @action(detail=True, methods=['post'], permission_classes=[IsAuthenticatedAndEmailVerified, IsMarketDataPublisher])
     def reject(self, request, pk=None):
-        req_obj = self.get_object()
+        try:
+            uuid.UUID(str(pk))
+        except (ValueError, TypeError):
+            return Response({'detail': 'Instrument request not found.'}, status=status.HTTP_404_NOT_FOUND)
+
         serializer = InstrumentRequestRejectSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
-        req_obj.status = InstrumentRequestStatus.REJECTED
-        req_obj.rejection_reason = serializer.validated_data['reason']
-        req_obj.reviewed_by = request.user
-        req_obj.reviewed_at = timezone.now()
-        req_obj.save()
+        with transaction.atomic(using='default'):
+            req_obj = InstrumentRequest.objects.select_for_update().filter(pk=pk).first()
+            if req_obj is None:
+                return Response({'detail': 'Instrument request not found.'}, status=status.HTTP_404_NOT_FOUND)
+            if req_obj.status != InstrumentRequestStatus.PENDING:
+                return Response(
+                    {'detail': f"Cannot reject instrument request in status '{req_obj.status}'."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            req_obj.status = InstrumentRequestStatus.REJECTED
+            req_obj.rejection_reason = serializer.validated_data['reason']
+            req_obj.reviewed_by = request.user
+            req_obj.reviewed_at = timezone.now()
+            req_obj.save()
 
         return Response(InstrumentRequestSerializer(req_obj).data)
 
     @action(detail=True, methods=['post'], permission_classes=[IsAuthenticatedAndEmailVerified, IsMarketDataPublisher])
     def duplicate(self, request, pk=None):
-        req_obj = self.get_object()
-        req_obj.status = InstrumentRequestStatus.DUPLICATE
-        req_obj.reviewed_by = request.user
-        req_obj.reviewed_at = timezone.now()
-        req_obj.save()
+        try:
+            uuid.UUID(str(pk))
+        except (ValueError, TypeError):
+            return Response({'detail': 'Instrument request not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+        with transaction.atomic(using='default'):
+            req_obj = InstrumentRequest.objects.select_for_update().filter(pk=pk).first()
+            if req_obj is None:
+                return Response({'detail': 'Instrument request not found.'}, status=status.HTTP_404_NOT_FOUND)
+            if req_obj.status != InstrumentRequestStatus.PENDING:
+                return Response(
+                    {'detail': f"Cannot mark instrument request as duplicate from status '{req_obj.status}'."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            req_obj.status = InstrumentRequestStatus.DUPLICATE
+            req_obj.reviewed_by = request.user
+            req_obj.reviewed_at = timezone.now()
+            req_obj.save()
 
         return Response(InstrumentRequestSerializer(req_obj).data)
 
@@ -247,6 +308,11 @@ class PriceObservationViewSet(viewsets.ModelViewSet):
     permission_classes = [IsAuthenticatedAndEmailVerified]
     pagination_class = StandardResultsPagination
 
+    def get_permissions(self):
+        if self.action == 'create':
+            return [IsAuthenticatedAndEmailVerified(), IsMarketDataOperator()]
+        return super().get_permissions()
+
     def list(self, request, *args, **kwargs):
         queryset = self.filter_queryset(self.get_queryset())
         page = self.paginate_queryset(queryset)
@@ -315,8 +381,12 @@ class PriceObservationViewSet(viewsets.ModelViewSet):
         return qs
 
     def perform_create(self, serializer):
-        # Only operators or staff can create observations
-        if not (self.request.user.is_staff or self.request.user.groups.filter(name='MarketDataOperator').exists()):
+        # Only operators, staff, or superusers can create observations
+        if not (
+            self.request.user.is_staff
+            or self.request.user.is_superuser
+            or self.request.user.groups.filter(name='MarketDataOperator').exists()
+        ):
             raise permissions.PermissionDenied("Only market data operators can record price observations.")
         serializer.save(recorded_by=self.request.user, status=ObservationStatus.DRAFT)
 
@@ -333,13 +403,23 @@ class PriceObservationViewSet(viewsets.ModelViewSet):
         )
 
     def destroy(self, request, *args, **kwargs):
+        user = request.user
+        is_operator = (
+            user.is_staff
+            or user.is_superuser
+            or user.groups.filter(name='MarketDataOperator').exists()
+        )
+        is_publisher = user.groups.filter(name='MarketDataPublisher').exists()
+        if not (is_operator or is_publisher):
+            raise permissions.PermissionDenied("Only market data operators can delete draft observations.")
+
         obs = self.get_object()
         if obs.status == ObservationStatus.PUBLISHED:
             return Response(
                 {'detail': 'Published price observations cannot be deleted.'},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        if not (request.user.is_staff or request.user.groups.filter(name='MarketDataOperator').exists()):
+        if not is_operator:
             raise permissions.PermissionDenied("Only market data operators can delete draft observations.")
         return super().destroy(request, *args, **kwargs)
 

@@ -215,6 +215,8 @@ class PriceObservationSerializer(serializers.ModelSerializer):
             'published_by',
             'published_at',
             'rejection_reason',
+            'correction_of',
+            'correction_reason',
             'created_at',
             'updated_at',
         ]
@@ -256,19 +258,9 @@ class PriceObservationSerializer(serializers.ModelSerializer):
             inst_id = attrs.get('instrument_id') or (self.instance.instrument_id if self.instance else None)
             if inst_id:
                 from apps.market_data.models.instrument import Instrument
-                from apps.market_data.models.series import MarketDataSeries
-                inst = Instrument.objects.using('default').filter(pk=inst_id).first()
-                if inst:
-                    series, _ = MarketDataSeries.objects.using('market_data').get_or_create(
-                        instrument_id=inst_id,
-                        exchange=inst.exchange or '',
-                        source=attrs.get('source', 'MANUAL'),
-                        price_type=attrs.get('price_type', PriceType.LTP),
-                        currency=attrs.get('currency', 'INR'),
-                        unit=attrs.get('unit', QuotationUnit.UNITS),
-                        defaults={'description': f'Auto-created series for {inst.symbol}', 'is_active': True},
-                    )
-                    attrs['series'] = series
+
+                if not Instrument.objects.using('default').filter(pk=inst_id).exists():
+                    raise serializers.ValidationError({'instrument': 'Instrument not found.'})
         return attrs
 
     def validate_value(self, value):
@@ -282,6 +274,24 @@ class PriceObservationSerializer(serializers.ModelSerializer):
         return effective_at
 
     def create(self, validated_data):
+        if not validated_data.get('series') and validated_data.get('instrument_id'):
+            from apps.market_data.models.instrument import Instrument
+            from apps.market_data.models.series import MarketDataSeries
+
+            inst_id = validated_data['instrument_id']
+            inst = Instrument.objects.using('default').filter(pk=inst_id).first()
+            if inst is not None:
+                series, _ = MarketDataSeries.objects.using('market_data').get_or_create(
+                    instrument_id=inst_id,
+                    exchange=inst.exchange or '',
+                    source=validated_data.get('source', 'MANUAL'),
+                    price_type=validated_data.get('price_type', PriceType.LTP),
+                    currency=validated_data.get('currency', 'INR'),
+                    unit=validated_data.get('unit', QuotationUnit.UNITS),
+                    defaults={'description': f'Auto-created series for {inst.symbol}', 'is_active': True},
+                )
+                validated_data['series'] = series
+
         validated_data['recorded_by_id'] = getattr(self.context['request'].user, 'id', None)
         validated_data['status'] = ObservationStatus.DRAFT
         return super().create(validated_data)

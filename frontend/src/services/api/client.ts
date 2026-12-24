@@ -15,7 +15,9 @@ function getCookie(name: string): string | null {
   return match ? decodeURIComponent(match[3]) : null;
 }
 
-export const BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000/api/v1';
+export const BASE_URL =
+  import.meta.env.VITE_API_URL ||
+  (import.meta.env.PROD ? '/api/v1' : 'http://localhost:8000/api/v1');
 
 export function getApiUrl(endpoint: string): string {
   return `${BASE_URL}${endpoint.startsWith('/') ? endpoint : `/${endpoint}`}`;

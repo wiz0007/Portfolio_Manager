@@ -109,11 +109,19 @@ class PasswordResetService:
             return False, "rate_limited"
 
         try:
-            user = User.objects.get(email__iexact=normalized_email)
-        except User.DoesNotExist:
+            user = User.objects.filter(email__iexact=normalized_email).first()
+        except Exception:
+            user = None
+        if user is None:
             return True, "sent"
 
-        if not user.is_active or not user.has_usable_password():
+        from apps.users.services.user_service import UserService
+        if (
+            getattr(user, 'is_demo', False)
+            or not user.is_active
+            or UserService.finalize_scheduled_deletion_if_due(user)
+            or not user.has_usable_password()
+        ):
             return True, "sent"
 
         cls.send_reset_email(user)
@@ -125,7 +133,14 @@ class PasswordResetService:
             return None
 
         user = cls.decode_uid(uid)
-        if user is None or not user.is_active or not user.has_usable_password():
+        from apps.users.services.user_service import UserService
+        if (
+            user is None
+            or getattr(user, 'is_demo', False)
+            or not user.is_active
+            or UserService.finalize_scheduled_deletion_if_due(user)
+            or not user.has_usable_password()
+        ):
             return None
 
         if not default_token_generator.check_token(user, token):
@@ -170,9 +185,12 @@ class PasswordResetService:
                     code='invalid_or_expired_token',
                 ) from exc
 
+            from apps.users.services.user_service import UserService
             if (
                 locked_user is None
+                or getattr(locked_user, 'is_demo', False)
                 or not locked_user.is_active
+                or UserService.finalize_scheduled_deletion_if_due(locked_user)
                 or not locked_user.has_usable_password()
                 or not default_token_generator.check_token(locked_user, token)
             ):

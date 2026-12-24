@@ -2,9 +2,12 @@ name: Full CI Suite
 
 on:
   push:
-    branches: [production, staging, deployments, sprint-*]
+    branches: [production, staging, deployments, system-design, sprint-*]
   pull_request:
-    branches: [production, staging]
+    branches: [production, staging, system-design]
+
+permissions:
+  contents: read
 
 jobs:
   validate-docker:

@@ -425,4 +425,105 @@ describe('MarketOverviewPage Paginated Directory and Top Movers Integration', ()
     });
     expect(screen.queryByText(/Synthetic development data/i)).not.toBeInTheDocument();
   });
+
+  it('supports market cap filtering and sorting for Cryptocurrencies and Stocks', async () => {
+    renderComponent(['/markets?tab=crypto']);
+
+    await waitFor(() => {
+      expect(screen.getByLabelText('Filter by market cap')).toBeInTheDocument();
+      expect(screen.getByLabelText('Sort instruments')).toBeInTheDocument();
+    });
+
+    fireEvent.change(screen.getByLabelText('Filter by market cap'), { target: { value: 'LARGE_CAP' } });
+    await waitFor(() => {
+      expect(marketDataApi.getMarketDirectory).toHaveBeenCalledWith(
+        expect.objectContaining({
+          asset_class: 'CRYPTO',
+          market_cap_category: 'LARGE_CAP',
+          sort: 'market_cap_desc',
+        })
+      );
+    });
+
+    fireEvent.change(screen.getByLabelText('Sort instruments'), { target: { value: 'market_cap_asc' } });
+    await waitFor(() => {
+      expect(marketDataApi.getMarketDirectory).toHaveBeenCalledWith(
+        expect.objectContaining({
+          asset_class: 'CRYPTO',
+          sort: 'market_cap_asc',
+        })
+      );
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Stocks/i }));
+    fireEvent.change(screen.getByLabelText('Filter by market cap'), { target: { value: 'MID_CAP' } });
+    await waitFor(() => {
+      expect(marketDataApi.getMarketDirectory).toHaveBeenCalledWith(
+        expect.objectContaining({
+          asset_class: 'EQUITY',
+          market_cap_category: 'MID_CAP',
+        })
+      );
+    });
+  });
+
+  it('renders Mutual Fund composition, sector breakdown, component filters, and expand toggle on detail page', async () => {
+    const manyHoldings = Array.from({ length: 18 }, (_, i) => ({
+      name: i === 0 ? 'HDFC Bank Ltd' : i === 16 ? '91 Days T-Bill' : `Stock Holding ${i + 1}`,
+      asset_type: i === 16 ? 'DEBT' : 'EQUITY',
+      instrument_type: i === 16 ? 'Treasury Bill' : 'Equity',
+      sector: i === 16 ? null : 'Financial',
+      rating: i === 16 ? 'SOV' : null,
+      percentage: Number((10 - i * 0.4).toFixed(2)),
+      market_value_cr: 1200.5 - i * 40,
+    }));
+
+    vi.mocked(marketDataApi.getInstrument).mockResolvedValueOnce({
+      id: 'mf-122639',
+      symbol: '122639',
+      name: 'Parag Parikh Flexi Cap Fund - Direct Plan - Growth',
+      asset_class: 'MUTUAL_FUND',
+      exchange: 'AMFI',
+      currency: 'INR',
+      scheme_code: '122639',
+      is_active: true,
+      created_at: '2026-11-01T00:00:00Z',
+      updated_at: '2026-11-01T00:00:00Z',
+      composition: {
+        as_of_date: '2026-11-29',
+        fund_house: 'PPFAS Mutual Fund',
+        category: 'Equity',
+        sub_category: 'Flexi Cap',
+        aum_cr: 161562,
+        expense_ratio_pct: 0.68,
+        total_holdings: 18,
+        asset_allocation: [
+          { name: 'Equity', percentage: 94.2 },
+          { name: 'Debt', percentage: 5.8 },
+        ],
+        sector_allocation: [{ name: 'Financial', percentage: 31.5 }],
+        holdings: manyHoldings,
+      },
+    });
+
+    renderComponent(['/markets/mf-122639']);
+
+    await waitFor(() => {
+      expect(screen.getByLabelText('Mutual Fund Composition')).toBeInTheDocument();
+      expect(screen.getByText('Portfolio as of 2026-11-29')).toBeInTheDocument();
+      expect(screen.getByText('PPFAS Mutual Fund')).toBeInTheDocument();
+      expect(screen.getByText('94.20%')).toBeInTheDocument();
+      expect(screen.getByText('HDFC Bank Ltd')).toBeInTheDocument();
+    });
+
+    // Initially caps table to 15 items with toggle
+    expect(screen.queryByText('91 Days T-Bill')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Show all 18 components/i }));
+    expect(screen.getByText('91 Days T-Bill')).toBeInTheDocument();
+
+    // Filter to Debt components only
+    fireEvent.click(screen.getByRole('button', { name: /Debt \(1\)/i }));
+    expect(screen.getByText('91 Days T-Bill')).toBeInTheDocument();
+    expect(screen.queryByText('HDFC Bank Ltd')).not.toBeInTheDocument();
+  });
 });

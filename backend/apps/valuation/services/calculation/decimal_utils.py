@@ -1,4 +1,5 @@
-from decimal import ROUND_HALF_UP, Decimal
+import math
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation, Overflow, localcontext
 from typing import Optional, Union
 
 CURRENCY_QUANT = Decimal('0.01')
@@ -7,33 +8,52 @@ RATE_QUANT = Decimal('0.000001')
 
 
 def to_decimal(val: Union[Decimal, float, int, str, None], default: str = '0.00') -> Decimal:
-    """Safe conversion to Decimal."""
+    """Safe conversion to finite Decimal."""
     if val is None or val == '':
         return Decimal(default)
     if isinstance(val, Decimal):
+        if not val.is_finite():
+            raise ValueError('Non-finite Decimal value is not permitted.')
         return val
-    return Decimal(str(val))
+    if isinstance(val, float) and not math.isfinite(val):
+        raise ValueError('Non-finite float value is not permitted.')
+    try:
+        dec = Decimal(str(val))
+    except (InvalidOperation, ValueError, TypeError) as exc:
+        raise ValueError('Invalid numeric value.') from exc
+    if not dec.is_finite():
+        raise ValueError('Non-finite numeric value is not permitted.')
+    return dec
+
+
+def _safe_quantize(d: Decimal, quant: Decimal) -> Decimal:
+    try:
+        return d.quantize(quant, rounding=ROUND_HALF_UP)
+    except InvalidOperation:
+        with localcontext() as ctx:
+            ctx.prec = max(60, abs(d.as_tuple().exponent) + len(d.as_tuple().digits) + 12)
+            return d.quantize(quant, rounding=ROUND_HALF_UP)
 
 
 def quantize_currency(amount: Union[Decimal, float, int, str], places: int = 2) -> Decimal:
     """Quantize to specified decimal places (default 2 for currency) with ROUND_HALF_UP."""
     d = to_decimal(amount)
     quant = Decimal('10') ** -places
-    return d.quantize(quant, rounding=ROUND_HALF_UP)
+    return _safe_quantize(d, quant)
 
 
 def quantize_units(units: Union[Decimal, float, int, str], places: int = 4) -> Decimal:
     """Quantize to specified decimal places (default 4 for units/shares)."""
     d = to_decimal(units)
     quant = Decimal('10') ** -places
-    return d.quantize(quant, rounding=ROUND_HALF_UP)
+    return _safe_quantize(d, quant)
 
 
 def quantize_rate(rate: Union[Decimal, float, int, str], places: int = 6) -> Decimal:
     """Quantize interest/return rate to specified decimal places."""
     d = to_decimal(rate)
     quant = Decimal('10') ** -places
-    return d.quantize(quant, rounding=ROUND_HALF_UP)
+    return _safe_quantize(d, quant)
 
 
 def calculate_ear(nominal_annual_rate_pct: Decimal, compounding_frequency: int) -> Decimal:
@@ -51,8 +71,10 @@ def calculate_ear(nominal_annual_rate_pct: Decimal, compounding_frequency: int) 
     r = nom / Decimal('100')
     periodic_rate = r / Decimal(str(n))
     base = Decimal('1') + periodic_rate
-    # Compute power using base ** n
-    compounded = base ** n
+    try:
+        compounded = base ** n
+    except (InvalidOperation, Overflow) as exc:
+        raise ValueError('Interest calculation exceeded supported numerical bounds.') from exc
     ear = (compounded - Decimal('1')) * Decimal('100')
     return quantize_rate(ear, places=4)
 
@@ -80,7 +102,10 @@ def compound_lump_sum(
         return quantize_currency(p)
 
     periodic_rate = r / Decimal(str(n))
-    factor = (Decimal('1') + periodic_rate) ** periods
+    try:
+        factor = (Decimal('1') + periodic_rate) ** periods
+    except (InvalidOperation, Overflow) as exc:
+        raise ValueError('Compounding calculation exceeded supported numerical bounds.') from exc
     return quantize_currency(p * factor)
 
 
@@ -132,7 +157,10 @@ def compound_annuity_fv(
         return quantize_currency(pmt * Decimal(str(periods)))
 
     # Ordinary annuity formula: PMT * ((1 + i)^N - 1) / i
-    fv_ordinary = pmt * (((Decimal('1') + i) ** periods - Decimal('1')) / i)
+    try:
+        fv_ordinary = pmt * (((Decimal('1') + i) ** periods - Decimal('1')) / i)
+    except (InvalidOperation, Overflow) as exc:
+        raise ValueError('Annuity calculation exceeded supported numerical bounds.') from exc
 
     if timing.upper() in ('BEGINNING_OF_PERIOD', 'BEGINNING', 'DUE'):
         fv_total = fv_ordinary * (Decimal('1') + i)

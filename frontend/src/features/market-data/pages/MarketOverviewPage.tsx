@@ -17,7 +17,14 @@ import { OperatorWorklistPanel } from '../components/OperatorWorklistPanel';
 import { InstrumentRequestsQueue } from '../components/InstrumentRequestsQueue';
 import { DirectoryAssetClass, useMarketDirectory } from '../hooks/useMarketDirectory';
 import { useMarketOverview } from '../hooks/useMarketOverview';
-import { Instrument, MarketOverviewItem, TopMoverItem } from '../types';
+import {
+  Instrument,
+  MarketCapFilter,
+  MarketDirectorySort,
+  MarketOverviewItem,
+  TopMoverItem,
+} from '../types';
+import { formatCompactMetric, formatMarketCapTier } from '@/shared/utils/formatters';
 import sectionStyles from '@/features/dashboard/components/DashboardSection.module.css';
 import styles from './MarketOverviewPage.module.css';
 
@@ -43,20 +50,6 @@ const formatMarketPrice = (price: string | null | undefined, currency = 'INR'): 
   }).format(num);
 };
 
-const formatCompactMetric = (raw: string | number | null | undefined, withCurrency = true): string => {
-  if (raw == null || raw === '') return '';
-  if (typeof raw === 'string' && /[^\d.,-]/.test(raw.trim())) return raw;
-  const num = typeof raw === 'number' ? raw : parseFloat(raw);
-  if (!Number.isFinite(num) || num <= 0) return '';
-  const prefix = withCurrency ? '₹' : '';
-  if (num >= 1e12) return `${prefix}${(num / 1e12).toFixed(1)}T`;
-  if (num >= 1e9) return `${prefix}${(num / 1e9).toFixed(1)}B`;
-  if (num >= 1e7) return `${prefix}${(num / 1e7).toFixed(1)}Cr`;
-  if (num >= 1e5) return `${prefix}${(num / 1e5).toFixed(1)}L`;
-  if (num >= 1e3) return `${prefix}${(num / 1e3).toFixed(1)}K`;
-  return `${prefix}${Math.round(num).toLocaleString('en-IN')}`;
-};
-
 const formatChangePct = (changePct: string | null | undefined): { text: string; isPositive: boolean } | null => {
   if (changePct == null || changePct === '') return null;
   const num = parseFloat(changePct);
@@ -80,6 +73,25 @@ const resolveInitialPage = (pageParam: string | null): number => {
   return Number.isInteger(parsed) && parsed >= 1 ? parsed : 1;
 };
 
+const resolveInitialCapFilter = (capParam: string | null): MarketCapFilter => {
+  if (
+    capParam === 'LARGE_CAP' ||
+    capParam === 'MID_CAP' ||
+    capParam === 'SMALL_CAP' ||
+    capParam === 'MICRO_CAP'
+  ) {
+    return capParam;
+  }
+  return 'ALL';
+};
+
+const resolveInitialSort = (sortParam: string | null, tab: MarketCategoryTab): MarketDirectorySort => {
+  if (sortParam === 'market_cap_desc' || sortParam === 'market_cap_asc' || sortParam === 'symbol_asc') {
+    return sortParam;
+  }
+  return tab === 'crypto' || tab === 'stocks' ? 'market_cap_desc' : 'symbol_asc';
+};
+
 export const MarketOverviewPage: React.FC = () => {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -87,6 +99,9 @@ export const MarketOverviewPage: React.FC = () => {
   const activeTab = resolveInitialTab(searchParams.get('tab'));
   const currentPage = resolveInitialPage(searchParams.get('page'));
   const activeAssetClass = TAB_TO_ASSET_CLASS[activeTab];
+  const supportsMarketCapControls = activeTab === 'stocks' || activeTab === 'crypto';
+  const marketCapFilter = supportsMarketCapControls ? resolveInitialCapFilter(searchParams.get('cap')) : 'ALL';
+  const sortOrder = resolveInitialSort(searchParams.get('sort'), activeTab);
 
   const [viewMode, setViewMode] = useState<'OVERVIEW' | 'WORKLIST' | 'REQUESTS'>('OVERVIEW');
   const [tableFilter, setTableFilter] = useState<string>('');
@@ -115,6 +130,8 @@ export const MarketOverviewPage: React.FC = () => {
     page: currentPage,
     pageSize: PAGE_SIZE,
     search: debouncedFilter,
+    sort: supportsMarketCapControls ? sortOrder : undefined,
+    marketCapCategory: supportsMarketCapControls ? marketCapFilter : 'ALL',
     enabled: viewMode === 'OVERVIEW',
   });
 
@@ -125,6 +142,24 @@ export const MarketOverviewPage: React.FC = () => {
     }
   }, [requestedInstrumentId, navigate]);
 
+  const buildDirectoryParams = (overrides: {
+    tab?: MarketCategoryTab;
+    page?: number;
+    cap?: MarketCapFilter;
+    sort?: MarketDirectorySort;
+  }) => {
+    const nextTab = overrides.tab ?? activeTab;
+    const nextPage = overrides.page ?? currentPage;
+    const nextCap = overrides.cap ?? marketCapFilter;
+    const nextSort = overrides.sort ?? sortOrder;
+    const params: Record<string, string> = { tab: nextTab, page: String(nextPage) };
+    if (nextTab === 'stocks' || nextTab === 'crypto') {
+      if (nextCap !== 'ALL') params.cap = nextCap;
+      if (nextSort !== 'market_cap_desc') params.sort = nextSort;
+    }
+    return params;
+  };
+
   const handleCategoryChange = (tab: MarketCategoryTab) => {
     setTableFilter('');
     setDebouncedFilter('');
@@ -132,7 +167,15 @@ export const MarketOverviewPage: React.FC = () => {
   };
 
   const handlePageChange = (nextPage: number) => {
-    setSearchParams({ tab: activeTab, page: String(nextPage) }, { replace: true });
+    setSearchParams(buildDirectoryParams({ page: nextPage }), { replace: true });
+  };
+
+  const handleMarketCapFilterChange = (cap: MarketCapFilter) => {
+    setSearchParams(buildDirectoryParams({ cap, page: 1 }), { replace: true });
+  };
+
+  const handleSortChange = (sort: MarketDirectorySort) => {
+    setSearchParams(buildDirectoryParams({ sort, page: 1 }), { replace: true });
   };
 
   const handleSelectInstrument = (instrumentId: string) => {
@@ -192,7 +235,7 @@ export const MarketOverviewPage: React.FC = () => {
         ? { primary: 'Cryptocurrency', midA: 'Market Cap · Range', midB: 'Volume · 30D', right: 'Price · 24h' }
         : activeTab === 'indices'
           ? { primary: 'Benchmark Index', midA: 'Day Range', midB: '30D Performance', right: 'Level · Chg' }
-          : { primary: 'Stock', midA: 'Sector / Day Range', midB: 'Volume · 30D', right: 'Price · 24h' };
+          : { primary: 'Stock', midA: 'Market Cap · Sector', midB: 'Volume · 30D', right: 'Price · 24h' };
 
   const filterPlaceholder =
     activeTab === 'stocks'
@@ -321,7 +364,7 @@ export const MarketOverviewPage: React.FC = () => {
                 onChange={(e) => {
                   setTableFilter(e.target.value);
                   if (currentPage !== 1) {
-                    setSearchParams({ tab: activeTab, page: '1' }, { replace: true });
+                    setSearchParams(buildDirectoryParams({ page: 1 }), { replace: true });
                   }
                 }}
                 placeholder={filterPlaceholder}
@@ -329,6 +372,34 @@ export const MarketOverviewPage: React.FC = () => {
                 className={styles.inlineFilterInput}
               />
             </div>
+
+            {supportsMarketCapControls && (
+              <div className={styles.toolbarControls}>
+                <select
+                  aria-label="Filter by market cap"
+                  value={marketCapFilter}
+                  onChange={(e) => handleMarketCapFilterChange(e.target.value as MarketCapFilter)}
+                  className={styles.filterSelect}
+                >
+                  <option value="ALL">All Market Caps</option>
+                  <option value="LARGE_CAP">Large Cap</option>
+                  <option value="MID_CAP">Mid Cap</option>
+                  <option value="SMALL_CAP">Small Cap</option>
+                  <option value="MICRO_CAP">Micro Cap</option>
+                </select>
+
+                <select
+                  aria-label="Sort instruments"
+                  value={sortOrder}
+                  onChange={(e) => handleSortChange(e.target.value as MarketDirectorySort)}
+                  className={styles.filterSelect}
+                >
+                  <option value="market_cap_desc">Market Cap: High → Low</option>
+                  <option value="market_cap_asc">Market Cap: Low → High</option>
+                  <option value="symbol_asc">Symbol: A → Z</option>
+                </select>
+              </div>
+            )}
 
             <div className={styles.countMeta}>
               {totalItems > 0 ? `Showing ${startIdx}–${endIdx} of ${totalItems}` : '0 results'}
@@ -389,6 +460,7 @@ export const MarketOverviewPage: React.FC = () => {
                       : null;
 
                     const mcapFormatted = formatCompactMetric(item.market_cap, true);
+                    const capTierLabel = formatMarketCapTier(item.market_cap_category);
                     const dayVolFormatted = formatCompactMetric(
                       item.volume ?? item.volume_24h,
                       activeTab === 'crypto'
@@ -415,11 +487,12 @@ export const MarketOverviewPage: React.FC = () => {
                             {exchangeLabel && <span className={styles.rowExchange}>{exchangeLabel}</span>}
                           </div>
                           <div className={styles.rowName}>{item.name}</div>
-                          {(item.plan_type || item.option_type || mcapFormatted || dayVolFormatted) && (
+                          {(item.plan_type || item.option_type || mcapFormatted || capTierLabel || dayVolFormatted) && (
                             <div className={styles.mobileOnlyTags}>
                               {item.plan_type && <span className={styles.rowTag}>{item.plan_type}</span>}
                               {item.option_type && <span className={styles.rowTag}>{item.option_type}</span>}
                               {mcapFormatted && <span className={styles.rowTag}>MCap: {mcapFormatted}</span>}
+                              {capTierLabel && <span className={styles.rowTag}>{capTierLabel}</span>}
                               {dayVolFormatted && <span className={styles.rowTag}>Vol: {dayVolFormatted}</span>}
                             </div>
                           )}
@@ -429,8 +502,12 @@ export const MarketOverviewPage: React.FC = () => {
                         <td className={`${styles.tableCell} ${styles.colDesktopOnly}`.trim()}>
                           {activeTab === 'crypto' ? (
                             <div className={styles.metricStack}>
-                              <span className={styles.metricPrimary}>{mcapFormatted || '—'}</span>
-                              {dayRangeLabel && <span className={styles.metricSub}>{dayRangeLabel}</span>}
+                              <span className={styles.metricPrimary}>{mcapFormatted || capTierLabel || '—'}</span>
+                              {dayRangeLabel ? (
+                                <span className={styles.metricSub}>{dayRangeLabel}</span>
+                              ) : (
+                                capTierLabel && mcapFormatted && <span className={styles.metricSub}>{capTierLabel}</span>
+                              )}
                             </div>
                           ) : activeTab === 'mutual-funds' ? (
                             <div className={styles.metricStack}>
@@ -445,15 +522,16 @@ export const MarketOverviewPage: React.FC = () => {
                           ) : (
                             <div className={styles.metricStack}>
                               <span className={styles.metricPrimary}>
-                                {item.sector || dayRangeLabel || '—'}
+                                {mcapFormatted || item.sector || dayRangeLabel || '—'}
                               </span>
-                              {item.sector && dayRangeLabel ? (
-                                <span className={styles.metricSub}>{dayRangeLabel}</span>
-                              ) : (
-                                item.market_cap_category && (
-                                  <span className={styles.metricSub}>{item.market_cap_category.replace('_', ' ')}</span>
-                                )
-                              )}
+                              <div className={styles.metricSubRow}>
+                                {capTierLabel && <span className={styles.rowTag}>{capTierLabel}</span>}
+                                {mcapFormatted && item.sector ? (
+                                  <span className={styles.metricSub}>{item.sector}</span>
+                                ) : (
+                                  dayRangeLabel && <span className={styles.metricSub}>{dayRangeLabel}</span>
+                                )}
+                              </div>
                             </div>
                           )}
                         </td>

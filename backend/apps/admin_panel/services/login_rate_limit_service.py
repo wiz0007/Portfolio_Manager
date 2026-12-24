@@ -1,4 +1,5 @@
 """Atomic database-backed brute-force rate limiter for Django Admin login (/admin/login/)."""
+import hashlib
 import ipaddress
 import logging
 from datetime import timedelta
@@ -133,7 +134,11 @@ class AdminLoginRateLimitService:
         if not email_norm and submitted_email:
             email_norm = str(submitted_email).strip().lower()[:180]
         if email_norm:
-            buckets.append((f'email:{email_norm}', AdminLoginRateLimit.BucketType.EMAIL))
+            if len(email_norm) > 240:
+                digest = hashlib.sha256(email_norm.encode('utf-8')).hexdigest()
+                buckets.append((f'email_sha256:{digest}', AdminLoginRateLimit.BucketType.EMAIL))
+            else:
+                buckets.append((f'email:{email_norm}', AdminLoginRateLimit.BucketType.EMAIL))
         return buckets
 
     @classmethod

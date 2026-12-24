@@ -3,8 +3,10 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft, Eye, Plus, Trash2 } from 'lucide-react';
 import { marketDataApi } from '../api/marketDataApi';
+import { MutualFundCompositionSection } from '../components/MutualFundCompositionSection';
 import { PriceChart } from '../components/PriceChart';
 import { useMarketHistory } from '../hooks/useMarketHistory';
+import { formatCompactMetric, formatMarketCapTier } from '@/shared/utils/formatters';
 import {
   useAddWatchlistItem,
   useRemoveWatchlistItem,
@@ -210,9 +212,15 @@ export const MarketInstrumentDetailPage: React.FC = () => {
             <span className={styles.specValue}>{instrument.currency || 'INR'}</span>
           </div>
           <div className={styles.specBox}>
+            <span className={styles.specLabel}>Market Cap</span>
+            <span className={styles.specValue}>
+              {formatCompactMetric(instrument.reference_data?.market_cap, true, '—')}
+            </span>
+          </div>
+          <div className={styles.specBox}>
             <span className={styles.specLabel}>Market Cap Tier</span>
             <span className={styles.specValue}>
-              {instrument.reference_data?.market_cap_category || '—'}
+              {formatMarketCapTier(instrument.reference_data?.market_cap_category) || '—'}
             </span>
           </div>
           <div className={styles.specBox}>
@@ -240,6 +248,12 @@ export const MarketInstrumentDetailPage: React.FC = () => {
           </div>
         </div>
       </section>
+
+      {instrument.asset_class === 'MUTUAL_FUND' && (
+        <MutualFundCompositionSection
+          composition={instrument.composition ?? instrument.reference_data?.details?.composition ?? null}
+        />
+      )}
     </div>
   );
 };

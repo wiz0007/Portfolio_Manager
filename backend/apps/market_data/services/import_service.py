@@ -24,13 +24,22 @@ from apps.market_data.models.worklist import MarketDataWorklistItem
 logger = logging.getLogger(__name__)
 
 
+def _neutralize_csv_text(val: Any) -> str:
+    if val is None:
+        return ''
+    s = str(val).strip()
+    while s and s[0] in ('=', '+', '-', '@', '\t', '\r'):
+        s = s[1:].lstrip()
+    return s
+
+
 def clean_cell(val: Any) -> str:
     if val is None:
         return ''
     s = str(val).strip()
     # Strip dangerous spreadsheet formula prefixes (=, @, \t, \r)
-    # Never strip '-' or '+' unconditionally from numbers, as they can be valid numeric signs.
-    if s.lstrip().startswith(('=', '@', '\t', '\r')):
+    # Never strip '-' or '+' unconditionally from numeric cells, as they can be valid numeric signs.
+    while s.lstrip().startswith(('=', '@', '\t', '\r')):
         s = s.lstrip('=@\t\r ').strip()
     return s
 
@@ -72,6 +81,9 @@ class PriceImportService:
             if total_rows > cls.MAX_ROWS:
                 raise ValidationError(f'CSV exceeds the {cls.MAX_ROWS} row limit.')
             row_errors = []
+
+            if None in raw_row:
+                row_errors.append({'field': 'csv', 'error': 'Row contains unexpected extra columns beyond header.'})
 
             schema_ver = clean_cell(raw_row.get('schema_version', '1.0'))
             if schema_ver not in cls.SUPPORTED_VERSIONS:
@@ -217,7 +229,11 @@ class PriceImportService:
                     seen_series_dates.add(dedup_key)
 
             if row_errors:
-                sanitized_raw = {k: clean_cell(v) if isinstance(v, str) else v for k, v in raw_row.items()}
+                sanitized_raw = {
+                    str(k): (_neutralize_csv_text(v)[:200] if not isinstance(v, list) else [_neutralize_csv_text(x)[:200] for x in v])
+                    for k, v in raw_row.items()
+                    if k is not None
+                }
                 for err in row_errors:
                     errors.append({
                         'row_number': idx,
@@ -236,9 +252,9 @@ class PriceImportService:
                     'unit': unit,
                     'eff_dt': eff_dt,
                     'market_day': eff_dt.astimezone(ist_tz).date(),
-                    'source': source_name,
-                    'source_reference': clean_cell(raw_row.get('source_reference')),
-                    'notes': clean_cell(raw_row.get('notes')),
+                    'source': _neutralize_csv_text(source_name),
+                    'source_reference': _neutralize_csv_text(raw_row.get('source_reference')),
+                    'notes': _neutralize_csv_text(raw_row.get('notes')),
                     'raw_row': raw_row,
                 })
 
@@ -269,7 +285,11 @@ class PriceImportService:
             ser = cand['series']
             dup_key = (inst.id, ser.id, cand['market_day'], cand['price_type'], cand['source'])
             if dup_key in published_keys:
-                sanitized_raw = {k: clean_cell(v) if isinstance(v, str) else v for k, v in cand['raw_row'].items()}
+                sanitized_raw = {
+                    str(k): (_neutralize_csv_text(v)[:200] if not isinstance(v, list) else [_neutralize_csv_text(x)[:200] for x in v])
+                    for k, v in cand['raw_row'].items()
+                    if k is not None
+                }
                 errors.append({
                     'row_number': cand['row_number'],
                     'field': 'effective_at',

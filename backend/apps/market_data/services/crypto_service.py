@@ -221,6 +221,7 @@ class CryptoMarketDataService:
         published_count = 0
         errors = []
         pub = publisher or SystemPublisher()
+        mcap_entries: List[Dict[str, Any]] = []
 
         for raw_item in markets:
             try:
@@ -231,6 +232,12 @@ class CryptoMarketDataService:
                     continue
 
                 instrument_id = mapping.instrument_id
+                if item.get('market_cap') is not None and item['market_cap'] > 0:
+                    mcap_entries.append({
+                        'instrument_id': instrument_id,
+                        'asset_class': AssetClass.CRYPTO,
+                        'market_cap': item['market_cap'],
+                    })
                 series = MarketDataSeries.objects.using('market_data').filter(
                     instrument_id=instrument_id,
                     source='COINGECKO',
@@ -328,10 +335,62 @@ class CryptoMarketDataService:
                 logger.error("Failed to sync price for crypto item %s: %s", raw_item.get('id'), str(e))
                 errors.append(f"{raw_item.get('id')}: {e!s}")
 
+        if mcap_entries:
+            from apps.market_data.services.fundamentals import bulk_upsert_instrument_reference_data
+            bulk_upsert_instrument_reference_data(mcap_entries)
+
         return {
             'synced': published_count,
             'errors': errors,
         }
+
+    @classmethod
+    def sync_market_caps_from_observations(cls) -> Dict[str, int]:
+        """Backfill numeric market_cap and tier on InstrumentReferenceData from latest CoinGecko notes."""
+        from apps.market_data.services.fundamentals import bulk_upsert_instrument_reference_data
+
+        cryptos = list(
+            Instrument.objects.using('default')
+            .filter(asset_class=AssetClass.CRYPTO, is_active=True)
+            .only('id')
+        )
+        if not cryptos:
+            return {'created': 0, 'updated': 0}
+
+        ids = [c.id for c in cryptos]
+        latest_mcap: Dict[Any, Decimal] = {}
+        rows = (
+            PriceObservation.objects.using('market_data')
+            .filter(
+                instrument_id__in=ids,
+                status=ObservationStatus.PUBLISHED,
+                notes__icontains='market_cap',
+            )
+            .order_by('instrument_id', '-effective_at', '-published_at')
+            .values_list('instrument_id', 'notes')
+        )
+        for iid, notes_str in rows:
+            if iid in latest_mcap or not notes_str:
+                continue
+            try:
+                parsed = json.loads(notes_str)
+                raw_mcap = parsed.get('market_cap') if isinstance(parsed, dict) else None
+                if raw_mcap is not None:
+                    dec_mcap = Decimal(str(raw_mcap))
+                    if dec_mcap > 0:
+                        latest_mcap[iid] = dec_mcap
+            except Exception:
+                continue
+
+        entries = [
+            {
+                'instrument_id': iid,
+                'asset_class': AssetClass.CRYPTO,
+                'market_cap': val,
+            }
+            for iid, val in latest_mcap.items()
+        ]
+        return bulk_upsert_instrument_reference_data(entries)
 
     @classmethod
     def backfill_history(

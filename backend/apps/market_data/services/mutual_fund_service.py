@@ -1,10 +1,14 @@
 """Indian mutual fund market data synchronization and ingestion service."""
 import json
 import logging
+import re
+import urllib.parse
+import urllib.request
 from decimal import Decimal
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from django.conf import settings
+from django.db.models import Q
 
 from apps.market_data.models.coverage import (
     CollectionCadence,
@@ -466,3 +470,393 @@ class MutualFundMarketDataService:
             created_count += 1
 
         return created_count
+
+    _PLAN_NOISE_RE = re.compile(
+        r'\b(direct|regular|growth|idcw|dividend|reinvestment|payout|bonus|option|plan|fund\s*-\s*)\b',
+        re.IGNORECASE,
+    )
+    _NON_ALNUM_RE = re.compile(r'[^a-z0-9]+')
+    _SEBI_RENAMES: Tuple[Tuple[str, str], ...] = (
+        ('hdfc top 100', 'hdfc large cap'),
+        ('axis bluechip', 'axis large cap'),
+        ('sbi bluechip', 'sbi large cap'),
+        ('mirae asset bluechip', 'mirae asset large & midcap'),
+    )
+
+    @classmethod
+    def _normalize_fund_family_name(cls, scheme_name: str) -> str:
+        text = str(scheme_name or '').strip()
+        text = re.sub(r'\(.*?\)', ' ', text)
+        text = cls._PLAN_NOISE_RE.sub(' ', text)
+        text = text.replace('-', ' ')
+        text = re.sub(r'\s+', ' ', text).strip()
+        return text
+
+    @classmethod
+    def _build_groww_queries(cls, scheme_name: str) -> List[str]:
+        base = cls._normalize_fund_family_name(scheme_name)
+        queries: List[str] = []
+        if base:
+            lowered = base.lower()
+            for old_name, new_name in cls._SEBI_RENAMES:
+                if old_name in lowered:
+                    queries.append(re.sub(old_name, new_name, lowered, flags=re.IGNORECASE).title())
+            queries.append(base)
+        raw_clean = re.sub(r'\s+', ' ', str(scheme_name or '').strip())
+        if raw_clean and raw_clean not in queries:
+            queries.append(raw_clean)
+        # Deduplicate while preserving order
+        seen = set()
+        return [q for q in queries if not (q.lower() in seen or seen.add(q.lower()))]
+
+    @classmethod
+    def _normalize_asset_bucket(cls, nature_name: Any, inst_name: Any, company_name: Any) -> Tuple[str, str]:
+        nature = str(nature_name or '').strip().upper()
+        inst = str(inst_name or '').strip().upper()
+        comp = str(company_name or '').strip().upper()
+        cash_markers = ('TREPS', 'TREP', 'CBLO', 'REVERSE REPO', 'NET RECEIVABLE', 'CURRENT ASSET', 'CASH', 'MARGIN')
+        if any(m in inst or m in comp for m in cash_markers) or 'CASH' in nature:
+            return 'CASH', 'Cash & Equivalents'
+        if 'DEBT' in nature or any(m in inst for m in ('BOND', 'DEBENTURE', 'G-SEC', 'TBILL', 'TREASURY', 'CP', 'CD', 'NCD', 'GOI', 'SDL')):
+            return 'DEBT', 'Debt'
+        if 'EQUITY' in nature or 'EQUITY' in inst or 'SHARES' in inst or 'ADR' in inst or 'FOREIGN' in inst:
+            return 'EQUITY', 'Equity'
+        return 'OTHER', 'Other'
+
+    @classmethod
+    def _normalize_groww_composition(cls, detail: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        raw_holdings = detail.get('holdings') or []
+        if not raw_holdings:
+            return None
+
+        holdings: List[Dict[str, Any]] = []
+        asset_totals: Dict[str, float] = {}
+        sector_totals: Dict[str, float] = {}
+        as_of_date: Optional[str] = None
+
+        for item in raw_holdings:
+            if not isinstance(item, dict):
+                continue
+            name = str(item.get('company_name') or item.get('instrument_name') or '').strip()
+            if not name:
+                continue
+            raw_pct = item.get('corpus_per')
+            try:
+                pct = float(raw_pct) if raw_pct is not None else 0.0
+            except (TypeError, ValueError):
+                pct = 0.0
+            if pct <= 0:
+                continue
+
+            if not as_of_date and item.get('portfolio_date'):
+                as_of_date = str(item['portfolio_date'])[:10]
+
+            asset_code, asset_label = cls._normalize_asset_bucket(
+                item.get('nature_name'),
+                item.get('instrument_name'),
+                name,
+            )
+            sector = str(item.get('sector_name') or '').strip()
+            instrument_type = str(item.get('instrument_name') or asset_label).strip()
+            rating = str(item.get('rating') or '').strip() or None
+
+            mv = item.get('market_value')
+            try:
+                mv_val = round(float(mv), 2) if mv is not None else None
+            except (TypeError, ValueError):
+                mv_val = None
+
+            holdings.append({
+                'name': name,
+                'asset_type': asset_code,
+                'instrument_type': instrument_type,
+                'sector': sector or None,
+                'rating': rating,
+                'percentage': round(pct, 2),
+                'market_value_cr': mv_val,
+            })
+
+            asset_totals[asset_label] = asset_totals.get(asset_label, 0.0) + pct
+            if sector and asset_code == 'EQUITY':
+                sector_totals[sector] = sector_totals.get(sector, 0.0) + pct
+
+        if not holdings:
+            return None
+
+        holdings.sort(key=lambda h: h['percentage'], reverse=True)
+        asset_allocation = [
+            {'name': label, 'percentage': round(val, 2)}
+            for label, val in sorted(asset_totals.items(), key=lambda kv: kv[1], reverse=True)
+            if val > 0
+        ]
+        sorted_sectors = sorted(sector_totals.items(), key=lambda kv: kv[1], reverse=True)
+        sector_allocation = [
+            {'name': sec, 'percentage': round(val, 2)}
+            for sec, val in sorted_sectors[:15]
+            if val > 0
+        ]
+        other_sector_sum = sum(val for _, val in sorted_sectors[15:] if val > 0)
+        if other_sector_sum >= 0.05:
+            sector_allocation.append({'name': 'Other Sectors', 'percentage': round(other_sector_sum, 2)})
+
+        def _num_or_none(val: Any) -> Optional[float]:
+            try:
+                return round(float(val), 2) if val is not None and val != '' else None
+            except (TypeError, ValueError):
+                return None
+
+        return {
+            'as_of_date': as_of_date,
+            'source': 'GROWW',
+            'fund_house': str(detail.get('fund_house') or detail.get('amc') or '').strip() or None,
+            'category': str(detail.get('category') or '').strip() or None,
+            'sub_category': str(detail.get('sub_category') or '').strip() or None,
+            'benchmark': str(detail.get('benchmark_name') or detail.get('benchmark') or '').strip() or None,
+            'aum_cr': _num_or_none(detail.get('aum')),
+            'expense_ratio_pct': _num_or_none(detail.get('expense_ratio')),
+            'fund_manager': str(detail.get('fund_manager') or '').strip() or None,
+            'risk_level': str(detail.get('crisil_rating') or '').strip() or None,
+            'portfolio_turnover': _num_or_none(detail.get('portfolio_turnover')),
+            'total_holdings': len(holdings),
+            'asset_allocation': asset_allocation,
+            'sector_allocation': sector_allocation,
+            'holdings': holdings,
+        }
+
+    @classmethod
+    def _normalize_yahoo_composition(cls, summary: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        th = summary.get('topHoldings') or {}
+        raw_holdings = th.get('holdings') or []
+        if not raw_holdings:
+            return None
+
+        def _raw_pct(obj: Any) -> float:
+            if isinstance(obj, dict):
+                obj = obj.get('raw')
+            try:
+                return round(float(obj) * 100.0, 2) if obj is not None else 0.0
+            except (TypeError, ValueError):
+                return 0.0
+
+        holdings: List[Dict[str, Any]] = []
+        for item in raw_holdings:
+            name = str(item.get('holdingName') or item.get('symbol') or '').strip()
+            pct = _raw_pct(item.get('holdingPercent'))
+            if name and pct > 0:
+                holdings.append({
+                    'name': name,
+                    'asset_type': 'EQUITY',
+                    'instrument_type': 'Equity',
+                    'sector': None,
+                    'rating': None,
+                    'percentage': pct,
+                    'market_value_cr': None,
+                })
+        if not holdings:
+            return None
+
+        asset_allocation = []
+        for key, label in (
+            ('stockPosition', 'Equity'),
+            ('bondPosition', 'Debt'),
+            ('cashPosition', 'Cash & Equivalents'),
+            ('preferredPosition', 'Preferred'),
+            ('convertiblePosition', 'Convertible'),
+            ('otherPosition', 'Other'),
+        ):
+            pct = _raw_pct(th.get(key))
+            if pct > 0:
+                asset_allocation.append({'name': label, 'percentage': pct})
+        asset_allocation.sort(key=lambda a: a['percentage'], reverse=True)
+
+        sector_allocation = []
+        for item in th.get('sectorWeightings') or []:
+            if not isinstance(item, dict):
+                continue
+            for sec_key, sec_val in item.items():
+                pct = _raw_pct(sec_val)
+                if pct > 0:
+                    sector_allocation.append({
+                        'name': sec_key.replace('_', ' ').title(),
+                        'percentage': pct,
+                    })
+        sector_allocation.sort(key=lambda s: s['percentage'], reverse=True)
+
+        fp = summary.get('fundProfile') or {}
+        return {
+            'as_of_date': None,
+            'source': 'YAHOO_FINANCE',
+            'fund_house': str(fp.get('family') or '').strip() or None,
+            'category': str(fp.get('categoryName') or '').strip() or None,
+            'sub_category': None,
+            'benchmark': None,
+            'aum_cr': None,
+            'expense_ratio_pct': None,
+            'fund_manager': None,
+            'risk_level': None,
+            'portfolio_turnover': None,
+            'total_holdings': len(holdings),
+            'asset_allocation': asset_allocation,
+            'sector_allocation': sector_allocation,
+            'holdings': holdings,
+        }
+
+    @classmethod
+    def _fetch_groww_json(cls, url: str, ssl_ctx: Any, timeout: int = 12) -> Dict[str, Any]:
+        from apps.market_data.services.http_security import (
+            loads_strict_json,
+            read_bounded_bytes,
+            safe_urlopen,
+        )
+
+        req = urllib.request.Request(
+            url,
+            headers={'User-Agent': 'Mozilla/5.0', 'Accept': 'application/json'},
+        )
+        with safe_urlopen(req, allowed_hosts=('groww.in', 'www.groww.in'), context=ssl_ctx, timeout=timeout) as resp:
+            raw = read_bounded_bytes(resp, max_bytes=2 * 1024 * 1024).decode('utf-8')
+            return loads_strict_json(raw)
+
+    @classmethod
+    def _fetch_composition_from_groww(
+        cls,
+        instrument: Instrument,
+        ssl_ctx: Any,
+        detail_cache: Dict[str, Optional[Dict[str, Any]]],
+    ) -> Optional[Dict[str, Any]]:
+        queries = cls._build_groww_queries(instrument.name)
+        target_tokens = set(cls._NON_ALNUM_RE.sub(' ', cls._normalize_fund_family_name(instrument.name).lower()).split())
+        for old_name, new_name in cls._SEBI_RENAMES:
+            if old_name in instrument.name.lower():
+                target_tokens = set(cls._NON_ALNUM_RE.sub(' ', new_name).split())
+
+        candidate_ids: List[str] = []
+        seen_ids = set()
+        for q in queries:
+            search_url = (
+                'https://groww.in/v1/api/search/v3/query/global/st_p_query'
+                f'?page=0&size=8&query={urllib.parse.quote(q, safe="")}'
+            )
+            try:
+                res = cls._fetch_groww_json(search_url, ssl_ctx)
+            except Exception:
+                continue
+            hits = [
+                h for h in (res.get('data', {}).get('content') or [])
+                if h.get('entity_type') == 'Scheme' and h.get('search_id')
+            ]
+            # Rank hits avoiding unrelated "Ex Top 100" / "SIF" / "Long Short" products
+            def _hit_score(h: Dict[str, Any]) -> Tuple[int, int]:
+                title_lower = str(h.get('title') or '').lower()
+                penalty = 0
+                if 'sif' in title_lower or 'ex top' in title_lower or 'long short' in title_lower:
+                    penalty -= 10
+                if 'etf' in title_lower and 'etf' not in instrument.name.lower():
+                    penalty -= 10
+                hit_tokens = set(cls._NON_ALNUM_RE.sub(' ', title_lower).split())
+                overlap = len(target_tokens & hit_tokens)
+                direct_bonus = 1 if 'direct' in title_lower else 0
+                return (penalty * 100 + overlap * 10 + direct_bonus, -len(title_lower))
+
+            hits.sort(key=_hit_score, reverse=True)
+            for h in hits[:3]:
+                sid = str(h['search_id'])
+                if sid not in seen_ids:
+                    seen_ids.add(sid)
+                    candidate_ids.append(sid)
+
+        for sid in candidate_ids:
+            if sid in detail_cache:
+                comp = detail_cache[sid]
+            else:
+                comp = None
+                try:
+                    raw_detail = cls._fetch_groww_json(
+                        f'https://groww.in/v1/api/data/mf/web/v4/scheme/search/{urllib.parse.quote(sid, safe="")}',
+                        ssl_ctx,
+                    )
+                    comp = cls._normalize_groww_composition(raw_detail)
+                except Exception:
+                    comp = None
+                detail_cache[sid] = comp
+            if comp and comp.get('holdings'):
+                return comp
+        return None
+
+    @classmethod
+    def sync_composition(
+        cls,
+        scheme_codes: Optional[List[str]] = None,
+        limit: Optional[int] = None,
+        yahoo_session=None,
+    ) -> Dict[str, Any]:
+        """
+        Sync underlying portfolio components and composition (holdings, asset mix,
+        sector allocation) for active MUTUAL_FUND instruments into InstrumentReferenceData.
+        """
+        from apps.market_data.services.fundamentals import (
+            YahooFinanceSession,
+            bulk_upsert_instrument_reference_data,
+            get_ssl_context,
+        )
+
+        qs = Instrument.objects.using('default').filter(
+            asset_class=AssetClass.MUTUAL_FUND,
+            is_active=True,
+        ).order_by('symbol')
+        if scheme_codes:
+            cleaned = [str(c).strip() for c in scheme_codes if str(c).strip()]
+            qs = qs.filter(Q(scheme_code__in=cleaned) | Q(symbol__in=cleaned))
+        if limit and limit > 0:
+            qs = qs[:limit]
+
+        instruments = list(qs)
+        if not instruments:
+            return {'total': 0, 'synced': 0, 'created': 0, 'updated': 0, 'errors': []}
+
+        ssl_ctx = get_ssl_context()
+        detail_cache: Dict[str, Optional[Dict[str, Any]]] = {}
+        family_cache: Dict[str, Optional[Dict[str, Any]]] = {}
+        entries: List[Dict[str, Any]] = []
+        errors: List[str] = []
+        yahoo = yahoo_session
+
+        for inst in instruments:
+            family_key = '|'.join(cls._build_groww_queries(inst.name)[:1]).lower() or inst.symbol
+            comp = family_cache.get(family_key)
+            if family_key not in family_cache:
+                comp = cls._fetch_composition_from_groww(inst, ssl_ctx, detail_cache)
+                if comp is None and inst.isin:
+                    try:
+                        if yahoo is None:
+                            yahoo = YahooFinanceSession()
+                        y_hits = yahoo.search(inst.isin)
+                        mf_sym = next(
+                            (q.get('symbol') for q in y_hits if q.get('quoteType') == 'MUTUALFUND' and q.get('symbol')),
+                            None,
+                        )
+                        if mf_sym:
+                            summary = yahoo.fetch_quote_summary(mf_sym, ('topHoldings', 'fundProfile'))
+                            comp = cls._normalize_yahoo_composition(summary)
+                    except Exception as exc:
+                        logger.warning('Yahoo MF fallback failed for %s: %s', inst.symbol, exc)
+                family_cache[family_key] = comp
+
+            if comp:
+                entries.append({
+                    'instrument_id': inst.id,
+                    'asset_class': AssetClass.MUTUAL_FUND,
+                    'sector': comp.get('category') or 'Mutual Fund',
+                    'industry': comp.get('sub_category') or '',
+                    'details_patch': {'composition': comp},
+                })
+            else:
+                errors.append(f"{inst.symbol}: No composition data found")
+
+        stats = bulk_upsert_instrument_reference_data(entries)
+        return {
+            'total': len(instruments),
+            'synced': len(entries),
+            'errors': errors,
+            **stats,
+        }

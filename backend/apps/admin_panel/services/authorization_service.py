@@ -119,6 +119,12 @@ class AdminAuthorizationService:
         if not getattr(user, 'is_active', False):
             return False, 'INACTIVE_ACCOUNT'
 
+        if getattr(user, 'deletion_scheduled_for', None):
+            from apps.users.services.user_service import UserService
+
+            if UserService.finalize_scheduled_deletion_if_due(user):
+                return False, 'INACTIVE_ACCOUNT'
+
         if getattr(user, 'is_demo', False):
             return False, 'DEMO_ACCOUNT_FORBIDDEN'
 

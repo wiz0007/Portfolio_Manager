@@ -1,4 +1,4 @@
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import Any, Dict
 
 from django.utils import timezone
@@ -79,6 +79,15 @@ class CashAccountDetailCreateValidator(serializers.ModelSerializer):
         max_digits=6, decimal_places=2, min_value=Decimal('0.00'), required=False, default=Decimal('0.00')
     )
     auto_sweep_enabled = StrictBooleanValueField(required=False, default=False)
+    sweep_out_threshold = serializers.DecimalField(
+        max_digits=18, decimal_places=4, min_value=Decimal('0.00'), required=False, allow_null=True
+    )
+    sweep_retained_balance = serializers.DecimalField(
+        max_digits=18, decimal_places=4, min_value=Decimal('0.00'), required=False, allow_null=True
+    )
+    sweep_increment = serializers.DecimalField(
+        max_digits=18, decimal_places=4, min_value=Decimal('0.00'), required=False, allow_null=True
+    )
     overdraft_limit = serializers.DecimalField(
         max_digits=18, decimal_places=4, min_value=Decimal('0.00'), required=False, default=Decimal('0.00')
     )
@@ -172,6 +181,10 @@ class DepositDetailCreateValidator(serializers.ModelSerializer):
         max_digits=8, decimal_places=2, min_value=Decimal('0.01'), required=False, allow_null=True
     )
     auto_renewal = StrictBooleanValueField(required=False, default=False)
+    auto_renew = StrictBooleanValueField(required=False)
+    maturity_amount = serializers.DecimalField(
+        max_digits=18, decimal_places=4, min_value=Decimal('0.0001'), required=False, allow_null=True
+    )
     is_senior_citizen = StrictBooleanValueField(required=False, default=False)
     is_tax_saver = StrictBooleanValueField(required=False, default=False)
 
@@ -216,6 +229,8 @@ class DepositDetailCreateValidator(serializers.ModelSerializer):
             attrs['interest_rate_pct'] = attrs['annual_rate_pct']
         if 'bank_name' in attrs and 'institution_name' not in attrs:
             attrs['institution_name'] = attrs['bank_name']
+        if 'auto_renew' in attrs and 'auto_renewal' not in attrs:
+            attrs['auto_renewal'] = attrs['auto_renew']
         if 'tenure_months' in attrs and 'tenure_value' not in attrs:
             attrs['tenure_value'] = attrs['tenure_months']
 
@@ -287,6 +302,8 @@ class DepositDetailUpdateValidator(serializers.ModelSerializer):
             attrs['interest_rate_pct'] = attrs['annual_rate_pct']
         if 'bank_name' in attrs and 'institution_name' not in attrs:
             attrs['institution_name'] = attrs['bank_name']
+        if 'auto_renew' in attrs and 'auto_renewal' not in attrs:
+            attrs['auto_renewal'] = attrs['auto_renew']
         if 'tenure_months' in attrs and 'tenure_value' not in attrs:
             attrs['tenure_value'] = attrs['tenure_months']
 
@@ -397,6 +414,8 @@ class EquityDetailCreateValidator(serializers.ModelSerializer):
     )
 
     # Aliases
+    stock_name = serializers.CharField(max_length=200, required=False, allow_blank=True)
+    ticker_symbol = serializers.CharField(max_length=50, required=False, allow_blank=True)
     shares = serializers.DecimalField(
         max_digits=18, decimal_places=4, min_value=Decimal('0.0001'), required=False
     )
@@ -425,6 +444,10 @@ class EquityDetailCreateValidator(serializers.ModelSerializer):
 
     def validate(self, attrs):
         check_no_immutable_fields(self.initial_data, is_creation=True)
+        if 'stock_name' in attrs and 'company_name' not in attrs:
+            attrs['company_name'] = attrs['stock_name']
+        if 'ticker_symbol' in attrs and 'symbol' not in attrs:
+            attrs['symbol'] = attrs['ticker_symbol']
         if 'shares' in attrs and 'quantity' not in attrs:
             attrs['quantity'] = attrs['shares']
         if 'buy_price' in attrs and 'purchase_price' not in attrs:
@@ -565,8 +588,18 @@ class MutualFundDetailUpdateValidator(serializers.ModelSerializer):
 class GoldDetailCreateValidator(serializers.ModelSerializer):
     item_name = serializers.CharField(max_length=150, required=False, allow_blank=True)
     gold_type = serializers.CharField(max_length=50, required=False, allow_blank=True)
+    form_factor = serializers.CharField(max_length=50, required=False, allow_blank=True)
     fund_name = serializers.CharField(max_length=150, required=False, allow_blank=True)
     gold_form = serializers.CharField(max_length=50, required=False, allow_blank=True)
+    making_charges = serializers.DecimalField(
+        max_digits=14, decimal_places=4, min_value=Decimal('0.00'), required=False
+    )
+    gst_amount = serializers.DecimalField(
+        max_digits=14, decimal_places=4, min_value=Decimal('0.00'), required=False
+    )
+    gst_paid = serializers.DecimalField(
+        max_digits=14, decimal_places=4, min_value=Decimal('0.00'), required=False
+    )
     brokerage_fees = serializers.DecimalField(
         max_digits=14, decimal_places=4, min_value=Decimal('0.00'), required=False
     )
@@ -632,7 +665,7 @@ class GoldDetailCreateValidator(serializers.ModelSerializer):
                     mutable_data['purity_karat'] = dec_val
                 else:
                     raise serializers.ValidationError({'purity_karat': "Purity must be between 1.00 and 24.00 karats."})
-            except (ValueError, TypeError, serializers.ValidationError):
+            except (InvalidOperation, ValueError, TypeError):
                 raise serializers.ValidationError({'purity_karat': f"Invalid gold purity '{mutable_data['purity']}'. Expected numeric karats (e.g. 24, 22K)."})
         return super().to_internal_value(mutable_data)
 
@@ -758,6 +791,29 @@ class RealEstateDetailCreateValidator(serializers.ModelSerializer):
     )
     khasra_number = serializers.CharField(max_length=100, required=False, allow_blank=True)
     purchase_date = serializers.DateField(required=False)
+    stamp_duty = serializers.DecimalField(
+        max_digits=14, decimal_places=4, min_value=Decimal('0.00'), required=False
+    )
+    registration_charges = serializers.DecimalField(
+        max_digits=14, decimal_places=4, min_value=Decimal('0.00'), required=False
+    )
+    other_acquisition_costs = serializers.DecimalField(
+        max_digits=14, decimal_places=4, min_value=Decimal('0.00'), required=False
+    )
+    renovation_expenses = serializers.DecimalField(
+        max_digits=14, decimal_places=4, min_value=Decimal('0.00'), required=False
+    )
+    monthly_rental_income = serializers.DecimalField(
+        max_digits=14, decimal_places=4, min_value=Decimal('0.00'), required=False
+    )
+    estimated_current_value = serializers.DecimalField(
+        max_digits=18, decimal_places=4, min_value=Decimal('0.0001'), required=False, allow_null=True
+    )
+    expected_annual_appreciation = serializers.DecimalField(
+        max_digits=6, decimal_places=2, min_value=Decimal('-100.00'), max_value=Decimal('500.00'), required=False, allow_null=True
+    )
+    last_appraisal_date = serializers.DateField(required=False, allow_null=True)
+    valuation_method = serializers.CharField(max_length=50, required=False, allow_blank=True)
     stamp_duty_paid = serializers.DecimalField(
         max_digits=14, decimal_places=4, min_value=Decimal('0.00'), required=False
     )
@@ -837,6 +893,9 @@ class CryptoDetailCreateValidator(serializers.ModelSerializer):
         max_digits=18, decimal_places=4, min_value=Decimal('0.0001'), required=False
     )
     purchase_date = serializers.DateField(required=False)
+    network_fees = serializers.DecimalField(
+        max_digits=18, decimal_places=4, min_value=Decimal('0.00'), required=False
+    )
 
     # Aliases
     buy_price = serializers.DecimalField(
