@@ -225,3 +225,77 @@ export interface AdminMutationResponse {
   closed_date?: string | null;
   closure_reason?: string | null;
 }
+
+export interface AdminAssetHolderItem {
+  investment_id: string;
+  display_name: string;
+  user: {
+    id: string;
+    full_name: string;
+    email: string;
+    is_active: boolean;
+    is_demo: boolean;
+  };
+  portfolio: {
+    id: string | null;
+    name: string;
+    is_archived: boolean;
+  };
+  quantity: string | null;
+  unit_label: string;
+  currency: string;
+  initial_value: string | null;
+  current_value: string | null;
+  reporting_current_value: string | null;
+  share_percentage: string;
+  is_active: boolean;
+  is_visible: boolean;
+  acquisition_date: string | null;
+}
+
+export interface AdminAssetBreakdownItem {
+  asset_key: string;
+  category: string;
+  category_label: string;
+  asset_label: string;
+  sublabel: string;
+  holder_count: number;
+  holding_count: number;
+  total_quantity: string | null;
+  unit_label: string;
+  reporting_currency: string;
+  total_initial_value: string;
+  total_current_value: string;
+  unconverted_holdings_count: number;
+  holders: AdminAssetHolderItem[];
+}
+
+export interface AdminAssetBreakdownResponse {
+  count: number;
+  page: number;
+  page_size: number;
+  next: number | null;
+  previous: number | null;
+  reporting_currency: string;
+  demo_mode: 'GENUINE_ONLY' | 'DEMO_ONLY' | 'COMBINED';
+  summary: {
+    unique_assets: number;
+    total_holdings: number;
+    distinct_holders: number;
+    total_current_value: string;
+    total_initial_value: string;
+    unconverted_holdings_count: number;
+  };
+  results: AdminAssetBreakdownItem[];
+}
+
+export interface AdminAssetBreakdownQueryParams {
+  page?: number;
+  page_size?: number;
+  search?: string;
+  category?: string;
+  is_active?: '' | 'true' | 'false';
+  demo_mode?: 'COMBINED' | 'GENUINE_ONLY' | 'DEMO_ONLY';
+  reporting_currency?: string;
+  ordering?: string;
+}

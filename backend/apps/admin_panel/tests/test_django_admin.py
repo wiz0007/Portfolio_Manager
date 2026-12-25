@@ -365,3 +365,54 @@ class DjangoAdminConfigurationTests(TestCase):
         audit_resp = self.client.get('/admin/admin_panel/adminauditlog/')
         self.assertEqual(audit_resp.status_code, 200)
         self.assertEqual(AdminAuditLog.objects.count(), after_user_view)
+
+    def test_bidirectional_user_asset_views_and_custom_dashboard_layout(self):
+        CryptoDetail.objects.create(
+            investment=self.investment,
+            token_name='Bitcoin',
+            symbol='BTC',
+            network='Bitcoin',
+            quantity=Decimal('0.25000000'),
+            purchase_price_per_token=Decimal('40000.0000'),
+            purchase_date=date(2025, 6, 1),
+        )
+        self.client.force_login(self.superuser)
+
+        # Custom Django Admin home dashboard includes operational overview & quick explorer links
+        idx_resp = self.client.get('/admin/')
+        self.assertEqual(idx_resp.status_code, 200)
+        idx_html = idx_resp.content.decode('utf-8')
+        self.assertIn('Operational Overview', idx_html)
+        self.assertIn('User &amp; Asset Explorer', idx_html)
+
+        # User list & User detail show holdings values and linked portfolio/holding inlines
+        user_list_resp = self.client.get('/admin/users/user/')
+        self.assertEqual(user_list_resp.status_code, 200)
+        user_list_html = user_list_resp.content.decode('utf-8')
+        self.assertIn('INR 10,000.00', user_list_html)
+
+        user_detail_resp = self.client.get(f'/admin/users/user/{self.customer.id}/change/')
+        self.assertEqual(user_detail_resp.status_code, 200)
+        user_detail_html = user_detail_resp.content.decode('utf-8')
+        self.assertIn('Admin Inspected Portfolio', user_detail_html)
+        self.assertIn('Admin Inspected Cash', user_detail_html)
+        self.assertIn('/admin/assets/cryptodetail/', user_detail_html)
+
+        # Asset detail view (Crypto details) shows owner email/link, portfolio link, and holding value
+        crypto_list_resp = self.client.get(f'/admin/assets/cryptodetail/?q={self.customer.email}')
+        self.assertEqual(crypto_list_resp.status_code, 200)
+        crypto_html = crypto_list_resp.content.decode('utf-8')
+        self.assertIn(self.customer.email, crypto_html)
+        self.assertIn('Admin Inspected Portfolio', crypto_html)
+        self.assertIn('INR 10,000.00', crypto_html)
+
+        # All inlines on User, Portfolio, and Investment remain strictly read-only
+        req = self.factory.get('/admin/')
+        req.user = self.superuser
+        for parent_model in (User, Portfolio, Investment):
+            parent_admin = admin.site._registry[parent_model]
+            for inline_cls in getattr(parent_admin, 'inlines', ()):
+                inline = inline_cls(parent_model, admin.site)
+                self.assertFalse(inline.has_add_permission(req, None))
+                self.assertFalse(inline.has_change_permission(req, None))
+                self.assertFalse(inline.has_delete_permission(req, None))

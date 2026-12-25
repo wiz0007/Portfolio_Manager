@@ -213,3 +213,22 @@ def test_production_settings_rejects_placeholder_or_schemeless_db_url_clearly(pl
         with pytest.raises(ImproperlyConfigured) as exc_info:
             importlib.import_module("config.settings.production")
         assert "Invalid database URL configuration" in str(exc_info.value)
+
+
+def test_pg8000_fallback_enables_json_field_support():
+    """Verify django_pg8000 fallback sets supports_json_field=True so fields.E180 checks pass."""
+    orig_import = __import__
+
+    def fake_import(name, globals=None, locals=None, fromlist=(), level=0):
+        if name in ("psycopg", "psycopg2"):
+            raise ImportError(f"Simulated Smart App Control block for {name}")
+        return orig_import(name, globals, locals, fromlist, level)
+
+    with mock.patch("builtins.__import__", side_effect=fake_import):
+        reload_settings_modules()
+        mod = importlib.import_module("config.settings.base")
+        from django_pg8000.features import DatabaseFeatures as Pg8000Features
+
+        assert mod.DATABASE_ENGINE == "django_pg8000"
+        assert Pg8000Features.supports_json_field is True
+    reload_settings_modules()

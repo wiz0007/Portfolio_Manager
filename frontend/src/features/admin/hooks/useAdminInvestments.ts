@@ -11,6 +11,8 @@ import {
 import { ADMIN_PORTFOLIOS_QUERY_KEY } from './useAdminPortfolios';
 import { ADMIN_USERS_QUERY_KEY } from './useAdminUsers';
 import {
+  AdminAssetBreakdownQueryParams,
+  AdminAssetBreakdownResponse,
   AdminInvestmentDetail,
   AdminInvestmentListItem,
   AdminInvestmentsQueryParams,
@@ -21,6 +23,21 @@ import {
 import { PaginatedResponse } from '../types/adminUser';
 
 export const ADMIN_INVESTMENTS_QUERY_KEY = 'adminInvestments' as const;
+export const ADMIN_ASSET_BREAKDOWN_QUERY_KEY = 'adminAssetBreakdown' as const;
+
+export function useAdminAssetBreakdown(params: AdminAssetBreakdownQueryParams) {
+  const queryClient = useQueryClient();
+
+  return useQuery<AdminAssetBreakdownResponse, ApiClientError | Error>({
+    queryKey: [ADMIN_ASSET_BREAKDOWN_QUERY_KEY, params],
+    queryFn: () => executeAdminQuery(queryClient, () => portfoliosAssetsApi.getAssetBreakdown(params)),
+    placeholderData: (previousData, previousQuery) =>
+      previousQuery?.state.status === 'error' ? undefined : previousData,
+    staleTime: 15 * 1000,
+    gcTime: 60 * 1000,
+    retry: false,
+  });
+}
 
 export function useAdminInvestments(params: AdminInvestmentsQueryParams) {
   const queryClient = useQueryClient();

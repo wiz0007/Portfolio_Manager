@@ -93,6 +93,9 @@ const AdminInvestmentsPage = lazy(() =>
 const AdminInvestmentDetailPage = lazy(() =>
   import('@/features/admin/pages/AdminInvestmentDetailPage').then((m) => ({ default: m.AdminInvestmentDetailPage }))
 );
+const AdminAssetsBreakdownPage = lazy(() =>
+  import('@/features/admin/pages/AdminAssetsBreakdownPage').then((m) => ({ default: m.AdminAssetsBreakdownPage }))
+);
 
 const AdminSuspense: React.FC<{ children: React.ReactNode }> = ({ children }) => (
   <Suspense fallback={<LoadingState message="Loading admin portal..." size="lg" />}>{children}</Suspense>
@@ -156,6 +159,7 @@ export const AppRouter: React.FC = () => {
           <Route path="portfolios/:portfolioId" element={<AdminSuspense><AdminPortfolioDetailPage /></AdminSuspense>} />
           <Route path="investments" element={<AdminSuspense><AdminInvestmentsPage /></AdminSuspense>} />
           <Route path="investments/:investmentId" element={<AdminSuspense><AdminInvestmentDetailPage /></AdminSuspense>} />
+          <Route path="assets" element={<AdminSuspense><AdminAssetsBreakdownPage /></AdminSuspense>} />
         </Route>
       </Route>
 

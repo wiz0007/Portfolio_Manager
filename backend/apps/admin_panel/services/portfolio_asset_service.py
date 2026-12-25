@@ -48,6 +48,7 @@ from apps.analytics.services.financial_completeness import (
     FinancialCompletenessService,
 )
 from apps.analytics.services.financial_math import quantize_currency, to_decimal
+from apps.analytics.services.fx_service import FXConversionService
 from apps.assets.models.investment import AssetCategory, Investment, ValuationMethod
 from apps.assets.models.transactions import InvestmentTransaction
 from apps.assets.models.valuations import InvestmentValuation
@@ -997,3 +998,376 @@ class AdminPortfolioAssetService:
     @classmethod
     def restore_investment_visibility(cls, *, actor: User, investment_id: uuid.UUID, reason: str) -> Dict[str, Any]:
         return cls._set_investment_visibility(actor=actor, investment_id=investment_id, visible=True, reason=reason)
+
+    @staticmethod
+    def _classify_asset_identity(inv: Investment) -> Tuple[str, str, str, Optional[Decimal], str]:
+        """Return `(group_key, asset_label, sublabel, quantity, unit_label)` for an Investment."""
+        from apps.admin_panel.admin_helpers import _safe_rel
+
+        cat = inv.category
+        if cat == AssetCategory.CRYPTO:
+            d = _safe_rel(inv, 'crypto_detail')
+            if d is not None:
+                sym = (d.symbol or 'CRYPTO').strip().upper()
+                return (
+                    f"crypto:{sym}",
+                    f"{sym} — {d.token_name}" if d.token_name else sym,
+                    d.network or 'Crypto',
+                    d.quantity,
+                    sym,
+                )
+        elif cat == AssetCategory.EQUITY:
+            d = _safe_rel(inv, 'equity_detail')
+            if d is not None:
+                sym = (d.symbol or 'EQUITY').strip().upper()
+                exch = (d.exchange or '').strip().upper()
+                return (
+                    f"equity:{sym}:{exch}",
+                    f"{sym} — {d.company_name}" if d.company_name else sym,
+                    exch or 'Equity',
+                    d.quantity,
+                    'shares',
+                )
+        elif cat == AssetCategory.MUTUAL_FUNDS:
+            d = _safe_rel(inv, 'mutual_fund_detail')
+            if d is not None:
+                scheme = (d.scheme_name or inv.display_name).strip()
+                return (
+                    f"mf:{scheme.lower()}",
+                    scheme,
+                    d.amc_name or 'Mutual Fund',
+                    d.units,
+                    'units',
+                )
+        elif cat == AssetCategory.FIXED_INCOME:
+            bond = _safe_rel(inv, 'bond_detail')
+            if bond is not None:
+                name = (bond.bond_name or inv.display_name).strip()
+                return (
+                    f"bond:{name.lower()}",
+                    name,
+                    bond.issuer_name or bond.bond_type or 'Bond',
+                    bond.quantity,
+                    'bonds',
+                )
+            dep = _safe_rel(inv, 'deposit_detail')
+            if dep is not None:
+                inst = (dep.institution_name or inv.display_name).strip()
+                dep_type = (dep.deposit_type or 'DEPOSIT').strip()
+                return (
+                    f"deposit:{inst.lower()}:{dep_type.lower()}",
+                    inst,
+                    dep_type.replace('_', ' ').title(),
+                    None,
+                    '',
+                )
+        elif cat == AssetCategory.CASH:
+            d = _safe_rel(inv, 'cash_detail')
+            if d is not None:
+                bank = (d.bank_name or inv.display_name).strip()
+                acct_type = (d.account_type or 'CASH').strip()
+                return (
+                    f"cash:{bank.lower()}:{acct_type.lower()}",
+                    bank,
+                    acct_type.replace('_', ' ').title(),
+                    None,
+                    '',
+                )
+        elif cat == AssetCategory.GOLD:
+            d = _safe_rel(inv, 'gold_detail')
+            if d is not None:
+                name = (d.item_name or inv.display_name).strip()
+                gtype = (d.gold_type or 'GOLD').strip()
+                return (
+                    f"gold:{gtype.lower()}:{name.lower()}",
+                    name,
+                    gtype.replace('_', ' ').title(),
+                    d.weight_grams,
+                    'g' if d.weight_grams is not None else '',
+                )
+        elif cat == AssetCategory.REAL_ESTATE:
+            d = _safe_rel(inv, 'real_estate_detail')
+            if d is not None:
+                name = (d.property_name or d.property_type or inv.display_name).strip()
+                loc = ', '.join(part for part in (d.city, d.state) if part) or d.property_type
+                return (
+                    f"re:{(d.property_type or '').lower()}:{loc.lower()}:{name.lower()}",
+                    name,
+                    loc,
+                    d.area,
+                    d.area_unit if d.area is not None else '',
+                )
+
+        fallback_name = (inv.display_name or inv.asset_type or 'Holding').strip()
+        return (
+            f"other:{cat}:{inv.asset_type.lower()}:{fallback_name.lower()}",
+            fallback_name,
+            inv.asset_type,
+            None,
+            '',
+        )
+
+    @classmethod
+    def get_asset_holdings_breakdown(cls, params: Dict[str, Any]) -> Dict[str, Any]:
+        """Group holdings by canonical asset and list each specific user holding & quantity."""
+        from apps.admin_panel.admin_helpers import format_decimal_clean
+        from apps.analytics.services.admin_analytics_service import AdminAnalyticsService
+
+        raw_mode = (params.get('demo_mode') or AdminAnalyticsService.MODE_COMBINED).strip().upper()
+        if raw_mode not in AdminAnalyticsService.VALID_MODES:
+            raise ValidationError({'demo_mode': f"Unsupported demo_mode '{raw_mode}'."})
+
+        dst_curr = (params.get('reporting_currency') or REPORTING_CURRENCY).strip().upper()
+        if dst_curr not in SUPPORTED_CURRENCIES:
+            raise ValidationError({'reporting_currency': f"Unsupported currency '{dst_curr}'."})
+
+        category = (params.get('category') or '').strip()
+        if category and category not in AssetCategory.values:
+            raise ValidationError({'category': f"Unsupported asset category '{category}'."})
+
+        is_active_raw = params.get('is_active')
+        is_active_filter = None
+        if is_active_raw not in (None, ''):
+            is_active_filter = _parse_bool_param(is_active_raw, 'is_active', ('true', '1', 'active'), ('false', '0', 'closed'))
+
+        search = AdminUserManagementService.validate_search_term(params.get('search'))
+        ordering = (params.get('ordering') or '-total_current_value').strip()
+        allowed_orderings = {
+            '-total_current_value',
+            'total_current_value',
+            '-holder_count',
+            'holder_count',
+            'asset_label',
+            '-asset_label',
+        }
+        if ordering not in allowed_orderings:
+            raise ValidationError({'ordering': f"Unsupported ordering '{ordering}'."})
+
+        try:
+            page = int(params.get('page') or 1)
+        except (ValueError, TypeError) as exc:
+            raise ValidationError({'page': 'page must be a positive integer.'}) from exc
+        if page < 1:
+            raise ValidationError({'page': 'page must be >= 1.'})
+
+        try:
+            page_size = int(params.get('page_size') or 20)
+        except (ValueError, TypeError) as exc:
+            raise ValidationError({'page_size': 'page_size must be an integer between 1 and 100.'}) from exc
+        if page_size < 1 or page_size > 100:
+            raise ValidationError({'page_size': 'page_size must be between 1 and 100.'})
+
+        qs = (
+            Investment.objects.using('default')
+            .select_related(
+                'user',
+                'portfolio',
+                'cash_detail',
+                'deposit_detail',
+                'bond_detail',
+                'equity_detail',
+                'mutual_fund_detail',
+                'gold_detail',
+                'real_estate_detail',
+                'crypto_detail',
+            )
+        )
+        if raw_mode == AdminAnalyticsService.MODE_GENUINE_ONLY:
+            qs = qs.filter(user__is_demo=False)
+        elif raw_mode == AdminAnalyticsService.MODE_DEMO_ONLY:
+            qs = qs.filter(user__is_demo=True)
+
+        if category:
+            qs = qs.filter(category=category)
+        if is_active_filter is not None:
+            qs = qs.filter(is_active=is_active_filter)
+
+        eff_date = timezone.now().astimezone(MARKET_TZ).date()
+        rate_cache: Dict[str, Optional[Decimal]] = {}
+        cat_labels = dict(AssetCategory.choices)
+
+        search_lower = search.lower() if search else ''
+        groups: Dict[str, Dict[str, Any]] = {}
+        distinct_holder_ids = set()
+        summary_current = Decimal('0.00')
+        summary_initial = Decimal('0.00')
+        summary_holdings = 0
+        summary_unconverted = 0
+
+        for inv in qs.iterator(chunk_size=500):
+            group_key, asset_label, sublabel, qty_val, unit_label = cls._classify_asset_identity(inv)
+            owner = inv.user
+            pf = inv.portfolio
+
+            if search_lower:
+                haystack = ' '.join([
+                    asset_label,
+                    sublabel,
+                    inv.display_name or '',
+                    inv.asset_type or '',
+                    owner.full_name or '',
+                    owner.email or '',
+                    pf.name if pf else '',
+                ]).lower()
+                if search_lower not in haystack:
+                    continue
+
+            src_curr = (inv.currency or dst_curr).upper()
+            raw_curr = to_decimal(inv.current_value)
+            raw_init = to_decimal(inv.initial_value)
+
+            if src_curr not in rate_cache:
+                fx_rate, _ = FXConversionService.get_rate(src_curr, dst_curr, eff_date)
+                rate_cache[src_curr] = fx_rate
+            fx_rate = rate_cache[src_curr]
+
+            conv_curr = quantize_currency(raw_curr * fx_rate) if (raw_curr is not None and fx_rate is not None) else None
+            conv_init = quantize_currency(raw_init * fx_rate) if (raw_init is not None and fx_rate is not None) else None
+
+            grp = groups.setdefault(
+                group_key,
+                {
+                    'asset_key': group_key,
+                    'category': inv.category,
+                    'category_label': cat_labels.get(inv.category, inv.category),
+                    'asset_label': asset_label,
+                    'sublabel': sublabel,
+                    'reporting_currency': dst_curr,
+                    'unit_labels': set(),
+                    'total_quantity': Decimal('0'),
+                    'has_quantity': True,
+                    'total_initial_value': Decimal('0.00'),
+                    'total_current_value': Decimal('0.00'),
+                    'unconverted_holdings_count': 0,
+                    'user_ids': set(),
+                    'holders': [],
+                },
+            )
+
+            grp['user_ids'].add(inv.user_id)
+            distinct_holder_ids.add(inv.user_id)
+            summary_holdings += 1
+
+            if qty_val is not None:
+                grp['total_quantity'] += Decimal(qty_val)
+                grp['unit_labels'].add(unit_label)
+            else:
+                grp['has_quantity'] = False
+
+            if conv_curr is not None:
+                grp['total_current_value'] += conv_curr
+                summary_current += conv_curr
+            else:
+                grp['unconverted_holdings_count'] += 1
+                summary_unconverted += 1
+
+            if conv_init is not None:
+                grp['total_initial_value'] += conv_init
+                summary_initial += conv_init
+
+            acq_date = resolve_acquisition_date(inv)
+            grp['holders'].append({
+                'investment_id': str(inv.id),
+                'display_name': inv.display_name,
+                'user': {
+                    'id': str(owner.id),
+                    'full_name': owner.full_name,
+                    'email': owner.email,
+                    'is_active': owner.is_active,
+                    'is_demo': owner.is_demo,
+                },
+                'portfolio': {
+                    'id': str(pf.id) if pf else None,
+                    'name': pf.name if pf else '',
+                    'is_archived': pf.is_archived if pf else False,
+                },
+                'quantity': format_decimal_clean(qty_val, min_decimals=0, max_decimals=8) if qty_val is not None else None,
+                'unit_label': unit_label,
+                'currency': src_curr,
+                'initial_value': str(quantize_currency(raw_init)) if raw_init is not None else None,
+                'current_value': str(quantize_currency(raw_curr)) if raw_curr is not None else None,
+                'reporting_current_value': str(quantize_currency(conv_curr)) if conv_curr is not None else None,
+                '_sort_val': conv_curr if conv_curr is not None else (raw_curr or Decimal('0')),
+                'is_active': inv.is_active,
+                'is_visible': inv.is_visible,
+                'acquisition_date': acq_date.isoformat() if acq_date else None,
+            })
+
+        compiled_groups: List[Dict[str, Any]] = []
+        for grp in groups.values():
+            total_curr = grp['total_current_value']
+            holders = sorted(grp['holders'], key=lambda h: h['_sort_val'], reverse=True)
+            for h in holders:
+                sort_v = h.pop('_sort_val')
+                if total_curr > 0 and h['reporting_current_value'] is not None:
+                    pct = ((sort_v / total_curr) * Decimal('100')).quantize(Decimal('0.01'))
+                    h['share_percentage'] = str(pct)
+                else:
+                    h['share_percentage'] = '0.00'
+
+            single_unit = (
+                next(iter(grp['unit_labels']))
+                if grp['has_quantity'] and len(grp['unit_labels']) == 1
+                else ''
+            )
+            compiled_groups.append({
+                'asset_key': grp['asset_key'],
+                'category': grp['category'],
+                'category_label': grp['category_label'],
+                'asset_label': grp['asset_label'],
+                'sublabel': grp['sublabel'],
+                'holder_count': len(grp['user_ids']),
+                'holding_count': len(holders),
+                'total_quantity': (
+                    format_decimal_clean(grp['total_quantity'], min_decimals=0, max_decimals=8)
+                    if grp['has_quantity'] and len(grp['unit_labels']) == 1
+                    else None
+                ),
+                'unit_label': single_unit,
+                'reporting_currency': dst_curr,
+                'total_initial_value': str(quantize_currency(grp['total_initial_value'])),
+                'total_current_value': str(quantize_currency(total_curr)),
+                '_sort_val': total_curr,
+                'unconverted_holdings_count': grp['unconverted_holdings_count'],
+                'holders': holders,
+            })
+
+        if ordering == '-total_current_value':
+            compiled_groups.sort(key=lambda g: (g['_sort_val'], g['asset_label']), reverse=True)
+        elif ordering == 'total_current_value':
+            compiled_groups.sort(key=lambda g: (g['_sort_val'], g['asset_label']))
+        elif ordering == '-holder_count':
+            compiled_groups.sort(key=lambda g: (g['holder_count'], g['_sort_val']), reverse=True)
+        elif ordering == 'holder_count':
+            compiled_groups.sort(key=lambda g: (g['holder_count'], g['asset_label']))
+        elif ordering == 'asset_label':
+            compiled_groups.sort(key=lambda g: g['asset_label'].lower())
+        else:
+            compiled_groups.sort(key=lambda g: g['asset_label'].lower(), reverse=True)
+
+        for g in compiled_groups:
+            g.pop('_sort_val', None)
+
+        total_count = len(compiled_groups)
+        start = (page - 1) * page_size
+        end = start + page_size
+        sliced = compiled_groups[start:end]
+
+        return {
+            'count': total_count,
+            'page': page,
+            'page_size': page_size,
+            'next': page + 1 if end < total_count else None,
+            'previous': page - 1 if page > 1 else None,
+            'reporting_currency': dst_curr,
+            'demo_mode': raw_mode,
+            'summary': {
+                'unique_assets': total_count,
+                'total_holdings': summary_holdings,
+                'distinct_holders': len(distinct_holder_ids),
+                'total_current_value': str(quantize_currency(summary_current)),
+                'total_initial_value': str(quantize_currency(summary_initial)),
+                'unconverted_holdings_count': summary_unconverted,
+            },
+            'results': sliced,
+        }

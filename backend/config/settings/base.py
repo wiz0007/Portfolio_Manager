@@ -71,7 +71,7 @@ ROOT_URLCONF = 'config.urls'
 TEMPLATES = [
     {
         'BACKEND': 'django.template.backends.django.DjangoTemplates',
-        'DIRS': [],
+        'DIRS': [BASE_DIR / 'templates'],
         'APP_DIRS': True,
         'OPTIONS': {
             'context_processors': [
@@ -99,6 +99,11 @@ except ImportError:
         import psycopg2  # noqa: F401
     except ImportError:
         DATABASE_ENGINE = 'django_pg8000'
+        # django-pg8000 0.0.5 defines has_native_json_field=True and maps JSONField to jsonb,
+        # but leaves supports_json_field=False, which triggers Django 5 fields.E180 checks.
+        from django_pg8000.features import DatabaseFeatures as Pg8000DatabaseFeatures
+
+        Pg8000DatabaseFeatures.supports_json_field = True
 
 def _clean_database_url(url: str | None) -> str:
     if not url:

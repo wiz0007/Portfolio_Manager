@@ -647,3 +647,65 @@ class AdminPortfolioAssetManagementTests(TestCase):
         )
         self.assertEqual(rest_resp.status_code, 200)
         self.assertEqual(alice_client.get(f'/api/v1/investments/{self.inv_eq.id}/').status_code, 200)
+
+    def test_asset_breakdown_groups_assets_and_exposes_user_holders(self):
+        # Give Bob a Bitcoin holding too so BTC aggregates across both Alice and Bob
+        bob_btc = Investment.objects.create(
+            user=self.bob,
+            portfolio=self.p_bob,
+            category=AssetCategory.CRYPTO,
+            asset_type='cryptocurrency',
+            display_name='Bob Bitcoin',
+            currency='USD',
+            valuation_method='MARKET_PRICE',
+            initial_value=Decimal('1500.0000'),
+            current_value=Decimal('2000.0000'),
+            is_active=True,
+            is_visible=True,
+        )
+        CryptoDetail.objects.create(
+            investment=bob_btc,
+            token_name='Bitcoin',
+            symbol='BTC',
+            network='Bitcoin',
+            quantity=Decimal('0.03000000'),
+            purchase_price_per_token=Decimal('50000.0000'),
+            purchase_date=date(2025, 2, 1),
+        )
+
+        # Unauthenticated or customer caller rejected
+        anon_resp = APIClient().get('/api/v1/admin/assets/summary/')
+        self.assertEqual(anon_resp.status_code, status.HTTP_401_UNAUTHORIZED)
+        cust_client = APIClient()
+        cust_client.force_authenticate(user=self.alice)
+        self.assertEqual(cust_client.get('/api/v1/admin/assets/summary/').status_code, status.HTTP_403_FORBIDDEN)
+
+        # Filter to crypto -> single BTC group holding 0.05 BTC across 2 users (Bob 66.67%, Alice 33.33%)
+        resp = self.admin_client.get('/api/v1/admin/assets/summary/?category=crypto&reporting_currency=INR')
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(resp.data['count'], 1)
+        btc = resp.data['results'][0]
+        self.assertEqual(btc['asset_label'], 'BTC — Bitcoin')
+        self.assertEqual(btc['holder_count'], 2)
+        self.assertEqual(btc['holding_count'], 2)
+        self.assertEqual(btc['total_quantity'], '0.05')
+        self.assertEqual(btc['unit_label'], 'BTC')
+        # Bob 2000*84=168000, Alice 1000*84=84000 => 252000 INR total
+        self.assertEqual(Decimal(btc['total_current_value']), Decimal('252000.00'))
+        self.assertEqual(btc['holders'][0]['user']['email'], 'bob@example.com')
+        self.assertEqual(btc['holders'][0]['share_percentage'], '66.67')
+        self.assertEqual(btc['holders'][1]['user']['email'], 'alice@example.com')
+        self.assertEqual(btc['holders'][1]['share_percentage'], '33.33')
+
+        # Searching by user email narrows to that specific user's holdings across assets
+        bob_search = self.admin_client.get('/api/v1/admin/assets/summary/?search=bob@example.com')
+        self.assertEqual(bob_search.status_code, status.HTTP_200_OK)
+        for grp in bob_search.data['results']:
+            self.assertTrue(all(h['user']['email'] == 'bob@example.com' for h in grp['holders']))
+
+        self.assertTrue(
+            AdminAuditLog.objects.filter(
+                actor=self.staff,
+                action='ADMIN_ASSET_BREAKDOWN_VIEWED',
+            ).exists()
+        )

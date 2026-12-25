@@ -82,6 +82,30 @@ class AdminMeView(AdminBaseAPIView):
         return Response(serializer.data, status=status.HTTP_200_OK)
 
 
+class AdminAssetBreakdownView(AdminBaseAPIView):
+    """Asset-first breakdown showing how much each user holds per asset across portfolios."""
+
+    def get(self, request):
+        try:
+            payload = AdminPortfolioAssetService.get_asset_holdings_breakdown(request.query_params)
+        except DjangoValidationError as exc:
+            raise DRFValidationError(exc.message_dict if hasattr(exc, 'message_dict') else exc.messages)
+
+        AdminAuditService.log_read_access(
+            actor=request.user,
+            action='ADMIN_ASSET_BREAKDOWN_VIEWED',
+            target_type='Investment',
+            target_id='ASSET_BREAKDOWN',
+            surface='REACT_API',
+            metadata={
+                'category': (request.query_params.get('category') or '').strip() or 'ALL',
+                'page': payload['page'],
+                'result_count': len(payload['results']),
+            },
+        )
+        return Response(payload, status=status.HTTP_200_OK)
+
+
 class AdminUserListView(AdminBaseAPIView):
     """Server-side paginated, searchable, filterable, and sortable user directory."""
 

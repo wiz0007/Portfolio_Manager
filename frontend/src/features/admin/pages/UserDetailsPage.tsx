@@ -333,9 +333,11 @@ export const UserDetailsPage: React.FC = () => {
                   </thead>
                   <tbody className="divide-y divide-theme-border">
                     {portfoliosData.results.map((p) => (
-                      <tr key={p.id}>
+                      <tr key={p.id} className="hover:bg-theme-surface/40">
                         <td className="px-4 py-3 font-medium text-theme-text">
-                          <div>{p.name}</div>
+                          <Link to={`/admin-panel/portfolios/${p.id}`} className="text-theme-primary hover:underline">
+                            {p.name}
+                          </Link>
                           {p.description && <div className="text-xs text-theme-text-muted">{p.description}</div>}
                         </td>
                         <td className="px-4 py-3 text-theme-text-secondary">{p.base_currency}</td>
@@ -405,16 +407,32 @@ export const UserDetailsPage: React.FC = () => {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-theme-border">
-                    {investmentsData.results.map((inv) => (
-                      <tr key={inv.id}>
+                    {investmentsData.results.map((inv) => {
+                      const det = (inv.asset_details || {}) as Record<string, unknown>;
+                      const qtyDisplay = det.quantity ?? det.units ?? det.weight_grams ?? det.area;
+                      return (
+                      <tr key={inv.id} className="hover:bg-theme-surface/40">
                         <td className="px-4 py-3 font-medium text-theme-text">
-                          <div>{inv.display_name}</div>
-                          <div className="text-xs text-theme-text-muted">{inv.asset_type}</div>
+                          <Link to={`/admin-panel/investments/${inv.id}`} className="text-theme-primary hover:underline">
+                            {inv.display_name}
+                          </Link>
+                          <div className="text-xs text-theme-text-muted">
+                            {inv.asset_type}
+                            {qtyDisplay ? ` · Qty: ${String(qtyDisplay)}` : ''}
+                          </div>
                         </td>
                         <td className="px-4 py-3 text-xs text-theme-text-secondary capitalize">
                           {inv.category.replace('_', ' ')}
                         </td>
-                        <td className="px-4 py-3 text-theme-text-secondary">{inv.portfolio_name || '—'}</td>
+                        <td className="px-4 py-3 text-theme-text-secondary">
+                          {inv.portfolio_id ? (
+                            <Link to={`/admin-panel/portfolios/${inv.portfolio_id}`} className="hover:text-theme-primary hover:underline">
+                              {inv.portfolio_name || '—'}
+                            </Link>
+                          ) : (
+                            inv.portfolio_name || '—'
+                          )}
+                        </td>
                         <td className="px-4 py-3 text-xs text-theme-text-secondary">
                           {inv.acquisition_date || '—'}
                         </td>
@@ -434,7 +452,8 @@ export const UserDetailsPage: React.FC = () => {
                           </span>
                         </td>
                       </tr>
-                    ))}
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
