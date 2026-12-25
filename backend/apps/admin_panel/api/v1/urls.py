@@ -1,6 +1,7 @@
 from django.urls import path
 
 from apps.admin_panel.api.v1.views import (
+    AdminAssetBreakdownView,
     AdminDashboardAllocationView,
     AdminDashboardGrowthView,
     AdminDashboardMarketDataView,
@@ -61,6 +62,7 @@ urlpatterns = [
         name='admin-portfolio-restore',
     ),
     path('investments/', AdminInvestmentListView.as_view(), name='admin-investment-list'),
+    path('assets/summary/', AdminAssetBreakdownView.as_view(), name='admin-asset-breakdown'),
     path('investments/<str:investment_id>/', AdminInvestmentDetailView.as_view(), name='admin-investment-detail'),
     path(
         'investments/<str:investment_id>/transactions/',

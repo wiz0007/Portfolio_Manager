@@ -1,0 +1,150 @@
+{% extends "admin/base_site.html" %}
+{% load i18n static %}
+
+{% block extrastyle %}{{ block.super }}<link rel="stylesheet" href="{% static 'admin/css/dashboard.css' %}">{% endblock %}
+
+{% block coltype %}colM{% endblock %}
+
+{% block bodyclass %}{{ block.super }} dashboard pm-dashboard{% endblock %}
+
+{% block nav-breadcrumbs %}{% endblock %}
+
+{% block nav-sidebar %}{% endblock %}
+
+{% block content %}
+<div id="content-main" class="pm-dashboard-shell">
+  {% if pm_overview and pm_overview.available %}
+  <section class="pm-hero-bar">
+    <div>
+      <h2 class="pm-hero-title">Operational Overview</h2>
+      <p class="pm-hero-subtitle">
+        Cross-linked inspection of users, portfolios, individual holdings, and asset-class details.
+      </p>
+    </div>
+    {% if pm_react_admin_url %}
+    <a href="{{ pm_react_admin_url }}" target="_blank" rel="noopener noreferrer" class="pm-console-btn">
+      Open React Admin Console &rarr;
+    </a>
+    {% endif %}
+  </section>
+
+  <section class="pm-kpi-grid" aria-label="Platform metrics">
+    <a href="{% url 'admin:users_user_changelist' %}" class="pm-kpi-card">
+      <div class="pm-kpi-label">Registered Users</div>
+      <div class="pm-kpi-value">{{ pm_overview.total_users }}</div>
+      <div class="pm-kpi-meta">{{ pm_overview.active_users }} active &middot; {{ pm_overview.demo_users }} demo</div>
+    </a>
+    <a href="{% url 'admin:portfolios_portfolio_changelist' %}" class="pm-kpi-card">
+      <div class="pm-kpi-label">Portfolios</div>
+      <div class="pm-kpi-value">{{ pm_overview.total_portfolios }}</div>
+      <div class="pm-kpi-meta">{{ pm_overview.active_portfolios }} active portfolios</div>
+    </a>
+    <a href="{% url 'admin:assets_investment_changelist' %}" class="pm-kpi-card">
+      <div class="pm-kpi-label">Investments</div>
+      <div class="pm-kpi-value">{{ pm_overview.active_investments }}</div>
+      <div class="pm-kpi-meta">active of {{ pm_overview.total_investments }} total records</div>
+    </a>
+    <div class="pm-kpi-card">
+      <div class="pm-kpi-label">Active Holdings by Currency</div>
+      {% if pm_overview.currency_totals %}
+      <div class="pm-kpi-currency-list">
+        {% for item in pm_overview.currency_totals %}
+        <div class="pm-kpi-currency-row">
+          <span>{{ item.formatted_total }}</span>
+          <span class="pm-kpi-meta">{{ item.count }} holding{{ item.count|pluralize }}</span>
+        </div>
+        {% endfor %}
+      </div>
+      {% else %}
+      <div class="pm-kpi-value">0.00</div>
+      <div class="pm-kpi-meta">No active holdings</div>
+      {% endif %}
+    </div>
+  </section>
+  {% endif %}
+
+  {% if pm_quick_links %}
+  <section class="pm-quick-section" aria-label="Quick explorer views">
+    <h2 class="pm-section-heading">User &amp; Asset Explorer</h2>
+    <div class="pm-quick-grid">
+      {% for item in pm_quick_links %}
+      <a href="{{ item.url }}" class="pm-quick-card">
+        <div class="pm-quick-card__title">{{ item.label }}</div>
+        <div class="pm-quick-card__desc">{{ item.description }}</div>
+      </a>
+      {% endfor %}
+    </div>
+  </section>
+  {% endif %}
+
+  <section class="pm-apps-section" aria-label="Registered models">
+    <h2 class="pm-section-heading">All Administration Modules</h2>
+    <div class="pm-app-grid">
+      {% for app in app_list %}
+      <div class="module pm-app-card">
+        <table>
+          <caption>
+            <a href="{{ app.app_url }}" class="section" title="{% blocktranslate with name=app.name %}Models in the {{ name }} application{% endblocktranslate %}">{{ app.name }}</a>
+          </caption>
+          <tbody>
+          {% for model in app.models %}
+          <tr class="model-{{ model.object_name|lower }}{% if model.admin_url in request.path %} current-model{% endif %}">
+            {% if model.admin_url %}
+              <th scope="row"><a href="{{ model.admin_url }}">{{ model.name }}</a></th>
+            {% else %}
+              <th scope="row">{{ model.name }}</th>
+            {% endif %}
+
+            {% if model.add_url %}
+              <td><a href="{{ model.add_url }}" class="addlink">{% translate 'Add' %}</a></td>
+            {% else %}
+              <td></td>
+            {% endif %}
+
+            {% if model.admin_url %}
+              {% if model.view_only %}
+                <td><a href="{{ model.admin_url }}" class="viewlink">{% translate 'View' %}</a></td>
+              {% else %}
+                <td><a href="{{ model.admin_url }}" class="changelink">{% translate 'Change' %}</a></td>
+              {% endif %}
+            {% else %}
+              <td></td>
+            {% endif %}
+          </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% empty %}
+      <p>{% translate "You don’t have permission to view or edit anything." %}</p>
+      {% endfor %}
+    </div>
+  </section>
+
+  {% load log %}
+  {% get_admin_log 8 as admin_log for_user user %}
+  {% if admin_log %}
+  <section class="pm-recent-section">
+    <div class="module" id="recent-actions-module">
+      <h2>{% translate 'Recent actions' %}</h2>
+      <ul class="actionlist pm-actionlist-horizontal">
+        {% for entry in admin_log %}
+        <li class="{% if entry.is_addition %}addlink{% endif %}{% if entry.is_change %}changelink{% endif %}{% if entry.is_deletion %}deletelink{% endif %}">
+          {% if entry.is_deletion or not entry.get_admin_url %}
+            <span>{{ entry.object_repr }}</span>
+          {% else %}
+            <a href="{{ entry.get_admin_url }}">{{ entry.object_repr }}</a>
+          {% endif %}
+          {% if entry.content_type %}
+            <span class="mini quiet">({{ entry.content_type.name }})</span>
+          {% endif %}
+        </li>
+        {% endfor %}
+      </ul>
+    </div>
+  </section>
+  {% endif %}
+</div>
+{% endblock %}
+
+{% block sidebar %}{% endblock %}

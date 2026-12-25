@@ -2,6 +2,8 @@ import { apiClient } from '@/services/api/client';
 import { PaginatedResponse } from '../types/adminUser';
 import { buildQuery } from './queryUtils';
 import {
+  AdminAssetBreakdownQueryParams,
+  AdminAssetBreakdownResponse,
   AdminInvestmentDetail,
   AdminInvestmentListItem,
   AdminInvestmentsQueryParams,
@@ -44,6 +46,11 @@ export const portfoliosAssetsApi = {
   getInvestments(params: AdminInvestmentsQueryParams = {}): Promise<PaginatedResponse<AdminInvestmentListItem>> {
     const qs = buildQuery({ ...params });
     return apiClient.get<PaginatedResponse<AdminInvestmentListItem>>(`/admin/investments/${qs}`);
+  },
+
+  getAssetBreakdown(params: AdminAssetBreakdownQueryParams = {}): Promise<AdminAssetBreakdownResponse> {
+    const qs = buildQuery({ ...params });
+    return apiClient.get<AdminAssetBreakdownResponse>(`/admin/assets/summary/${qs}`);
   },
 
   getInvestmentDetail(investmentId: string): Promise<AdminInvestmentDetail> {

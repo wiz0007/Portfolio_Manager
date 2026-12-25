@@ -12,6 +12,7 @@ import { AdminPortfoliosPage } from '@/features/admin/pages/AdminPortfoliosPage'
 import { AdminPortfolioDetailPage } from '@/features/admin/pages/AdminPortfolioDetailPage';
 import { AdminInvestmentsPage } from '@/features/admin/pages/AdminInvestmentsPage';
 import { AdminInvestmentDetailPage } from '@/features/admin/pages/AdminInvestmentDetailPage';
+import { AdminAssetsBreakdownPage } from '@/features/admin/pages/AdminAssetsBreakdownPage';
 import * as authHooks from '@/features/authentication/hooks/useAuth';
 
 vi.mock('@/features/admin/api/adminApi', () => ({
@@ -28,6 +29,7 @@ vi.mock('@/features/admin/api/portfoliosAssetsApi', () => ({
     archivePortfolio: vi.fn(),
     restorePortfolio: vi.fn(),
     getInvestments: vi.fn(),
+    getAssetBreakdown: vi.fn(),
     getInvestmentDetail: vi.fn(),
     getInvestmentTransactions: vi.fn(),
     getInvestmentValuations: vi.fn(),
@@ -59,6 +61,7 @@ function renderAdminPortfoliosApp(initialRoute: string) {
                   <Route path="portfolios/:portfolioId" element={<AdminPortfolioDetailPage />} />
                   <Route path="investments" element={<AdminInvestmentsPage />} />
                   <Route path="investments/:investmentId" element={<AdminInvestmentDetailPage />} />
+                  <Route path="assets" element={<AdminAssetsBreakdownPage />} />
                 </Route>
               </Route>
             </Routes>
@@ -810,4 +813,87 @@ describe('Admin Portfolios & Investments Pages (Sprint 3)', () => {
     });
     expect(await screen.findByText('Pf2 Fresh Bond')).toBeInTheDocument();
   }, 15000);
+
+  it('renders Asset Holdings breakdown page and expands individual user holders', async () => {
+    (portfoliosAssetsApi.getAssetBreakdown as any).mockResolvedValue({
+      count: 1,
+      page: 1,
+      page_size: 20,
+      next: null,
+      previous: null,
+      reporting_currency: 'INR',
+      demo_mode: 'COMBINED',
+      summary: {
+        unique_assets: 1,
+        total_holdings: 2,
+        distinct_holders: 2,
+        total_current_value: '250000.00',
+        total_initial_value: '200000.00',
+        unconverted_holdings_count: 0,
+      },
+      results: [
+        {
+          asset_key: 'crypto:BTC',
+          category: 'crypto',
+          category_label: 'Cryptocurrencies',
+          asset_label: 'BTC — Bitcoin',
+          sublabel: 'Bitcoin',
+          holder_count: 2,
+          holding_count: 2,
+          total_quantity: '0.05',
+          unit_label: 'BTC',
+          reporting_currency: 'INR',
+          total_initial_value: '200000.00',
+          total_current_value: '250000.00',
+          unconverted_holdings_count: 0,
+          holders: [
+            {
+              investment_id: 'inv-btc-1',
+              display_name: 'Alice BTC',
+              user: { id: 'u-1', full_name: 'Alice Owner', email: 'alice@example.com', is_active: true, is_demo: false },
+              portfolio: { id: 'pf-1', name: 'Alice Growth', is_archived: false },
+              quantity: '0.03',
+              unit_label: 'BTC',
+              currency: 'INR',
+              initial_value: '120000.00',
+              current_value: '150000.00',
+              reporting_current_value: '150000.00',
+              share_percentage: '60.00',
+              is_active: true,
+              is_visible: true,
+              acquisition_date: '2025-01-10',
+            },
+            {
+              investment_id: 'inv-btc-2',
+              display_name: 'Bob BTC',
+              user: { id: 'u-2', full_name: 'Bob Owner', email: 'bob@example.com', is_active: true, is_demo: true },
+              portfolio: { id: 'pf-2', name: 'Bob Crypto', is_archived: false },
+              quantity: '0.02',
+              unit_label: 'BTC',
+              currency: 'INR',
+              initial_value: '80000.00',
+              current_value: '100000.00',
+              reporting_current_value: '100000.00',
+              share_percentage: '40.00',
+              is_active: true,
+              is_visible: true,
+              acquisition_date: '2025-02-01',
+            },
+          ],
+        },
+      ],
+    });
+
+    renderAdminPortfoliosApp('/admin-panel/assets');
+
+    expect(await screen.findByText('BTC — Bitcoin')).toBeInTheDocument();
+    expect(screen.getByText(/2 users \(2\)/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'View 2 Holders' }));
+
+    expect(await screen.findByRole('link', { name: 'Alice Owner' })).toHaveAttribute('href', '/admin-panel/users/u-1');
+    expect(screen.getByRole('link', { name: 'Bob Owner' })).toHaveAttribute('href', '/admin-panel/users/u-2');
+    expect(screen.getByText('60.00%')).toBeInTheDocument();
+    expect(screen.getByText('40.00%')).toBeInTheDocument();
+  });
 });

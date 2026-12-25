@@ -1,4 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   Activity,
   AlertTriangle,
@@ -415,7 +416,11 @@ export const AdminDashboardPage: React.FC = () => {
           ) : allocationQuery.data && allocationQuery.data.categories.length > 0 ? (
             <div className="space-y-3">
               {allocationQuery.data.categories.map((cat) => (
-                <div key={cat.key} className="space-y-1">
+                <Link
+                  key={cat.key}
+                  to={`/admin-panel/assets?category=${encodeURIComponent(cat.key)}&demo_mode=${demoMode}&reporting_currency=${reportingCurrency}`}
+                  className="block space-y-1 rounded-lg p-1.5 -mx-1.5 hover:bg-theme-surface/60 transition-colors"
+                >
                   <div className="flex items-center justify-between text-xs">
                     <span className="font-medium text-theme-text">{cat.name}</span>
                     <span className="tabular-nums text-theme-text">
@@ -429,11 +434,14 @@ export const AdminDashboardPage: React.FC = () => {
                       style={{ width: `${Math.min(Number(cat.percentage) || 0, 100)}%` }}
                     />
                   </div>
-                  <div className="text-[11px] text-theme-text-muted">
-                    {cat.holding_count} holding{cat.holding_count === 1 ? '' : 's'} across {cat.user_count} user
-                    {cat.user_count === 1 ? '' : 's'}
+                  <div className="text-[11px] text-theme-text-muted flex items-center justify-between">
+                    <span>
+                      {cat.holding_count} holding{cat.holding_count === 1 ? '' : 's'} across {cat.user_count} user
+                      {cat.user_count === 1 ? '' : 's'}
+                    </span>
+                    <span className="text-theme-primary font-medium">View holders &rarr;</span>
                   </div>
-                </div>
+                </Link>
               ))}
             </div>
           ) : (

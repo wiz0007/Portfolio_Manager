@@ -1,0 +1,34 @@
+{% extends "admin/base.html" %}
+{% load static %}
+
+{% block title %}{% if subtitle %}{{ subtitle }} | {% endif %}{{ title }} | {{ site_title|default:'Portfolio Manager Admin' }}{% endblock %}
+
+{% block extrastyle %}
+{{ block.super }}
+<link rel="stylesheet" href="{% static 'admin_panel/css/custom_admin.css' %}">
+{% endblock %}
+
+{% block branding %}
+<div id="site-name">
+  <a href="{% url 'admin:index' %}" class="pm-brand-link">
+    <span class="pm-brand-dot" aria-hidden="true"></span>
+    <span>{{ site_header|default:'Portfolio Manager Admin' }}</span>
+  </a>
+</div>
+{% if user.is_anonymous %}
+  {% include "admin/color_theme_toggle.html" %}
+{% endif %}
+{% endblock %}
+
+{% block nav-global %}
+{% if not user.is_anonymous %}
+<nav class="pm-top-shortcuts" aria-label="Admin quick shortcuts">
+  <a href="{% url 'admin:users_user_changelist' %}">Users &amp; Holdings</a>
+  <a href="{% url 'admin:portfolios_portfolio_changelist' %}">Portfolios</a>
+  <a href="{% url 'admin:assets_investment_changelist' %}">Investments</a>
+  <a href="{% url 'admin:assets_cryptodetail_changelist' %}">Crypto</a>
+  <a href="{% url 'admin:assets_equitydetail_changelist' %}">Equities</a>
+  <a href="{% url 'admin:assets_mutualfunddetail_changelist' %}">Mutual Funds</a>
+</nav>
+{% endif %}
+{% endblock %}
