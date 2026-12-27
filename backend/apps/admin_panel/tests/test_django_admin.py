@@ -384,6 +384,10 @@ class DjangoAdminConfigurationTests(TestCase):
         idx_html = idx_resp.content.decode('utf-8')
         self.assertIn('Operational Overview', idx_html)
         self.assertIn('User &amp; Asset Explorer', idx_html)
+        self.assertIn('id="pm-menu-toggle"', idx_html)
+        self.assertIn('id="pm-mobile-drawer"', idx_html)
+        self.assertIn('custom_admin.css', idx_html)
+        self.assertIn('custom_admin_nav.js', idx_html)
 
         # User list & User detail show holdings values and linked portfolio/holding inlines
         user_list_resp = self.client.get('/admin/users/user/')

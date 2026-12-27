@@ -1,34 +1,120 @@
 {% extends "admin/base.html" %}
-{% load static %}
+{% load i18n static %}
 
 {% block title %}{% if subtitle %}{{ subtitle }} | {% endif %}{{ title }} | {{ site_title|default:'Portfolio Manager Admin' }}{% endblock %}
 
-{% block extrastyle %}
+{% block responsive %}
 {{ block.super }}
 <link rel="stylesheet" href="{% static 'admin_panel/css/custom_admin.css' %}">
+<script src="{% static 'admin_panel/js/custom_admin_nav.js' %}" defer></script>
 {% endblock %}
 
-{% block branding %}
-<div id="site-name">
-  <a href="{% url 'admin:index' %}" class="pm-brand-link">
-    <span class="pm-brand-dot" aria-hidden="true"></span>
-    <span>{{ site_header|default:'Portfolio Manager Admin' }}</span>
-  </a>
-</div>
-{% if user.is_anonymous %}
-  {% include "admin/color_theme_toggle.html" %}
-{% endif %}
-{% endblock %}
+{% block header %}
+<header id="header" class="pm-header">
+  <div class="pm-header-bar">
+    <div id="branding" class="pm-header-brand">
+      <div id="site-name">
+        <a href="{% url 'admin:index' %}" class="pm-brand-link">
+          <span class="pm-brand-dot" aria-hidden="true"></span>
+          <span class="pm-brand-text">{{ site_header|default:'Portfolio Manager Admin' }}</span>
+        </a>
+      </div>
+    </div>
 
-{% block nav-global %}
-{% if not user.is_anonymous %}
-<nav class="pm-top-shortcuts" aria-label="Admin quick shortcuts">
-  <a href="{% url 'admin:users_user_changelist' %}">Users &amp; Holdings</a>
-  <a href="{% url 'admin:portfolios_portfolio_changelist' %}">Portfolios</a>
-  <a href="{% url 'admin:assets_investment_changelist' %}">Investments</a>
-  <a href="{% url 'admin:assets_cryptodetail_changelist' %}">Crypto</a>
-  <a href="{% url 'admin:assets_equitydetail_changelist' %}">Equities</a>
-  <a href="{% url 'admin:assets_mutualfunddetail_changelist' %}">Mutual Funds</a>
-</nav>
-{% endif %}
+    {% if not user.is_anonymous and has_permission %}
+    <nav class="pm-desktop-nav" aria-label="Admin quick shortcuts">
+      <a href="{% url 'admin:users_user_changelist' %}">Users &amp; Holdings</a>
+      <a href="{% url 'admin:portfolios_portfolio_changelist' %}">Portfolios</a>
+      <a href="{% url 'admin:assets_investment_changelist' %}">Investments</a>
+      <a href="{% url 'admin:assets_cryptodetail_changelist' %}">Crypto</a>
+      <a href="{% url 'admin:assets_equitydetail_changelist' %}">Equities</a>
+      <a href="{% url 'admin:assets_mutualfunddetail_changelist' %}">Mutual Funds</a>
+    </nav>
+    {% endif %}
+
+    <div class="pm-header-right">
+      {% if has_permission %}
+      <div id="user-tools" class="pm-desktop-usertools">
+        <span class="pm-user-greeting">
+          {% translate 'Welcome,' %}
+          <strong>{% firstof user.get_short_name user.get_username %}</strong>
+        </span>
+        <span class="pm-user-links">
+          {% if site_url %}
+            <a href="{{ site_url }}">{% translate 'View site' %}</a> /
+          {% endif %}
+          {% if user.is_active and user.is_staff %}
+            {% url 'django-admindocs-docroot' as docsroot %}
+            {% if docsroot %}
+              <a href="{{ docsroot }}">{% translate 'Documentation' %}</a> /
+            {% endif %}
+          {% endif %}
+          {% if user.has_usable_password %}
+            <a href="{% url 'admin:password_change' %}">{% translate 'Change password' %}</a> /
+          {% endif %}
+          <form id="logout-form" method="post" action="{% url 'admin:logout' %}">
+            {% csrf_token %}
+            <button type="submit">{% translate 'Log out' %}</button>
+          </form>
+        </span>
+      </div>
+      {% endif %}
+
+      <div class="pm-header-actions">
+        {% include "admin/color_theme_toggle.html" %}
+        {% if not user.is_anonymous and has_permission %}
+        <button
+          type="button"
+          id="pm-menu-toggle"
+          class="pm-menu-toggle"
+          aria-expanded="false"
+          aria-controls="pm-mobile-drawer"
+          aria-label="Toggle navigation menu"
+        >
+          <span class="pm-hamburger-lines" aria-hidden="true">
+            <span></span>
+            <span></span>
+            <span></span>
+          </span>
+        </button>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+
+  {% if not user.is_anonymous and has_permission %}
+  <div id="pm-mobile-drawer" class="pm-mobile-drawer" hidden>
+    <div class="pm-mobile-drawer__section">
+      <div class="pm-mobile-drawer__label">Navigation</div>
+      <nav class="pm-mobile-nav-list" aria-label="Mobile admin navigation">
+        <a href="{% url 'admin:index' %}">Dashboard Overview</a>
+        <a href="{% url 'admin:users_user_changelist' %}">Users &amp; Holdings</a>
+        <a href="{% url 'admin:portfolios_portfolio_changelist' %}">Portfolios</a>
+        <a href="{% url 'admin:assets_investment_changelist' %}">Investments</a>
+        <a href="{% url 'admin:assets_cryptodetail_changelist' %}">Crypto</a>
+        <a href="{% url 'admin:assets_equitydetail_changelist' %}">Equities</a>
+        <a href="{% url 'admin:assets_mutualfunddetail_changelist' %}">Mutual Funds</a>
+      </nav>
+    </div>
+
+    <div class="pm-mobile-drawer__section pm-mobile-drawer__account">
+      <div class="pm-mobile-drawer__label">
+        Signed in as <strong>{% firstof user.get_short_name user.get_username %}</strong>
+      </div>
+      <div class="pm-mobile-account-actions">
+        {% if site_url %}
+          <a href="{{ site_url }}" class="pm-mobile-action-link">{% translate 'View site' %}</a>
+        {% endif %}
+        {% if user.has_usable_password %}
+          <a href="{% url 'admin:password_change' %}" class="pm-mobile-action-link">{% translate 'Change password' %}</a>
+        {% endif %}
+        <form class="pm-mobile-logout-form" method="post" action="{% url 'admin:logout' %}">
+          {% csrf_token %}
+          <button type="submit" class="pm-mobile-logout-btn">{% translate 'Log out' %}</button>
+        </form>
+      </div>
+    </div>
+  </div>
+  {% endif %}
+</header>
 {% endblock %}
