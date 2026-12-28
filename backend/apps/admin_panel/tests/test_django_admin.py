@@ -386,6 +386,8 @@ class DjangoAdminConfigurationTests(TestCase):
         self.assertIn('User &amp; Asset Explorer', idx_html)
         self.assertIn('id="pm-menu-toggle"', idx_html)
         self.assertIn('id="pm-mobile-drawer"', idx_html)
+        self.assertIn('id="pm-drawer-backdrop"', idx_html)
+        self.assertIn('aria-hidden="true"', idx_html)
         self.assertIn('custom_admin.css', idx_html)
         self.assertIn('custom_admin_nav.js', idx_html)
 

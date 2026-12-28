@@ -10,6 +10,7 @@
 {% endblock %}
 
 {% block header %}
+<div id="pm-drawer-backdrop" class="pm-drawer-backdrop" aria-hidden="true"></div>
 <header id="header" class="pm-header">
   <div class="pm-header-bar">
     <div id="branding" class="pm-header-brand">
@@ -35,22 +36,21 @@
     <div class="pm-header-right">
       {% if has_permission %}
       <div id="user-tools" class="pm-desktop-usertools">
-        <span class="pm-user-greeting">
-          {% translate 'Welcome,' %}
+        <span class="pm-user-greeting" title="{% firstof user.get_short_name user.get_username %}">
           <strong>{% firstof user.get_short_name user.get_username %}</strong>
         </span>
         <span class="pm-user-links">
           {% if site_url %}
-            <a href="{{ site_url }}">{% translate 'View site' %}</a> /
+            <a href="{{ site_url }}">{% translate 'View site' %}</a>
           {% endif %}
           {% if user.is_active and user.is_staff %}
             {% url 'django-admindocs-docroot' as docsroot %}
             {% if docsroot %}
-              <a href="{{ docsroot }}">{% translate 'Documentation' %}</a> /
+              <a href="{{ docsroot }}">{% translate 'Documentation' %}</a>
             {% endif %}
           {% endif %}
           {% if user.has_usable_password %}
-            <a href="{% url 'admin:password_change' %}">{% translate 'Change password' %}</a> /
+            <a href="{% url 'admin:password_change' %}" title="{% translate 'Change password' %}">{% translate 'Password' %}</a>
           {% endif %}
           <form id="logout-form" method="post" action="{% url 'admin:logout' %}">
             {% csrf_token %}
@@ -83,7 +83,7 @@
   </div>
 
   {% if not user.is_anonymous and has_permission %}
-  <div id="pm-mobile-drawer" class="pm-mobile-drawer" hidden>
+  <div id="pm-mobile-drawer" class="pm-mobile-drawer" aria-hidden="true">
     <div class="pm-mobile-drawer__section">
       <div class="pm-mobile-drawer__label">Navigation</div>
       <nav class="pm-mobile-nav-list" aria-label="Mobile admin navigation">

@@ -4,6 +4,7 @@
     function initMobileNav() {
         const toggleBtn = document.getElementById('pm-menu-toggle');
         const drawer = document.getElementById('pm-mobile-drawer');
+        const backdrop = document.getElementById('pm-drawer-backdrop');
         if (!toggleBtn || !drawer) {
             return;
         }
@@ -11,8 +12,17 @@
         function setOpen(open) {
             toggleBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
             toggleBtn.classList.toggle('is-open', open);
-            drawer.hidden = !open;
+            drawer.classList.toggle('is-open', open);
+            drawer.setAttribute('aria-hidden', open ? 'false' : 'true');
+            if ('inert' in drawer) {
+                drawer.inert = !open;
+            }
+            if (backdrop) {
+                backdrop.classList.toggle('is-open', open);
+            }
         }
+
+        setOpen(false);
 
         toggleBtn.addEventListener('click', function (event) {
             event.stopPropagation();
@@ -20,8 +30,20 @@
             setOpen(!isOpen);
         });
 
+        if (backdrop) {
+            backdrop.addEventListener('click', function () {
+                setOpen(false);
+            });
+        }
+
+        drawer.querySelectorAll('a').forEach(function (link) {
+            link.addEventListener('click', function () {
+                setOpen(false);
+            });
+        });
+
         document.addEventListener('click', function (event) {
-            if (drawer.hidden) {
+            if (!drawer.classList.contains('is-open')) {
                 return;
             }
             const header = document.getElementById('header');
@@ -31,14 +53,14 @@
         });
 
         document.addEventListener('keydown', function (event) {
-            if (event.key === 'Escape' && !drawer.hidden) {
+            if (event.key === 'Escape' && drawer.classList.contains('is-open')) {
                 setOpen(false);
                 toggleBtn.focus();
             }
         });
 
         window.addEventListener('resize', function () {
-            if (window.innerWidth > 1200 && !drawer.hidden) {
+            if (window.innerWidth > 1180 && drawer.classList.contains('is-open')) {
                 setOpen(false);
             }
         });
