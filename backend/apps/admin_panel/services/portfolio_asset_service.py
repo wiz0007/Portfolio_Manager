@@ -32,6 +32,10 @@ from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from apps.admin_panel.models import MAX_AUDIT_REASON_LENGTH
+from apps.admin_panel.services.activity_log_service import (
+    parse_bool_flag,
+    parse_date_filter,
+)
 from apps.admin_panel.services.asset_detail_mapper import (
     extract_investment_details_and_date,
     resolve_acquisition_date,
@@ -796,6 +800,233 @@ class AdminPortfolioAssetService:
             'valuations': valuations_data,
             'transactions': transactions_data,
         }
+
+    ALLOWED_GLOBAL_VALUATION_ORDERINGS = frozenset(
+        {'valuation_date', '-valuation_date', 'amount', '-amount', 'created_at', '-created_at'}
+    )
+    ALLOWED_GLOBAL_TRANSACTION_ORDERINGS = frozenset(
+        {
+            'transaction_date',
+            '-transaction_date',
+            'amount',
+            '-amount',
+            'net_cash_flow',
+            '-net_cash_flow',
+            'created_at',
+            '-created_at',
+        }
+    )
+
+    @staticmethod
+    def _parse_optional_uuid_param(raw_val: Any, field_name: str) -> Optional[uuid.UUID]:
+        if raw_val in (None, ''):
+            return None
+        try:
+            return AdminUserManagementService.parse_uuid_or_raise(str(raw_val))
+        except ValidationError as exc:
+            raise ValidationError({field_name: f'Invalid UUID for {field_name}.'}) from exc
+
+    @staticmethod
+    def _validate_ledger_date_bounds(params: Dict[str, Any]) -> Tuple[Optional[date], Optional[date]]:
+        date_from = parse_date_filter(params.get('date_from'), 'date_from')
+        date_to = parse_date_filter(params.get('date_to'), 'date_to')
+        if date_from and date_to and date_from > date_to:
+            raise ValidationError({'date_range': 'date_from must be on or before date_to.'})
+        return date_from, date_to
+
+    @classmethod
+    def _apply_global_ledger_scope(
+        cls,
+        qs: QuerySet,
+        params: Dict[str, Any],
+        *,
+        user_prefix: str,
+        portfolio_prefix: str,
+        date_field: str,
+    ) -> QuerySet:
+        """Apply shared category, currency, demo_mode, entity UUID, and date range filters."""
+        currency = (params.get('currency') or '').strip().upper()
+        if currency:
+            qs = qs.filter(currency__iexact=currency)
+
+        category = (params.get('category') or '').strip()
+        if category:
+            qs = qs.filter(investment__category=category)
+
+        demo_mode = str(params.get('demo_mode') or 'ALL').strip().upper()
+        if demo_mode == 'GENUINE':
+            qs = qs.filter(**{f'{user_prefix}is_demo': False})
+        elif demo_mode == 'DEMO':
+            qs = qs.filter(**{f'{user_prefix}is_demo': True})
+        elif demo_mode != 'ALL':
+            raise ValidationError({'demo_mode': f"Unsupported demo_mode '{demo_mode}'."})
+
+        customer_uuid = cls._parse_optional_uuid_param(params.get('customer_id'), 'customer_id')
+        if customer_uuid is not None:
+            qs = qs.filter(**{f'{user_prefix}id': customer_uuid})
+
+        portfolio_uuid = cls._parse_optional_uuid_param(params.get('portfolio_id'), 'portfolio_id')
+        if portfolio_uuid is not None:
+            qs = qs.filter(**{f'{portfolio_prefix}id': portfolio_uuid})
+
+        investment_uuid = cls._parse_optional_uuid_param(params.get('investment_id'), 'investment_id')
+        if investment_uuid is not None:
+            qs = qs.filter(investment_id=investment_uuid)
+
+        date_from, date_to = cls._validate_ledger_date_bounds(params)
+        if date_from is not None:
+            qs = qs.filter(**{f'{date_field}__gte': date_from})
+        if date_to is not None:
+            qs = qs.filter(**{f'{date_field}__lte': date_to})
+
+        return qs
+
+    @classmethod
+    def get_global_valuations_queryset(cls, params: Dict[str, Any]) -> QuerySet[InvestmentValuation]:
+        qs = InvestmentValuation.objects.using('default').select_related(
+            'investment',
+            'investment__user',
+            'investment__portfolio',
+            'created_by',
+        )
+
+        search = AdminUserManagementService.validate_search_term(params.get('search'))
+        if search:
+            norm = search.lower()
+            qs = qs.filter(
+                Q(investment__display_name__icontains=search)
+                | Q(investment__portfolio__name__icontains=search)
+                | Q(investment__user__full_name__icontains=search)
+                | Q(investment__user__email__icontains=norm)
+                | Q(source_reference__icontains=search)
+            )
+
+        valuation_method = (params.get('valuation_method') or '').strip()
+        if valuation_method:
+            qs = qs.filter(valuation_method=valuation_method)
+
+        source = (params.get('source') or '').strip()
+        if source:
+            qs = qs.filter(source__iexact=source)
+
+        qs = cls._apply_global_ledger_scope(
+            qs,
+            params,
+            user_prefix='investment__user__',
+            portfolio_prefix='investment__portfolio__',
+            date_field='valuation_date',
+        )
+
+        ordering = (params.get('ordering') or '-valuation_date').strip()
+        if ordering not in cls.ALLOWED_GLOBAL_VALUATION_ORDERINGS:
+            raise ValidationError({'ordering': f"Unsupported ordering '{ordering}'."})
+
+        return qs.order_by(ordering, '-created_at', '-id')
+
+    @classmethod
+    def serialize_global_valuation_row(cls, v: InvestmentValuation) -> Dict[str, Any]:
+        payload = cls.serialize_valuation_row(v)
+        inv = v.investment
+        owner = inv.user
+        portfolio = inv.portfolio
+        payload.update(
+            {
+                'investment': {
+                    'id': str(inv.id),
+                    'display_name': inv.display_name,
+                    'category': inv.category,
+                    'asset_type': inv.asset_type,
+                    'is_active': inv.is_active,
+                },
+                'portfolio': {
+                    'id': str(portfolio.id),
+                    'name': portfolio.name,
+                    'is_archived': portfolio.is_archived,
+                },
+                'owner': {
+                    'id': str(owner.id),
+                    'full_name': owner.full_name,
+                    'email': owner.email,
+                    'is_active': owner.is_active,
+                    'is_demo': owner.is_demo,
+                },
+                'created_by_email': v.created_by.email if v.created_by else None,
+            }
+        )
+        return payload
+
+    @classmethod
+    def get_global_transactions_queryset(cls, params: Dict[str, Any]) -> QuerySet[InvestmentTransaction]:
+        qs = InvestmentTransaction.objects.using('default').select_related(
+            'investment',
+            'portfolio',
+            'user',
+            'reversal_of',
+        )
+
+        search = AdminUserManagementService.validate_search_term(params.get('search'))
+        if search:
+            norm = search.lower()
+            qs = qs.filter(
+                Q(investment__display_name__icontains=search)
+                | Q(portfolio__name__icontains=search)
+                | Q(user__full_name__icontains=search)
+                | Q(user__email__icontains=norm)
+                | Q(notes__icontains=search)
+            )
+
+        tx_type = (params.get('transaction_type') or '').strip()
+        if tx_type:
+            qs = qs.filter(transaction_type__iexact=tx_type)
+
+        if params.get('is_reversal') not in (None, ''):
+            is_reversal = parse_bool_flag(params.get('is_reversal'), field_name='is_reversal')
+            qs = qs.filter(reversal_of__isnull=not is_reversal)
+
+        qs = cls._apply_global_ledger_scope(
+            qs,
+            params,
+            user_prefix='user__',
+            portfolio_prefix='portfolio__',
+            date_field='transaction_date',
+        )
+
+        ordering = (params.get('ordering') or '-transaction_date').strip()
+        if ordering not in cls.ALLOWED_GLOBAL_TRANSACTION_ORDERINGS:
+            raise ValidationError({'ordering': f"Unsupported ordering '{ordering}'."})
+
+        return qs.order_by(ordering, '-created_at', '-id')
+
+    @classmethod
+    def serialize_global_transaction_row(cls, tx: InvestmentTransaction) -> Dict[str, Any]:
+        payload = cls.serialize_transaction_row(tx)
+        inv = tx.investment
+        owner = tx.user
+        portfolio = tx.portfolio
+        payload.update(
+            {
+                'investment': {
+                    'id': str(inv.id),
+                    'display_name': inv.display_name,
+                    'category': inv.category,
+                    'asset_type': inv.asset_type,
+                    'is_active': inv.is_active,
+                },
+                'portfolio': {
+                    'id': str(portfolio.id),
+                    'name': portfolio.name,
+                    'is_archived': portfolio.is_archived,
+                },
+                'owner': {
+                    'id': str(owner.id),
+                    'full_name': owner.full_name,
+                    'email': owner.email,
+                    'is_active': owner.is_active,
+                    'is_demo': owner.is_demo,
+                },
+            }
+        )
+        return payload
 
     @classmethod
     def _lock_investment_and_actor(cls, *, actor: User, investment_id: uuid.UUID) -> tuple[User, Investment]:

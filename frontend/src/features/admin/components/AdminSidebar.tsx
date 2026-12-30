@@ -21,9 +21,9 @@ export const ADMIN_NAV_ITEMS: AdminNavItem[] = [
   { id: 'portfolios', label: 'Portfolios', path: '/admin-panel/portfolios', available: true },
   { id: 'investments', label: 'Investments', path: '/admin-panel/investments', available: true },
   { id: 'assets', label: 'Asset Holdings', path: '/admin-panel/assets', available: true },
-  { id: 'valuations', label: 'Valuations', available: false, plannedSprint: 'Planned' },
-  { id: 'transactions', label: 'Transactions', available: false, plannedSprint: 'Planned' },
-  { id: 'activity-logs', label: 'Activity Logs', available: false, plannedSprint: 'Planned' },
+  { id: 'valuations', label: 'Valuations', path: '/admin-panel/valuations', available: true },
+  { id: 'transactions', label: 'Transactions', path: '/admin-panel/transactions', available: true },
+  { id: 'activity-logs', label: 'Activity Logs', path: '/admin-panel/activity-logs', available: true },
 ];
 
 const NAV_ICONS: Record<string, React.ComponentType<{ className?: string }>> = {

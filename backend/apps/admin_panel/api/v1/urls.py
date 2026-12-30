@@ -1,6 +1,7 @@
 from django.urls import path
 
 from apps.admin_panel.api.v1.views import (
+    AdminActivityLogListView,
     AdminAssetBreakdownView,
     AdminDashboardAllocationView,
     AdminDashboardGrowthView,
@@ -20,12 +21,15 @@ from apps.admin_panel.api.v1.views import (
     AdminPortfolioInvestmentsView,
     AdminPortfolioListView,
     AdminPortfolioRestoreView,
+    AdminTransactionListView,
     AdminUserActivityView,
     AdminUserDetailView,
+    AdminUserInactivityView,
     AdminUserInvestmentsView,
     AdminUserListView,
     AdminUserPortfoliosView,
     AdminUserStatusUpdateView,
+    AdminValuationListView,
 )
 
 app_name = 'admin_panel_api_v1'
@@ -82,4 +86,8 @@ urlpatterns = [
         AdminInvestmentRestoreVisibilityView.as_view(),
         name='admin-investment-restore-visibility',
     ),
+    path('valuations/', AdminValuationListView.as_view(), name='admin-valuation-list'),
+    path('transactions/', AdminTransactionListView.as_view(), name='admin-transaction-list'),
+    path('activity-logs/', AdminActivityLogListView.as_view(), name='admin-activity-log-list'),
+    path('activity-logs/inactivity/', AdminUserInactivityView.as_view(), name='admin-user-inactivity'),
 ]
