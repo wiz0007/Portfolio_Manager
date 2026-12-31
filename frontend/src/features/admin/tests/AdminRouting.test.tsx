@@ -273,14 +273,12 @@ describe('Admin Route Protection & Layout Separation', () => {
     expect(screen.getAllByText('Priya Staff').length).toBeGreaterThan(0);
     expect(screen.getByText('Staff Admin')).toBeInTheDocument();
 
-    // Users, Portfolios, and Investments links are enabled in Sprint 3; Sprint 4 links remain disabled
     expect(screen.getAllByRole('link', { name: /Users/i })[0]).toHaveAttribute('href', '/admin-panel/users');
     expect(screen.getAllByRole('link', { name: /Portfolios/i })[0]).toHaveAttribute('href', '/admin-panel/portfolios');
     expect(screen.getAllByRole('link', { name: /Investments/i })[0]).toHaveAttribute('href', '/admin-panel/investments');
-    for (const label of ['Valuations', 'Transactions', 'Activity Logs']) {
-      const btn = screen.getAllByRole('button', { name: new RegExp(label, 'i') })[0];
-      expect(btn).toBeDisabled();
-    }
+    expect(screen.getAllByRole('link', { name: /Valuations/i })[0]).toHaveAttribute('href', '/admin-panel/valuations');
+    expect(screen.getAllByRole('link', { name: /Transactions/i })[0]).toHaveAttribute('href', '/admin-panel/transactions');
+    expect(screen.getAllByRole('link', { name: /Activity Logs/i })[0]).toHaveAttribute('href', '/admin-panel/activity-logs');
   });
 
   it('allows active superusers and displays Superuser badge', async () => {

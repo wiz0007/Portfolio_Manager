@@ -28,6 +28,7 @@ from apps.admin_panel.api.v1.serializers import (
 )
 from apps.admin_panel.models import AdminAuditLog
 from apps.admin_panel.permissions import IsAdminStaffUser
+from apps.admin_panel.services.activity_log_service import AdminActivityLogService
 from apps.admin_panel.services.audit_service import AdminAuditService
 from apps.admin_panel.services.portfolio_asset_service import AdminPortfolioAssetService
 from apps.admin_panel.services.user_management_service import AdminUserManagementService
@@ -851,3 +852,114 @@ class AdminDashboardMarketDataView(AdminBaseAPIView):
             surface='REACT_API',
         )
         return Response(AdminDashboardMarketDataSerializer(payload).data, status=status.HTTP_200_OK)
+
+
+class _AdminGlobalLedgerListBaseView(AdminBaseAPIView):
+    """Shared paginated global ledger base view with audited read logging."""
+
+    pagination_class = AdminStandardPagination
+    queryset_getter_name = ''
+    row_serializer_name = ''
+    audit_action = ''
+    audit_target_type = ''
+
+    def get(self, request):
+        queryset_getter = getattr(AdminPortfolioAssetService, self.queryset_getter_name)
+        row_serializer = getattr(AdminPortfolioAssetService, self.row_serializer_name)
+        try:
+            qs = queryset_getter(request.query_params)
+        except DjangoValidationError as exc:
+            raise DRFValidationError(exc.message_dict if hasattr(exc, 'message_dict') else exc.messages)
+
+        paginator = self.pagination_class()
+        page = paginator.paginate_queryset(qs, request, view=self)
+        AdminAuditService.log_read_access(
+            actor=request.user,
+            action=self.audit_action,
+            target_type=self.audit_target_type,
+            target_id='COLLECTION',
+            surface='REACT_API',
+            metadata={
+                'page': request.query_params.get('page', '1'),
+                'has_search': bool((request.query_params.get('search') or '').strip()),
+                'has_date_range': bool(
+                    (request.query_params.get('date_from') or '').strip()
+                    or (request.query_params.get('date_to') or '').strip()
+                ),
+                'result_count': len(page) if page is not None else 0,
+            },
+        )
+        rows = [row_serializer(item) for item in page]
+        return paginator.get_paginated_response(rows)
+
+
+class AdminValuationListView(_AdminGlobalLedgerListBaseView):
+    """Server-side paginated global view of all customer investment valuations."""
+
+    queryset_getter_name = 'get_global_valuations_queryset'
+    row_serializer_name = 'serialize_global_valuation_row'
+    audit_action = 'ADMIN_VALUATION_LIST_VIEWED'
+    audit_target_type = 'InvestmentValuation'
+
+
+class AdminTransactionListView(_AdminGlobalLedgerListBaseView):
+    """Server-side paginated global ledger view of all customer investment transactions."""
+
+    queryset_getter_name = 'get_global_transactions_queryset'
+    row_serializer_name = 'serialize_global_transaction_row'
+    audit_action = 'ADMIN_TRANSACTION_LIST_VIEWED'
+    audit_target_type = 'InvestmentTransaction'
+
+
+class AdminActivityLogListView(AdminBaseAPIView):
+    """Unified platform activity logs: user presence, >30d inactivity alerts, portfolio creation, and admin audits."""
+
+    def get(self, request):
+        try:
+            payload = AdminActivityLogService.get_activity_logs(request.query_params)
+        except DjangoValidationError as exc:
+            raise DRFValidationError(exc.message_dict if hasattr(exc, 'message_dict') else exc.messages)
+
+        AdminAuditService.log_read_access(
+            actor=request.user,
+            action='ADMIN_ACTIVITY_LOG_LIST_VIEWED',
+            target_type='ActivityLog',
+            target_id='COLLECTION',
+            surface='REACT_API',
+            metadata={
+                'page': payload['page'],
+                'has_search': bool((request.query_params.get('search') or '').strip()),
+                'has_date_range': bool(
+                    (request.query_params.get('date_from') or '').strip()
+                    or (request.query_params.get('date_to') or '').strip()
+                ),
+                'demo_mode': (request.query_params.get('demo_mode') or 'ALL').strip().upper(),
+                'result_count': len(payload['results']),
+            },
+        )
+        return Response(payload, status=status.HTTP_200_OK)
+
+
+class AdminUserInactivityView(AdminBaseAPIView):
+    """User presence and strictly >30-day inactivity period report."""
+
+    def get(self, request):
+        try:
+            payload = AdminActivityLogService.get_user_inactivity_report(request.query_params)
+        except DjangoValidationError as exc:
+            raise DRFValidationError(exc.message_dict if hasattr(exc, 'message_dict') else exc.messages)
+
+        AdminAuditService.log_read_access(
+            actor=request.user,
+            action='ADMIN_USER_INACTIVITY_VIEWED',
+            target_type='User',
+            target_id='INACTIVITY_REPORT',
+            surface='REACT_API',
+            metadata={
+                'page': payload['page'],
+                'has_search': bool((request.query_params.get('search') or '').strip()),
+                'demo_mode': (request.query_params.get('demo_mode') or 'ALL').strip().upper(),
+                'result_count': len(payload['results']),
+            },
+        )
+        return Response(payload, status=status.HTTP_200_OK)

@@ -25,6 +25,10 @@ export const ADMIN_SENSITIVE_QUERY_KEYS = [
   'adminInvestmentTransactions',
   'adminInvestmentValuations',
   'adminAssetBreakdown',
+  'adminValuations',
+  'adminTransactions',
+  'adminActivityLogs',
+  'adminInactiveUsers',
   ...ADMIN_DASHBOARD_QUERY_KEYS,
   'adminDashboardMarketData',
 ] as const;
